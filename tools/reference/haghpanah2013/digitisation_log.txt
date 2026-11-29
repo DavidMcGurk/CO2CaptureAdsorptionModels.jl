@@ -1,0 +1,75 @@
+Figure 3: 4.521e-05 bar/px, 1.896e-03 mmol/g per px; intermediate ticks within 0.50 px of the calibration
+   check, CO2 reading minus Eq. (37) for P in [0.003, 0.01) bar: max abs 0.0101 mmol/g over 446 points
+   check, CO2 reading minus Eq. (37) for P in [0.01, 0.05) bar: max abs 0.0050 mmol/g over 965 points
+   check, CO2 reading minus Eq. (37) for P in [0.05, 0.15) bar: max abs 0.0036 mmol/g over 2166 points
+   check, N2 reading minus Eq. (37): max abs 0.0021 mmol/g over 51 dots
+Figure 4a, v/v0: 11.86 tau/px, 0.00297 per px; intermediate ticks within 0.33 px
+Figure 4a, T/T0: 11.86 tau/px, 0.00296 per px; intermediate ticks within 0.25 px
+Figure 4a, y_CO2: 11.86 tau/px, 0.00079 per px; intermediate ticks within 0.69 px
+   check, y_CO2 at tau = 250 (before the CO2 front, expected 0): read 0.0000
+   check, y_CO2 at tau = 6000 (after the heat front, expected the feed value 0.15): read 0.1497
+   check, T/T0 at tau = 250 (before the CO2 front, expected 1): read 1.0000
+   check, T/T0 at tau = 6000 (after the heat front, expected 1): read 1.0000
+Figure 4b: 0.0890 tau/px, 0.000277 per px; intermediate ticks within 0.57 px; bundle 6 px thick, its centre scatters by 0.54 px about the smoothed line
+   Figure 4b, tau = 495: y = 0.00170 +/- 0.00085; the UDS curve differs by 0.00074 = 0.9 tolerances
+   Figure 4b, tau = 500: y = 0.00339 +/- 0.00093; the UDS curve differs by 0.00132 = 1.4 tolerances
+   Figure 4b, tau = 505: y = 0.00772 +/- 0.00105; the UDS curve differs by 0.00183 = 1.7 tolerances
+   Figure 4b, tau = 510: y = 0.01695 +/- 0.00129; the UDS curve differs by 0.00155 = 1.2 tolerances
+   Figure 4b, tau = 535: y = 0.12221 +/- 0.00104; the UDS curve differs by 0.00411 = 4.0 tolerances
+   Figure 4b, tau = 540: y = 0.12581 +/- 0.00090; the UDS curve differs by 0.00189 = 2.1 tolerances
+   Figure 4b, tau = 545: y = 0.12690 +/- 0.00085; the UDS curve differs by 0.00087 = 1.0 tolerances
+   Figure 4b, tau = 549: y = 0.12726 +/- 0.00085; the UDS curve differs by 0.00044 = 0.5 tolerances
+   Figure 4b, y = 0.020: tau = 511.09 +/- 0.37; the UDS curve crosses 0.6 away = 1.7 tolerances
+   Figure 4b, y = 0.040: tau = 516.17 +/- 0.29; the UDS curve crosses 0.3 away = 0.9 tolerances
+   Figure 4b, y = 0.060: tau = 519.81 +/- 0.27; the UDS curve crosses 1.0 away = 3.5 tolerances
+   Figure 4b, y = 0.080: tau = 523.10 +/- 0.27; the UDS curve crosses 1.4 away = 5.1 tolerances
+   Figure 4b, y = 0.100: tau = 526.81 +/- 0.30; the UDS curve crosses 2.0 away = 6.8 tolerances
+   Figure 4b, y = 0.120: tau = 533.44 +/- 0.50; the UDS curve crosses 3.1 away = 6.2 tolerances
+Figure 4b, UDS curve: 21 dots clear of the bundle, 17.8 px apart; each dot lies within 0.57 px (rms 0.21 px) of the curve through the others
+   Figure 4b, UDS, y = 0.020: not read, 0 crossings
+   Figure 4b, UDS, y = 0.040: not read, 0 crossings
+   Figure 4b, UDS, y = 0.060: tau = 520.76 +/- 0.28; the N = 2000 reference crosses at 519.81
+   Figure 4b, UDS, y = 0.080: tau = 524.48 +/- 0.28; the N = 2000 reference crosses at 523.10
+   Figure 4b, UDS, y = 0.100: tau = 528.69 +/- 0.31; the N = 2000 reference crosses at 526.81
+   Figure 4b, UDS, y = 0.120: tau = 536.18 +/- 0.56; the N = 2000 reference crosses at 533.44
+   Figure 4b, UDS, tau = 495: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 500: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 505: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 510: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 535: y = 0.11809 +/- 0.00087; the N = 2000 reference reads 0.12221
+   Figure 4b, UDS, tau = 540: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 545: not read, covered by the bundle or outside the dots
+   Figure 4b, UDS, tau = 549: not read, covered by the bundle or outside the dots
+Figure 4c: 2.0756 tau/px, 0.000079 per px; intermediate ticks within 0.29 px; bundle 6 px thick, its centre scatters by 0.34 px about the smoothed line
+   Figure 4c, tau = 3010: y = 0.12743 +/- 0.00024; the UDS curve differs by 0.00076 = 3.1 tolerances
+   Figure 4c, tau = 3100: y = 0.12750 +/- 0.00025; the UDS curve differs by 0.00114 = 4.6 tolerances
+   Figure 4c, tau = 3200: y = 0.12783 +/- 0.00027; the UDS curve differs by 0.00175 = 6.6 tolerances
+   Figure 4c, tau = 3300: y = 0.12871 +/- 0.00028; the UDS curve differs by 0.00239 = 8.5 tolerances
+   Figure 4c, tau = 3800: y = 0.14713 +/- 0.00031; the UDS curve differs by 0.00195 = 6.3 tolerances
+   Figure 4c, tau = 3900: y = 0.14849 +/- 0.00028; the UDS curve differs by 0.00169 = 6.0 tolerances
+   Figure 4c, tau = 4000: y = 0.14924 +/- 0.00026; the UDS curve differs by 0.00134 = 5.1 tolerances
+   Figure 4c, tau = 4200: y = 0.14987 +/- 0.00024; the UDS curve differs by 0.00067 = 2.7 tolerances
+   Figure 4c, y = 0.130: tau = 3374.01 +/- 11.60; the UDS curve crosses 147.6 away = 12.7 tolerances
+   Figure 4c, y = 0.135: tau = 3512.00 +/- 7.19; the UDS curve crosses 43.9 away = 6.1 tolerances
+   Figure 4c, y = 0.140: tau = 3599.87 +/- 7.00; the UDS curve crosses 18.3 away = 2.6 tolerances
+   Figure 4c, y = 0.145: tau = 3711.47 +/- 9.24; the UDS curve crosses 89.7 away = 9.7 tolerances
+   check, y_CO2 at tau = 4390 (expected the feed value 0.15): read 0.1500
+Figure 4c, UDS curve: 38 dots clear of the bundle, 16.1 px apart; each dot lies within 0.30 px (rms 0.13 px) of the curve through the others
+   Figure 4c, UDS, y = 0.130: tau = 3229.00 +/- 15.86; the N = 2000 reference crosses at 3374.01
+   Figure 4c, UDS, y = 0.135: tau = 3462.15 +/- 9.45; the N = 2000 reference crosses at 3512.00
+   Figure 4c, UDS, y = 0.140: not read, covered by the bundle
+   Figure 4c, UDS, y = 0.145: tau = 3794.36 +/- 11.84; the N = 2000 reference crosses at 3711.47
+   Figure 4c, UDS, tau = 3010: not read, covered by the bundle or outside the dots
+   Figure 4c, UDS, tau = 3100: y = 0.12865 +/- 0.00019; the N = 2000 reference reads 0.12750
+   Figure 4c, UDS, tau = 3200: y = 0.12962 +/- 0.00021; the N = 2000 reference reads 0.12783
+   Figure 4c, UDS, tau = 3300: y = 0.13112 +/- 0.00023; the N = 2000 reference reads 0.12871
+   Figure 4c, UDS, tau = 3800: y = 0.14511 +/- 0.00024; the N = 2000 reference reads 0.14713
+   Figure 4c, UDS, tau = 3900: y = 0.14679 +/- 0.00021; the N = 2000 reference reads 0.14849
+   Figure 4c, UDS, tau = 4000: y = 0.14793 +/- 0.00020; the N = 2000 reference reads 0.14924
+   Figure 4c, UDS, tau = 4200: y = 0.14920 +/- 0.00017; the N = 2000 reference reads 0.14987
+Figure 8a, T/T0: 0.00124 in Z per px, 0.000124 per px; intermediate ticks within 0.40 px
+Figure 8b, q_CO2/q_s,0: 0.00124 in Z per px, 0.000124 per px; intermediate ticks within 0.40 px
+   check, q_CO2/q_s,0 at the feed end after adsorption: read 0.5860 at Z = 0.004; Eq. (37) at the feed state (1 bar, y = 0.15, T0) gives 0.5880
+Figure 8c, y_CO2: 0.00124 in Z per px, 0.001550 per px; intermediate ticks within 0.70 px
+   check, y_CO2 at the feed end after adsorption (expected the feed value 0.15): read 0.1496 at Z = 0.004
+148 readings; 11 sample points of Figure 8 hidden behind another curve

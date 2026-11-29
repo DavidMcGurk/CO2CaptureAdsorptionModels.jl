@@ -69,6 +69,7 @@ On pull requests, GitHub Actions runs both tiers.
 | `docs/specs/` | One spec per cited method |
 | `docs/deviations.md` | Log of departures from cited methods |
 | `docs/papers/`, `results/` | Source PDFs and run outputs, both kept out of git |
+| `tools/reference/` | Scripts and figure readings behind the files in `test/reference/` |
 | `CLAUDE.md`, `.claude/` | Rules and configuration for the coding agent used in development |
 
 Folders are created when they are first needed, so a clone may not contain all of them.
