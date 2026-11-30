@@ -1728,6 +1728,7 @@ atol = 18.0
 source = "Table 6, p. 4261 (213.22 kWh/t)"
 obtained = "printed"
 tolerance_basis = "rounding of the printed value: half the last printed digit, 0.005 kWh/t"
+excluded = "D006: P_L = 500 Pa is below Mocca.jl's fixed pressure floor of 1000 Pa"
 
 [[reference]]
 id = "v7-purity-min-pl0.005bar"
@@ -1742,6 +1743,7 @@ source = "Sec. 7.2 and Table 6, p. 4261 (purity ≥ 90 %)"
 obtained = "printed"
 tolerance_basis = "rounding of the printed value: half the last printed digit, 0.5 percentage points"
 # one-sided: the result must be at least value - atol
+excluded = "D006: P_L = 500 Pa is below Mocca.jl's fixed pressure floor of 1000 Pa"
 
 [[reference]]
 id = "v7-recovery-min-pl0.005bar"
@@ -1756,6 +1758,7 @@ source = "Sec. 7.2 and Table 6, p. 4261 (recovery ≥ 90 %)"
 obtained = "printed"
 tolerance_basis = "rounding of the printed value: half the last printed digit, 0.5 percentage points"
 # one-sided: the result must be at least value - atol
+excluded = "D006: P_L = 500 Pa is below Mocca.jl's fixed pressure floor of 1000 Pa"
 
 [[reference]]
 id = "v7-energy-pl0.01bar"

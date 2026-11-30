@@ -821,10 +821,10 @@ Common conditions for V2–V4 and V9: the breakthrough set-up of 7.1, with the T
 | ID | Figure or Table | Operating conditions | Quantity | Value | Printed or digitised | Page | Verified |
 |---|---|---|---|---|---|---|---|
 | V1 | Figure 3 | 25 °C, single component, P from 0 to 0.15 bar | $q^*$ of CO2 and N2 vs P (mmol g⁻¹) from Eq. (37), Table 2 | curve; to digitise | digitised | 4253 |  DM 26/11/26 |
-| V2 | Figure 4a–c | common; WENO, $N$ = 2000 | (a) $y_{CO_2}$, $T/T_0$, $v/v_0$ (axis labels) "at the exit of the adsorption column" (p. 4256) vs time ("Time [-]" (p. 4256), 0–8000); (b), (c) close-ups of $y_{CO_2}$ "at the two transitions" (p. 4256), time 490–550 and 3000–4400: only the curve with the legend label "WENO N=2000" (p. 4256), the reference of the text (p. 4254) | curves; to digitise | digitised | 4256 |  |
+| V2 | Figure 4a–c | common; WENO, $N$ = 2000 | (a) $y_{CO_2}$, $T/T_0$, $v/v_0$ (axis labels) "at the exit of the adsorption column" (p. 4256) vs time ("Time [-]" (p. 4256), 0–8000); (b), (c) close-ups of $y_{CO_2}$ "at the two transitions" (p. 4256), time 490–550 and 3000–4400: only the curve with the legend label "WENO N=2000" (p. 4256), the reference of the text (p. 4254) | curves; to digitise | digitised | 4256 | DM 30/11/26 |
 | V3 | Sec. 5 text | common; WENO, $N$ = 2000 | time of "the sharp transition ... representing the breakthrough of the CO2 front" (p. 4254), in the Figure 4a profiles "at the column exit" (p. 4254) | "t ∼ 520 s" (p. 4254) | printed (approximate) | 4254 |  DM 26/11/26 |
 | V4 | Sec. 5 text | common; WENO, $N$ = 2000 | time of the second transition, "corresponding to the elution of the heat front" (p. 4254), in the Figure 4a profiles "at the column exit" (p. 4254) | "around 3600 s" (p. 4254) | printed (approximate) | 4254 |  DM 26/11/26 |
-| V9 | Figure 4b, c | common; UDS (Eq. 25, p. 4252), $N$ = 200 (caption, p. 4256) | $y_{CO_2}$ at the exit of the column vs time "at the two transitions" (p. 4256), time 490–550 and 3000–4400: the curve with the legend label "UDS" (p. 4256) | curves; to digitise | digitised | 4256 |  |
+| V9 | Figure 4b, c | common; UDS (Eq. 25, p. 4252), $N$ = 200 (caption, p. 4256) | $y_{CO_2}$ at the exit of the column vs time "at the two transitions" (p. 4256), time 490–550 and 3000–4400: the curve with the legend label "UDS" (p. 4256) | curves; to digitise | digitised | 4256 | DM 30/11/26 |
 
 ### 11.2 Cycle targets (V5–V8)
 
