@@ -1,0 +1,12 @@
+panel,quantity,step,Z,status,behind,value_of_covering_curve
+8a,T/T0,pressurisation,0.10,hidden or partly hidden,evacuation,0.9967
+8a,T/T0,pressurisation,0.40,hidden or partly hidden,blowdown,1.0060
+8a,T/T0,pressurisation,0.80,hidden or partly hidden,adsorption,1.0066
+8a,T/T0,pressurisation,0.98,hidden or partly hidden,adsorption,1.0060
+8b,"q_CO2/q_s,0",pressurisation,0.20,hidden or partly hidden,evacuation,0.5387
+8b,"q_CO2/q_s,0",pressurisation,0.60,hidden or partly hidden,blowdown,0.5297
+8b,"q_CO2/q_s,0",pressurisation,0.80,hidden or partly hidden,adsorption,0.5293
+8b,"q_CO2/q_s,0",pressurisation,0.98,hidden or partly hidden,adsorption,0.5292
+8c,y_CO2,pressurisation,0.60,hidden or partly hidden,adsorption,0.0984
+8c,y_CO2,pressurisation,0.80,hidden or partly hidden,adsorption,0.0961
+8c,y_CO2,pressurisation,0.98,hidden or partly hidden,adsorption,0.0946
