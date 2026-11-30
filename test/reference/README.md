@@ -35,3 +35,4 @@ tolerance_basis = "rounding of the printed value, digitisation accuracy, or expe
 - An entry with `bound = "lower"` is one-sided: the source states the result only as a minimum, such as a constraint its optimiser met. The test asserts `result >= value - atol`. An entry without `bound` is two-sided.
 - A digitised value is read from the figure image embedded in the source PDF, and the maintainer checks each reading on an overlay of the original figure before entering it.
 - A published value that proves unreproducible keeps its entry. The investigation is recorded under the spec's "Ambiguities and errata", together with an explicit decision on whether the test stays.
+- An entry with excluded is a published value this project cannot test. The tests do not assert it, and they list it with its reason in their output.
