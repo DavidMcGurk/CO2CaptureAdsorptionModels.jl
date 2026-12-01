@@ -9,15 +9,35 @@ the specs in `docs/specs/`; departures from a cited method are logged in
 module CO2CaptureAdsorptionModels
 
 using Dates: Dates, DateTime, UTC, now
+import Mocca
 using SHA: sha256
 using StableRNGs: StableRNG
 using TOML: TOML
 
+# parameters.jl defines Departure, which start_run in runs.jl records.
+include("haghpanah2013/parameters.jl")
 include("runs.jl")
 include("reference.jl")
+include("haghpanah2013/isotherm.jl")
+include("haghpanah2013/builders.jl")
+include("haghpanah2013/records.jl")
+include("haghpanah2013/metrics.jl")
+include("haghpanah2013/extractors.jl")
 
 export Run, results_root, start_run, finish_run, write_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
 export load_reference, reference_check
+
+# haghpanah2013 case. purity, recovery and productivity are not exported: Mocca exports
+# the same names.
+export IsothermParameters, ColumnParameters, LDFParameters, OperatingParameters, EnergyParameters
+export Haghpanah2013Parameters, haghpanah2013_parameters, table6_operating, Departure, apply_departures
+export Haghpanah2013Isotherm, haghpanah2013_isotherm, heat_of_adsorption
+export ldf_model, haghpanah2013_gas, haghpanah2013_adsorbent, breakthrough_process, cycle_process
+export BED, FEED_DEVICE, PRODUCT_DEVICE, EXTRACT_DEVICE
+export DeviceRecord, device_record, restrict, step_windows
+export component_moles, face_flow, inlet_face_pressure, E_press, E_ads, E_bd, E_evac, E_T, kWh_per_t
+export energy_penalty, css_error, css_reached
+export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
 
 end

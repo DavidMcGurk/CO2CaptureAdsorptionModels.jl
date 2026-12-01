@@ -1,0 +1,32 @@
+# Four-step VSA cycle, haghpanah2013 7.5-7.9 and U5, Table 4 base case, at the stated inputs.
+# Run: julia --project experiments/cycle.jl experiments/configs/cycle.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+# A Table 6 point instead: parameter_set = "table6" and P_L = <evacuation pressure, Pa>.
+
+[numerics]
+# Provisional grid: N = 30, the paper's choice for optimisation (spec 9.6) and the
+# coarsest cycle grid of X1 (plan A3), which fixes the grid and time step later.
+ncells = 30
+# 500 cycles, as the paper's runs "up to 500 cycles to ensure the attainment of CSS"
+# (spec 9.6). About 12 min at N = 30, max_dt = 1 s (plan A3, cost).
+cycles = 500
+max_dt = 1.0   # s, largest solver step; provisional until X1
+# s, first step of each stage, doubling up to max_dt: Mocca's default min(0.05, max_dt)
+# (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+# Keep the number of steps of each stage when its duration changes (Mocca.TimeStepping);
+# false: the steps follow the durations, as Mocca does for a process without duration
+# design variables.
+keep_step_pattern = false
+# Relative convergence criterion of Mocca's nonlinear solver: Mocca's default 1e-6
+# (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+
+# Changes to the stated inputs (decision 9), as group.field = factor, e.g. ldf.D_m = 2.0
+# (quote a non-ASCII field name: column."μ" = 1.1).
+# Empty: the stated inputs.
+[departures]

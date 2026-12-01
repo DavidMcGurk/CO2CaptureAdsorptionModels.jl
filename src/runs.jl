@@ -133,27 +133,53 @@ function write_provenance(path::AbstractString, record::AbstractDict)
 end
 
 """
-    start_run(name::AbstractString, config_path::AbstractString; root, repository, start_time) -> Run
+    departure_tables(departures::AbstractVector) -> Vector{Dict{String, Any}}
+
+One provenance table per departure, in order: `input` as `"group.field"`, `spec_value` in
+the field's SI unit and `factor`. Throws if an entry is not a `Departure`.
+"""
+function departure_tables(departures::AbstractVector)
+    for departure in departures
+        departure isa Departure ||
+            throw(ArgumentError("departures must be Departure values (see apply_departures), got $(repr(departure))"))
+    end
+    return Dict{String, Any}[
+        Dict{String, Any}(
+            "input" => "$(departure.input[1]).$(departure.input[2])",
+            "spec_value" => departure.spec_value,
+            "factor" => departure.factor,
+        ) for departure in departures
+    ]
+end
+
+"""
+    start_run(name::AbstractString, config_path::AbstractString; root, repository, start_time, departures) -> Run
 
 Keywords: `root::AbstractString = results_root()`, `repository::AbstractString =
-package_root()`, `start_time::DateTime = now(UTC)`.
+package_root()`, `start_time::DateTime = now(UTC)`, `departures::AbstractVector =
+Departure[]`.
 
 Start a run: create `<root>/<name>_<yyyymmddTHHMMSSZ>_<short commit>/`, copy the config
 into it as `config.toml`, and write `provenance.toml` with the git commit of
 `repository`, whether its tree is dirty (new files that are not ignored count), whether
 the commit is on `origin/main` as of the last fetch, the SHA-256 of
 `repository/Manifest.toml`, the Julia version, thread count, hostname, seed and the start
-time. `start_time` is a UTC time.
+time. `start_time` is a UTC time. The `departures` from the stated inputs (decision 9,
+see `apply_departures`) are recorded as `[[departures]]` tables with `input =
+"group.field"`, `spec_value` and `factor`; the `departures` field is an empty array when
+there are none.
 
 Throws, before anything is written, if `name` is not a plain file name, `root` is empty, the config has
-no valid `seed`, the commit cannot be read, or the manifest is missing; and if the run
-directory already exists, since `results/` is write-once.
+no valid `seed`, an entry of `departures` is not a `Departure`, the commit cannot be read,
+or the manifest is missing; and if the run directory already exists, since `results/` is
+write-once.
 """
 function start_run(
         name::AbstractString, config_path::AbstractString;
         root::AbstractString = results_root(),
         repository::AbstractString = package_root(),
         start_time::DateTime = now(UTC),
+        departures::AbstractVector = Departure[],
     )
     (!isempty(name) && name == basename(name) && name ∉ (".", "..")) ||
         throw(ArgumentError("run name must be a plain file name, got $(repr(name))"))
@@ -162,6 +188,7 @@ function start_run(
     isfile(config_path) || throw(ArgumentError("config file not found: $(repr(config_path))"))
     config = TOML.parsefile(config_path)
     seed = config_seed(config)
+    departure_records = departure_tables(departures)
     commit, short_commit = git_commit(repository)
     dirty = git_dirty(repository)
     on_origin_main = git_on_origin_main(repository)
@@ -185,6 +212,7 @@ function start_run(
         "hostname" => gethostname(),
         "seed" => seed,
         "start_time" => Dates.format(start_time, RECORD_TIME_FORMAT),
+        "departures" => departure_records,
     )
     write_provenance(joinpath(directory, PROVENANCE_RECORD), record)
     return Run(directory, config, seed)

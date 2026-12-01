@@ -1,0 +1,31 @@
+# Dynamic column breakthrough, haghpanah2013 7.1 and U3, at the stated inputs.
+# Run: julia --project experiments/breakthrough.jl experiments/configs/breakthrough.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+# Provisional grid: N = 100, the coarsest breakthrough grid of X1 (plan A3), which fixes
+# the grid and time step later.
+ncells = 100
+# s; covers the Figure 4a time axis (V2: 0-8000, tau = t v_0/L = t here) and the elution
+# of the heat front (V4, about 3600 s), the completion criterion of spec 9.5.
+duration = 8000.0
+max_dt = 1.0   # s, largest solver step; provisional until X1
+# s, first step of each stage, doubling up to max_dt: Mocca's default min(0.05, max_dt)
+# (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+# Keep the number of steps of each stage when its duration changes (Mocca.TimeStepping);
+# false: the steps follow the durations, as Mocca does for a process without duration
+# design variables.
+keep_step_pattern = false
+# Relative convergence criterion of Mocca's nonlinear solver: Mocca's default 1e-6
+# (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+
+# Changes to the stated inputs (decision 9), as group.field = factor, e.g. ldf.D_m = 2.0
+# (quote a non-ASCII field name: column."μ" = 1.1).
+# Empty: the stated inputs.
+[departures]

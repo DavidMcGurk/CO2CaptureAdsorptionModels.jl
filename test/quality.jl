@@ -3,9 +3,7 @@ using JET
 using Runic
 
 @testset "Aqua.jl package quality checks" begin
-    # Mocca is a declared dependency that src/ does not load yet, which Aqua reports as
-    # stale. Remove this ignore as soon as src/ does `using Mocca`.
-    Aqua.test_all(CO2CaptureAdsorptionModels; stale_deps = (ignore = [:Mocca],))
+    Aqua.test_all(CO2CaptureAdsorptionModels)
 end
 
 @testset "JET.jl static analysis of CO2CaptureAdsorptionModels" begin

@@ -7,7 +7,7 @@ Status: approved (DM, 2026-11-30). Approval covers the structure: order of work,
 Build evidence in this repository, reproducible from a commit, that decides between three outcomes for V2–V6 and V9:
 
 1. **Not reproducible** from the paper's stated inputs, with the evidence.
-2. **A logged deviation** for a small, physically plausible set of inferred inputs (D007 onwards). Inferred values never enter the spec.
+2. **A logged deviation** for a small, physically plausible set of inferred inputs (the next free IDs in `docs/deviations.md`). Inferred values never enter the spec.
 3. **Errata**, only where a source confirms them: a published correction, the SI, the thesis behind the paper, a verified spec of a companion paper, or the authors.
 
 The outside report supplies hypotheses only. It and its archive are **untracked, preliminary working material** in `docs/investigations/` (not in git, unreviewed; todo 1(f)): `haghpanah2013-mocca-independent-pass.md` and `conformance-pass-runs.tar.gz`. This plan's results are what count; the report is not reproduced or compared against. None of its numbers becomes a test expectation or a config value, and no experiment reads the archive, so both files can be deleted once conformance Sec. 8, point 1 cites this plan's results instead.
@@ -58,10 +58,10 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 
 **A2. The case built from the spec through Mocca's public API** (skill `implement-from-spec`)
 - **Parameters:** structs from spec Secs. 8.1–8.6, in SI units.
-- **Isotherm:**
-  - the exported `DualSiteLangmuir(; qsb, b0, ΔUb, qsd, d0, ΔUd)`, with capacities $\rho_s \times$ Table 2 in mol m⁻³ (E1 (a)), converted once at the input boundary;
-  - wrapped in an own `AbstractIsotherm` whose `compute_enthalpy` returns $\Delta U_{b,i} - RT$ (D002, negative);
-  - not `dual_site_langmuir(...; basis = :mass)`, which needs the unexported `build_isotherm`.
+- **Isotherm** (changed on 2026-12-01 by Q1 of the A2 test list):
+  - an own `AbstractIsotherm` that evaluates Eqs. (37)–(39) itself with R = 8.314 (decision 3), with capacities $\rho_s \times$ Table 2 in mol m⁻³ (E1 (a)), converted once at the input boundary. Delegating to Mocca's `DualSiteLangmuir` would put Mocca's R into the Arrhenius factors, an offset of about 8e-4 (D005);
+  - its `compute_enthalpy` returns $\Delta U_{b,i} - RT$ (D002; negative);
+  - Mocca's `DualSiteLangmuir` serves only as a cross-check in the tests.
 - **LDF:** Mocca's own `LinearDrivingForce`, constructed explicitly with `LinearDrivingForce(; D_m, τ, ϵ_p, d_p)` and passed to `Adsorbent(...; mass_transfer)`. This keeps decision 2(c) withdrawn and needs no own mass transfer code.
 - **Builders** for the breakthrough (`Adiabatic()`) and the cycle:
   - feed pressure $P_H$;
@@ -115,7 +115,8 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
   - V2, V5 and V6 are compared with the Richardson limit.
 - **Steady state (decision 2):** Mocca's Newton method, checked at two grids against 500 plain cycles and against the D001 criterion, so that the error budget is not an artefact of the method.
 - **Cost:** from the report's logs, 500 plain cycles at N = 30 and `max_dt` = 1 s took about 12 min. At N = 240 and ⅛ s that grows to about a day per run, so the Newton route (decision 2) is the practical one. Where it runs is chosen in A2b; for the cluster a job script is written, then the work stops for DM.
-- Evidence run IDs go into new entries that supersede D003 and D004, since `docs/deviations.md` is append-only.
+- **Bed-end flows (D008, D009):** each cycle run also reports the paper's integrands of Eqs. (62)–(64) on its own face values next to Mocca's flows, and the backflow per step through each outlet valve, so the parts of D008 and D009 that do not vanish under refinement are measured separately from the Richardson estimate.
+- Evidence run IDs are added to D003, D004, D008 and D009, revised in place under their IDs.
 
 **A4. Validation tests V2–V9 at the stated inputs** (tier `validation`), with the grid and step from X1 and the tolerance rule of decision 1: each test asserts the reference tolerance alone, at a grid and step where X1's estimate of the remaining numerical error is at most one third of that tolerance, cited by run ID in the test's comment. Where that grid is unaffordable, the test runs at the finest affordable grid and reports the miss with the estimated numerical error; the tolerance is never widened. Most tests are expected to fail, and each failure is reported as a result.
 
@@ -181,7 +182,7 @@ Drafted with the `draft-spec` skill; comparisons only after DM verifies.
 
 1. **Tolerance rule for validation tests. Decided (DM, 2026-11-30):** the reference tolerance alone, at a grid and step where the estimated numerical error is at most one third of it, as D003 and D004 require; where that is unaffordable, report the miss with the estimated error, never widen (A4).
 2. **Steady-state route for the experiments. Decided (DM, 2026-11-30):** Mocca's Newton method for screening (X1, X3). It is checked against the validation routes, 500 plain cycles (V5, V6; decision 2(d) of the conformance doc) and the D001 criterion (V7, V8), at the stated inputs, at each finalist and at two grids in X1. With an own isotherm, Mocca's unexported `saturation_capacity` returns `nothing` (`src/physics/isotherms/isotherms.jl`:35), and the loading floor of its convergence measure falls to `eps()` (`src/operation/css.jl`:30–37). That floor matters only for a component whose loading is near zero everywhere, which is not the case here. The validation tests use the validation routes.
-3. **$R$ in D002's $-RT$. Decided (DM, 2026-11-30):** the spec's 8.314 (Table 3), in this package's parameter struct and used by every equation this package implements itself. Mocca's 8.3144598 is reachable only through the internal `Mocca.Framework.GAS_CONSTANT`. The model's residual then holds two values of $R$, about $5\times10^{-5}$ apart (about $4\times10^{-6}$ relative in $\Delta H$); stated when D005 is superseded with its code location.
+3. **$R$ in D002's $-RT$. Decided 2026-11-30:** the spec's 8.314 (Table 3), in this package's parameter struct and used by every equation this package implements itself. Mocca's 8.3144598 is reachable only through the internal `Mocca.Framework.GAS_CONSTANT`. The model's residual then holds two values of $R$, about $5\times10^{-5}$ apart (about $4\times10^{-6}$ relative in $\Delta H$); stated when D005 is revised with its code location.
 4. **$M_{N_2}$. Decided (DM, 2026-11-30):** the heat capacities are passed as molar values, 30.7 J mol⁻¹ K⁻¹, through `IdealGasConstantCp(cp)`, so no molar mass enters any equation this package uses. $M_{N_2}$, which the spec does not give, stays at Mocca's default, and the invariance test in A2 shows that no result depends on it. $M_{CO_2}$ (M4) is used by this package's own Eq. (70). Conformance row 'Heat capacities' updated to match.
 5. **Approval of the plan. Decided (DM, 2026-11-30):** approved, as stated in the status line. The written predictions of each hypothesis are approved separately, before X3.
 6. **Mocca-independent derivations. Decided (DM, 2026-11-30):** equilibrium theory (X2e) and the constant-pattern width (X2f, labelled approximate) are derived as limits of the paper's verified equations and verified by DM before use. An Ergun term is dropped: the paper states Darcy's law, and the term would be an outside formulation; if H3 does not explain the Figure 4a exit velocity, that is reported as unexplained. Consequence: H2 has only a scaling check independent of Mocca, so a conclusion on the LDF coefficient rests mainly on the unseen data.
@@ -220,8 +221,8 @@ Drafted with the `draft-spec` skill; comparisons only after DM verifies.
 |---|---|
 | Runs with provenance | `results/` |
 | New evidence replacing the report's | conformance Sec. 8, point 1, edited at DM's request |
-| X1 run IDs; code locations | new entries in `docs/deviations.md` superseding D003–D006 |
-| Inferred inputs | `docs/deviations.md`, D007 onwards, only under outcome (2) |
+| X1 run IDs; code locations | D003–D009 in `docs/deviations.md`, revised in place |
+| Inferred inputs | `docs/deviations.md`, the next free IDs, only under outcome (2) |
 | Investigation summary, and whether each test stays | spec Sec. 12, by DM or at DM's request |
 | Status | `docs/setup-todo.md`, item 1(c) |
 | New reference entries | `test/reference/`, by DM only |
