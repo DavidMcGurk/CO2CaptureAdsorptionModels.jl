@@ -3,10 +3,16 @@ name: Tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  # Each merge tests the merge commit itself, which kept runs record, and saves a
+  # package cache on main that the first run of every new PR can restore.
+  push:
+    branches: [main]
   workflow_dispatch:
 
+# A newer push to a PR replaces its run. Other runs are grouped by commit, so every
+# merge commit on main is tested and none is dropped from a queue.
 concurrency:
-  group: tests-${{ github.event.pull_request.number || github.ref }}
+  group: tests-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 permissions:
