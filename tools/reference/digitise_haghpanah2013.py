@@ -1,11 +1,13 @@
-"""Read validation targets V1, V2, V6 and V9 off Figures 3, 4 and 8 of Haghpanah et al. 2013
-(Ind. Eng. Chem. Res. 52, 4249-4265), using the images embedded in the PDF.
+"""Read validation targets V1, V2, V6, V9, V10 and V11 off Figures 3, 4, 8, 9a and 12 of
+Haghpanah et al. 2013 (Ind. Eng. Chem. Res. 52, 4249-4265), using the images embedded in
+the PDF. Figures 9a and 12 are read by haghpanah2013_figure9a.py and haghpanah2013_figure12.py.
 
     python digitise_haghpanah2013.py <paper.pdf> <output directory>
 
 Needs poppler's `pdfimages`, numpy, scipy and Pillow. Writes, into the output directory:
 the readings (readings.csv), the sample points of Figure 8 that another curve hides
-(figure8_hidden.csv), one overlay image per figure with every reading marked on the
+(figure8_hidden.csv), the markers of Figure 9a that another series covers
+(figure9a_hidden.csv), one overlay image per figure with every reading marked on the
 original, and a log. build_reference_draft.py turns the readings into the reference file.
 
 Each axis is calibrated from the two frame lines whose values the tick labels give; the
@@ -19,7 +21,7 @@ import math
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -28,73 +30,14 @@ from scipy import ndimage
 from scipy.interpolate import PchipInterpolator
 from scipy.signal import savgol_filter
 
+from haghpanah2013_figure9a import figure9a
+from haghpanah2013_figure12 import figure12
+from digitise_common import (
+    Axes, Reading, Report, column_centres, components, crossings, group_centres, mark, tick_check, write_readings,
+)
+
 GAS_CONSTANT = 8.314  # Pa m3 mol-1 K-1, Table 3
 T_FEED = 298.15  # K, Table 3
-
-
-@dataclass(frozen=True)
-class Axes:
-    """Linear axes of one panel: pixel positions of two known values on each axis."""
-
-    col0: float
-    col1: float
-    x0: float
-    x1: float
-    row0: float
-    row1: float
-    y0: float
-    y1: float
-
-    def x(self, col: np.ndarray | float) -> np.ndarray | float:
-        return self.x0 + (col - self.col0) / (self.col1 - self.col0) * (self.x1 - self.x0)
-
-    def y(self, row: np.ndarray | float) -> np.ndarray | float:
-        return self.y0 + (row - self.row0) / (self.row1 - self.row0) * (self.y1 - self.y0)
-
-    def col(self, x: np.ndarray | float) -> np.ndarray | float:
-        return self.col0 + (x - self.x0) / (self.x1 - self.x0) * (self.col1 - self.col0)
-
-    def row(self, y: np.ndarray | float) -> np.ndarray | float:
-        return self.row0 + (y - self.y0) / (self.y1 - self.y0) * (self.row1 - self.row0)
-
-    @property
-    def x_per_px(self) -> float:
-        return abs((self.x1 - self.x0) / (self.col1 - self.col0))
-
-    @property
-    def y_per_px(self) -> float:
-        return abs((self.y1 - self.y0) / (self.row1 - self.row0))
-
-
-@dataclass
-class Reading:
-    id: str
-    target: str
-    source: str
-    quantity: str
-    conditions: str
-    value: float
-    unit: str
-    atol: float
-    basis: str
-    note: str = ""
-
-
-@dataclass
-class Report:
-    readings: list[Reading] = field(default_factory=list)
-    log: list[str] = field(default_factory=list)
-
-    def say(self, text: str) -> None:
-        print(text)
-        self.log.append(text)
-
-
-def group_centres(idx: np.ndarray) -> list[float]:
-    if idx.size == 0:
-        return []
-    splits = np.flatnonzero(np.diff(idx) > 1) + 1
-    return [float(g.mean()) for g in np.split(idx, splits)]
 
 
 def colour_masks(rgb: np.ndarray) -> dict[str, np.ndarray]:
@@ -106,25 +49,6 @@ def colour_masks(rgb: np.ndarray) -> dict[str, np.ndarray]:
         "blue": (b > 140) & (r < 110) & (g < 110),
         "green": (g > 110) & (r < 150) & (b < 110),
     }
-
-
-def components(mask: np.ndarray, min_size: int) -> np.ndarray:
-    """The union of the connected components of `mask` with at least `min_size` pixels."""
-    labels, count = ndimage.label(mask, structure=np.ones((3, 3)))
-    if count == 0:
-        return np.zeros_like(mask)
-    sizes = ndimage.sum(mask, labels, index=range(1, count + 1))
-    return np.isin(labels, np.flatnonzero(sizes >= min_size) + 1)
-
-
-def column_centres(mask: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """For each column with curve pixels: the column, the centroid row and the vertical extent."""
-    cols = np.flatnonzero(mask.any(axis=0))
-    rows_idx = np.arange(mask.shape[0])[:, None]
-    centre = (mask[:, cols] * rows_idx).sum(axis=0) / mask[:, cols].sum(axis=0)
-    top = np.argmax(mask[:, cols], axis=0)
-    bottom = mask.shape[0] - 1 - np.argmax(mask[::-1, cols], axis=0)
-    return cols, centre, bottom - top + 1
 
 
 @dataclass(frozen=True)
@@ -172,36 +96,6 @@ def dotted_curve(dots: np.ndarray, other_ink: np.ndarray, min_size: int) -> Dott
     paired = np.concatenate(([False], near)) | np.concatenate((near, [False]))
     cols, rows = cols[paired], rows[paired]
     return DottedCurve(cols, rows, PchipInterpolator(cols, rows), spacing)
-
-
-def crossings(x: np.ndarray, y: np.ndarray, level: float) -> list[float]:
-    s = y - level
-    idx = np.flatnonzero(s[:-1] * s[1:] < 0)
-    return [float(x[i] + (x[i + 1] - x[i]) * (-s[i]) / (s[i + 1] - s[i])) for i in idx]
-
-
-def tick_check(dark: np.ndarray, ax: Axes, x_band: tuple[int, int], x_values: list[float], y_band: tuple[int, int], y_values: list[float]) -> float:
-    """Largest distance in pixels between a tick mark and where the calibration puts its value.
-
-    `x_band` is a pair of rows crossed by the x-axis tick marks, `y_band` a pair of columns
-    crossed by the y-axis tick marks.
-    """
-    worst = 0.0
-    found_x = np.array(group_centres(np.flatnonzero(dark[x_band[0] : x_band[1], :].all(axis=0))))
-    found_y = np.array(group_centres(np.flatnonzero(dark[:, y_band[0] : y_band[1]].all(axis=1))))
-    for value in x_values:
-        worst = max(worst, float(np.abs(found_x - ax.col(value)).min()))
-    for value in y_values:
-        worst = max(worst, float(np.abs(found_y - ax.row(value)).min()))
-    return worst
-
-
-def mark(draw: ImageDraw.ImageDraw, col: float, row: float, radius: int, colour: tuple[int, int, int]) -> None:
-    draw.ellipse([col - radius, row - radius, col + radius, row + radius], outline=colour, width=max(2, radius // 4))
-    draw.line([col - 2 * radius, row, col - radius, row], fill=colour, width=max(1, radius // 6))
-    draw.line([col + radius, row, col + 2 * radius, row], fill=colour, width=max(1, radius // 6))
-    draw.line([col, row - 2 * radius, col, row - radius], fill=colour, width=max(1, radius // 6))
-    draw.line([col, row + radius, col, row + 2 * radius], fill=colour, width=max(1, radius // 6))
 
 
 def dsl_loading(p_co2: float, p_n2: float, component: str) -> float:
@@ -578,8 +472,8 @@ def figure8(image: Image.Image, out_dir: Path, report: Report) -> list[dict[str,
 # ----------------------------------------------------------------------------------------
 
 def extract_images(pdf: Path, work: Path) -> dict[str, Image.Image]:
-    subprocess.run(["pdfimages", "-png", "-f", "5", "-l", "10", str(pdf), str(work / "img")], check=True)
-    wanted = {(3796, 2566): "figure3", (1762, 1579): "figure4", (958, 2505): "figure8"}
+    subprocess.run(["pdfimages", "-png", "-f", "5", "-l", "13", str(pdf), str(work / "img")], check=True)
+    wanted = {(3796, 2566): "figure3", (1762, 1579): "figure4", (958, 2505): "figure8", (1000, 1515): "figure9", (1000, 681): "figure12"}
     found = {}
     for path in sorted(work.glob("img-*.png")):
         image = Image.open(path)
@@ -591,22 +485,16 @@ def extract_images(pdf: Path, work: Path) -> dict[str, Image.Image]:
     return found
 
 
-def shown(value: float, atol: float) -> str:
-    """The value with one more decimal place than the leading digit of its tolerance."""
-    decimals = max(0, 1 - math.floor(math.log10(atol)))
-    return f"{value:.{decimals}f}"
-
-
-def write_outputs(report: Report, hidden: list[dict[str, str]], out_dir: Path) -> None:
-    with open(out_dir / "readings.csv", "w", newline="") as fh:
-        writer = csv.writer(fh, lineterminator="\n")
-        writer.writerow(["id", "target", "source", "quantity", "conditions", "value", "unit", "atol", "tolerance_basis", "note"])
-        for x in report.readings:
-            writer.writerow([x.id, x.target, x.source, x.quantity, x.conditions, shown(x.value, x.atol), x.unit, f"{x.atol:.2g}", x.basis, x.note])
+def write_outputs(report: Report, hidden: list[dict[str, str]], hidden_9a: list[dict[str, str]], out_dir: Path) -> None:
+    write_readings(report.readings, out_dir / "readings.csv")
     with open(out_dir / "figure8_hidden.csv", "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=["panel", "quantity", "step", "Z", "status", "behind", "value_of_covering_curve"], lineterminator="\n")
         writer.writeheader()
         writer.writerows(hidden)
+    with open(out_dir / "figure9a_hidden.csv", "w", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=["id", "panel", "series", "N", "status", "reason", "covered_by"], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(hidden_9a)
     (out_dir / "digitisation_log.txt").write_text("\n".join(report.log) + "\n")
 
 
@@ -619,8 +507,13 @@ def main(pdf: str, out: str) -> None:
         figure3(images["figure3"], out_dir, report)
         figure4(images["figure4"], out_dir, report)
         hidden = figure8(images["figure8"], out_dir, report)
-    report.say(f"{len(report.readings)} readings; {len(hidden)} sample points of Figure 8 hidden behind another curve")
-    write_outputs(report, hidden, out_dir)
+        hidden_9a = figure9a(images["figure9"], out_dir, report)
+        hidden_12 = figure12(images["figure12"], out_dir, report)
+    if hidden_12:
+        raise SystemExit(f"Figure 12: a minimum-energy marker is covered by another series: {hidden_12}")
+    report.say(f"{len(report.readings)} readings; {len(hidden)} sample points of Figure 8 hidden behind another curve; "
+               f"{len(hidden_9a)} markers of Figure 9a covered by another series")
+    write_outputs(report, hidden, hidden_9a, out_dir)
 
 
 if __name__ == "__main__":

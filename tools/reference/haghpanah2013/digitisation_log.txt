@@ -72,4 +72,85 @@ Figure 8b, q_CO2/q_s,0: 0.00124 in Z per px, 0.000124 per px; intermediate ticks
    check, q_CO2/q_s,0 at the feed end after adsorption: read 0.5860 at Z = 0.004; Eq. (37) at the feed state (1 bar, y = 0.15, T0) gives 0.5880
 Figure 8c, y_CO2: 0.00124 in Z per px, 0.001550 per px; intermediate ticks within 0.70 px
    check, y_CO2 at the feed end after adsorption (expected the feed value 0.15): read 0.1496 at Z = 0.004
-148 readings; 11 sample points of Figure 8 hidden behind another curve
+Figure 9a: left frame at col 133.553 (recovery) / 133.553 (purity), right frame at col 978.783 / 978.783
+   recovery: 38 frame line at row 16.867, 32 tick marks at row 254.452; purity: 89.0 tick marks at row 307.287, 87.0 frame line at row 545.017
+   recovery: 0.39043 N/px, 0.025254 %/px; intermediate ticks within 0.41 px (x ticks below and above the frame, y ticks left and right)
+   purity: 0.39043 N/px, 0.008413 %/px; intermediate ticks within 0.41 px (x ticks below and above the frame, y ticks left and right)
+   recovery: darkness-weighted intermediate y ticks within 0.08 px of the calibration
+   purity: darkness-weighted intermediate y ticks within 0.15 px of the calibration
+   darkness-weighted intermediate x ticks within 0.21 px of the calibration
+   legend box rows 370-528, cols 686-944
+   legend UDS marker: size 7.33 px (half-diagonal), fit rms 0.39 px over 28 px, 61% of the outline visible
+   legend WENO marker: size 7.40 px (radius), fit rms 0.47 px over 52 px, 78% of the outline visible
+   UDS data markers: fitted size 8.86-9.08 px, median 8.98 px (the legend marker is drawn smaller, 7.33 px)
+   WENO data markers: fitted size 8.74-9.26 px, median 8.91 px (the legend marker is drawn smaller, 7.40 px)
+   v10-uds-recovery-n010: 32.462 % +/- 0.0505; centre col 159.35 (+0.18 px from N), row 236.15, size 8.88 px, rms 0.39 px over 59 px; outline 86% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 14%
+   v10-uds-recovery-n020: 33.916 % +/- 0.0505; centre col 184.93 (+0.15 px from N), row 178.57, size 8.99 px, rms 0.40 px over 49 px; outline 72% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 28%
+   v10-uds-recovery-n030: 34.485 % +/- 0.0505; centre col 210.48 (+0.08 px from N), row 156.05, size 9.08 px, rms 0.35 px over 46 px; outline 71% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 29%
+   v10-uds-recovery-n050: 35.014 % +/- 0.0505; centre col 261.61 (-0.01 px from N), row 135.10, size 8.92 px, rms 0.46 px over 52 px; outline 74% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 26%
+   v10-uds-recovery-n075: 35.277 % +/- 0.0505; centre col 325.83 (+0.18 px from N), row 124.67, size 8.99 px, rms 0.45 px over 44 px; outline 68% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 32%
+   v10-uds-recovery-n100: 35.420 % +/- 0.0505; centre col 389.50 (-0.19 px from N), row 119.03, size 9.03 px, rms 0.35 px over 40 px; outline 72% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 28%
+   v10-uds-recovery-n200: 35.623 % +/- 0.0505; centre col 645.72 (-0.09 px from N), row 111.00, size 8.86 px, rms 0.46 px over 31 px; outline 56% visible, 85% free of other series (top 68%, bottom 100%); invisible part of the outline on: van Leer line or marker (blue) 3%; UDS line (green) 31%; WENO line (magenta) 4%
+   v10-uds-recovery-n300: 35.686 % +/- 0.0505; centre col 901.95 (+0.01 px from N), row 108.48, size 9.03 px, rms 0.39 px over 37 px; outline 67% visible, 79% free of other series (top 53%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 18%; van Leer line or marker (blue) 3%; Superbee line or marker (red) 1%; UDS line (green) 18%; WENO line (magenta) 1%
+   v10-weno-recovery-n010: 35.101 % +/- 0.0505; centre col 159.19 (+0.03 px from N), row 131.67, size 8.93 px, rms 0.45 px over 74 px; outline 89% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO line (magenta) 11%
+   v10-weno-recovery-n020: 35.663 % +/- 0.0505; centre col 184.62 (-0.16 px from N), row 109.41, size 8.99 px, rms 0.47 px over 46 px; outline 68% visible, 86% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 3%; van Leer line or marker (blue) 14%; WENO line (magenta) 22%
+   v10-weno-recovery-n030: 35.765 % +/- 0.0505; centre col 210.39 (+0.00 px from N), row 105.37, size 8.89 px, rms 0.38 px over 47 px; outline 69% visible, 82% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 6%; WENO line (magenta) 22%
+   v10-weno-recovery-n050: 35.841 % +/- 0.0505; centre col 261.64 (+0.02 px from N), row 102.37, size 8.86 px, rms 0.41 px over 53 px; outline 81% visible, 88% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 8%; van Leer line or marker (blue) 4%; Superbee line or marker (red) 1%; WENO line (magenta) 11%
+   v10-weno-recovery-n075: 35.851 % +/- 0.0505; centre col 325.70 (+0.05 px from N), row 101.98, size 8.85 px, rms 0.41 px over 49 px; outline 79% visible, 89% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 7%; van Leer line or marker (blue) 3%; Superbee line or marker (red) 3%; WENO line (magenta) 14%
+   v10-weno-recovery-n100: 35.852 % +/- 0.0505; centre col 389.70 (+0.02 px from N), row 101.92, size 8.82 px, rms 0.42 px over 47 px; outline 79% visible, 88% free of other series (top 100%, bottom 89%); invisible part of the outline on: WENO N=1000 dashed line (black) 7%; van Leer line or marker (blue) 1%; Superbee line or marker (red) 1%; WENO line (magenta) 11%
+   v10-weno-recovery-n200: NOT READ (bottom of the outline 0% free of other series); centre col 645.76 (-0.06 px from N), row 102.21, size 8.74 px, rms 0.41 px over 29 px; outline 53% visible, 61% free of other series (top 100%, bottom 0%); invisible part of the outline on: WENO N=1000 dashed line (black) 8%; van Leer line or marker (blue) 7%; Superbee line or marker (red) 1%; UDS line (green) 26%; WENO line (magenta) 12%
+   v10-weno-recovery-n300: 35.841 % +/- 0.0505; centre col 901.95 (+0.01 px from N), row 102.34, size 8.90 px, rms 0.41 px over 50 px; outline 78% visible, 85% free of other series (top 100%, bottom 79%); invisible part of the outline on: van Leer line or marker (blue) 1%; Superbee line or marker (red) 4%; UDS line (green) 14%; WENO line (magenta) 12%
+   v10-uds-purity-n010: 87.795 % +/- 0.0168; centre col 159.01 (-0.15 px from N), row 450.49, size 9.05 px, rms 0.35 px over 58 px; outline 85% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 15%
+   v10-uds-purity-n020: 88.236 % +/- 0.0168; centre col 184.50 (-0.28 px from N), row 398.05, size 9.00 px, rms 0.38 px over 45 px; outline 68% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 32%
+   v10-uds-purity-n030: 88.397 % +/- 0.0168; centre col 210.41 (+0.01 px from N), row 378.91, size 8.91 px, rms 0.46 px over 53 px; outline 74% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 26%
+   v10-uds-purity-n050: 88.532 % +/- 0.0168; centre col 261.60 (-0.02 px from N), row 362.88, size 8.98 px, rms 0.42 px over 46 px; outline 74% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 26%
+   v10-uds-purity-n075: 88.601 % +/- 0.0168; centre col 325.87 (+0.22 px from N), row 354.66, size 8.91 px, rms 0.43 px over 43 px; outline 72% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 28%
+   v10-uds-purity-n100: 88.638 % +/- 0.0168; centre col 389.68 (-0.00 px from N), row 350.28, size 8.96 px, rms 0.44 px over 39 px; outline 74% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: UDS line (green) 26%
+   v10-uds-purity-n200: 88.688 % +/- 0.0168; centre col 645.78 (-0.04 px from N), row 344.35, size 8.96 px, rms 0.47 px over 34 px; outline 65% visible, 86% free of other series (top 79%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 10%; van Leer line or marker (blue) 7%; UDS line (green) 28%
+   v10-uds-purity-n300: 88.708 % +/- 0.0168; centre col 901.66 (-0.28 px from N), row 341.98, size 8.98 px, rms 0.43 px over 42 px; outline 71% visible, 81% free of other series (top 58%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 18%; Superbee line or marker (red) 3%; UDS line (green) 15%
+   v10-weno-purity-n010: 88.567 % +/- 0.0168; centre col 159.19 (+0.02 px from N), row 358.72, size 8.92 px, rms 0.46 px over 75 px; outline 88% visible, 100% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO line (magenta) 12%
+   v10-weno-purity-n020: 88.717 % +/- 0.0168; centre col 185.10 (+0.32 px from N), row 340.97, size 8.98 px, rms 0.69 px over 40 px; outline 62% visible, 72% free of other series (top 89%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 8%; van Leer line or marker (blue) 21%; Superbee line or marker (red) 3%; WENO line (magenta) 14%
+   v10-weno-purity-n030: NOT READ (top of the outline 37% free of other series); centre col 210.44 (+0.04 px from N), row 337.86, size 9.13 px, rms 0.70 px over 40 px; outline 60% visible, 60% free of other series (top 37%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 11%; van Leer line or marker (blue) 18%; Superbee line or marker (red) 17%
+   v10-weno-purity-n050: 88.749 % +/- 0.0168; centre col 261.56 (-0.06 px from N), row 337.11, size 8.92 px, rms 0.70 px over 44 px; outline 69% visible, 69% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 10%; Superbee line or marker (red) 15%
+   v10-weno-purity-n075: 88.751 % +/- 0.0168; centre col 325.90 (+0.25 px from N), row 336.87, size 8.91 px, rms 0.41 px over 39 px; outline 69% visible, 69% free of other series (top 100%, bottom 95%); invisible part of the outline on: WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 10%; Superbee line or marker (red) 11%
+   v10-weno-purity-n100: 88.749 % +/- 0.0168; centre col 389.70 (+0.01 px from N), row 337.13, size 8.86 px, rms 0.44 px over 33 px; outline 67% visible, 67% free of other series (top 100%, bottom 100%); invisible part of the outline on: WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 12%; Superbee line or marker (red) 15%
+   v10-weno-purity-n200: NOT READ (44% of the outline free of other series; bottom of the outline 42% free of other series); centre col 645.61 (-0.20 px from N), row 337.85, size 9.26 px, rms 0.36 px over 23 px; outline 44% visible, 44% free of other series (top 95%, bottom 42%); invisible part of the outline on: WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 15%; Superbee line or marker (red) 18%; UDS line (green) 29%
+   v10-weno-purity-n300: 88.746 % +/- 0.0168; centre col 901.95 (+0.00 px from N), row 337.45, size 8.84 px, rms 0.47 px over 41 px; outline 65% visible, 65% free of other series (top 95%, bottom 68%); invisible part of the outline on: van Leer line or marker (blue) 6%; Superbee line or marker (red) 15%; UDS line (green) 12%
+   check, recovery: dashed WENO N=1000 line at row 103.00 (median centre of the black pixels over 289 columns of 21 whole dashes, 5 px thick, column centres 103.00-103.00) = 35.825 %; V5 prints 35.83 % (difference -0.005 %, -0.21 px)
+   check, recovery: darkness-weighted dash centre at row 102.28 (column values 102.16-103.38) = 35.843 %; difference from V5 +0.013 %, +0.52 px
+   check, purity: dashed WENO N=1000 line at row 338.00 (median centre of the black pixels over 311 columns of 21 whole dashes, 5 px thick, column centres 338.00-338.00) = 88.742 %; V5 prints 88.74 % (difference +0.002 %, +0.19 px)
+   check, purity: darkness-weighted dash centre at row 337.33 (column values 337.15-338.68) = 88.747 %; difference from V5 +0.007 %, +0.86 px
+Figure 12: frame at columns 131.5, 872.5 (productivity 0.3, 4.3) and rows 558.5, 88.5 (energy 100, 600 kWh/t)
+   0.005398 mol/(m3 s) per px, 1.0638 kWh/t per px; ticks 1.3, 2.3, 3.3 and 200-500 within 0.50 px of the calibration
+Figure 12, legend markers as templates:
+   legend anchor column 705.89 (x-centroids of the diamond, down-pointing triangle, square: 705.84, 705.84, 705.99)
+   legend anchor rows 357.52 + 29.973 n (y-centroids of the diamond, left-pointing triangle, square off the line by +0.03, -0.04, +0.01 px)
+   legend 0.1 bar (diamond): anchor minus coverage centroid +0.05 px in x, -0.03 px in y; 127 px at coverage >= 0.5
+   legend 0.07 bar (left-pointing triangle): anchor minus coverage centroid +0.28 px in x, +0.04 px in y; 140 px at coverage >= 0.5
+   legend 0.05 bar (down-pointing triangle): anchor minus coverage centroid +0.05 px in x, +0.01 px in y; 121 px at coverage >= 0.5
+   legend 0.03 bar (square): anchor minus coverage centroid -0.10 px in x, -0.01 px in y; 241 px at coverage >= 0.5
+   legend 0.02 bar (right triangle): anchor minus coverage centroid +0.02 px in x, +0.29 px in y; 78 px at coverage >= 0.5
+   masked: 47 black components inside the frame (dots of the VSA box and its label), dilated by 2 px, 7153 px
+Figure 12, leftmost marker of each series:
+   0.1 bar (diamond): component of 256 px from column 273; outline rows used 14 (neighbour 0), columns used 11 (neighbour 3), empty 0; rows of the window with the outline masked 0, columns 0
+      fitted outline residuals rms 0.06 px, max 0.18 px; centre at column 280.34, row 182.69; leftmost-pixel estimate column 280.38 (+0.04 px)
+      footprint 127 px: 0 px of another colour, 0 px of the VSA dots
+      productivity 1.1035 +/- 0.0108 mol/(m3 s); check, energy read 499.80 kWh/t, Table 6 499.65: +0.15 kWh/t = +0.14 px
+   0.07 bar (left-pointing triangle): component of 130 px from column 269; outline rows used 15 (neighbour 0), columns used 15 (neighbour 0), empty 0; rows of the window with the outline masked 0, columns 0
+      fitted outline residuals rms 0.14 px, max 0.69 px; centre at column 279.11, row 287.26; leftmost-pixel estimate column 279.07 (-0.04 px)
+      footprint 140 px: 0 px of another colour, 0 px of the VSA dots
+      productivity 1.0968 +/- 0.0108 mol/(m3 s); check, energy read 388.55 kWh/t, Table 6 388.68: -0.13 kWh/t = -0.12 px
+   0.05 bar (down-pointing triangle): component of 121 px from column 170; outline rows used 14 (neighbour 0), columns used 14 (neighbour 0), empty 0; rows of the window with the outline masked 0, columns 0
+      fitted outline residuals rms 0.03 px, max 0.07 px; centre at column 176.87, row 371.49; leftmost-pixel estimate column 177.00 (+0.13 px)
+      footprint 121 px: 0 px of another colour, 0 px of the VSA dots
+      productivity 0.5449 +/- 0.0108 mol/(m3 s); check, energy read 298.95 kWh/t, Table 6 298.92: +0.03 kWh/t = +0.03 px
+   0.03 bar (square): component of 360 px from column 218; outline rows used 15 (neighbour 0), columns used 15 (neighbour 0), empty 0; rows of the window with the outline masked 0, columns 0
+      fitted outline residuals rms 0.05 px, max 0.24 px; centre at column 225.89, row 463.34; leftmost-pixel estimate column 225.89 (+0.00 px)
+      footprint 241 px: 0 px of another colour, 0 px of the VSA dots
+      productivity 0.8095 +/- 0.0108 mol/(m3 s); check, energy read 201.23 kWh/t, Table 6 201.50: -0.27 kWh/t = -0.25 px
+   0.02 bar (right triangle): component of 974 px from column 164; outline rows used 3 (neighbour 0), columns used 10 (neighbour 0), empty 0; rows of the window with the outline masked 27, columns 5
+      fitted outline residuals rms 0.01 px, max 0.02 px; centre at column 167.56, row 513.18; leftmost-pixel estimate column 167.60 (+0.04 px)
+      footprint 78 px: 0 px of another colour, 0 px of the VSA dots
+      productivity 0.4947 +/- 0.0108 mol/(m3 s); check, energy read 148.21 kWh/t, Table 6 148.96: -0.75 kWh/t = -0.71 px
+      check, productivity against V8's printed 0.49: +0.0047 mol/(m3 s) = +0.86 px = +0.43 tolerances
+182 readings; 11 sample points of Figure 8 hidden behind another curve; 3 markers of Figure 9a covered by another series

@@ -1,0 +1,4 @@
+id,panel,series,N,status,reason,covered_by
+v10-weno-recovery-n200,recovery,WENO,200,not read,bottom of the outline 0% free of other series,WENO N=1000 dashed line (black) 8%; van Leer line or marker (blue) 7%; Superbee line or marker (red) 1%; UDS line (green) 26%; WENO line (magenta) 12%
+v10-weno-purity-n030,purity,WENO,30,not read,top of the outline 37% free of other series,WENO N=1000 dashed line (black) 11%; van Leer line or marker (blue) 18%; Superbee line or marker (red) 17%
+v10-weno-purity-n200,purity,WENO,200,not read,44% of the outline free of other series; bottom of the outline 42% free of other series,WENO N=1000 dashed line (black) 12%; van Leer line or marker (blue) 15%; Superbee line or marker (red) 18%; UDS line (green) 29%
