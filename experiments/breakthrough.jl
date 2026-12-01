@@ -42,12 +42,11 @@ no `end_time` in its provenance, which marks the run incomplete.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
-    check_case(config)
     numerics = config_table(config, "numerics")
     ncells = positive_integer(numerics, "ncells")
     duration = positive_real(numerics, "duration", "s")
     (; max_dt, first_dt, keep_step_pattern, nonlinear_tolerance) = solver_settings(numerics)
-    p, departures = apply_departures(haghpanah2013_parameters(), config_departures(config))
+    p, departures = apply_departures(case_parameters(config), config_departures(config))
     process = breakthrough_process(p; ncells, duration, max_dt, first_dt, keep_step_pattern)
 
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.

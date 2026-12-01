@@ -52,6 +52,7 @@ if TIER in ("fast", "all")
         include("haghpanah2013/metrics.jl")
         include("haghpanah2013/fixtures_invariants.jl")
         include("haghpanah2013/extractors.jl")
+        include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
     end
 end

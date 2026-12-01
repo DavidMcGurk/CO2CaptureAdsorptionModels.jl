@@ -357,7 +357,8 @@ Ref: [haghpanah2013, Table 3; Sec. 8.3; Eqs. (66)-(72); M4; M6]
 - `γ`: adiabatic constant, 1.
 - `η`: compression/evacuation efficiency, 1.
 - `P_atm`: atmospheric pressure of Eqs. (68), (69), Pa.
-- `P_discharge`: vacuum pump discharge pressure, Pa.
+- `P_discharge`: vacuum pump discharge pressure, Pa. Read by no equation: Eqs. (68)-(69)
+  and Mocca's `ambient_pressure` use `P_atm`, so departures on it are refused.
 - `M_CO2`: molar mass of CO2, kg mol⁻¹ (M4).
 - `P_plant`: power plant output, W (M6).
 - `m_dot_CO2_emitted`: CO2 emitted by the plant, kg s⁻¹ (M6).
@@ -457,7 +458,18 @@ Table 4 (Sec. 8.5) and the constants of 12.4 M4 and M6, as the SI values of the 
 signed rows. Both the bed and the LDF model take r_p and D_m of Table 3.
 Ref: [haghpanah2013, Tables 2-4; Secs. 8.1-8.5; M4; M6]
 """
-function haghpanah2013_parameters()
+haghpanah2013_parameters() = haghpanah2013_parameters(table4_operating())
+
+"""
+    haghpanah2013_parameters(operating::OperatingParameters) -> Haghpanah2013Parameters
+
+The base case of the haghpanah2013 spec with the operating group `operating`, for
+example a Table 6 row from `table6_operating`: Table 2 (Sec. 8.1), Table 3 (Secs. 8.2,
+8.3) and the constants of 12.4 M4 and M6, as the SI values of the spec's signed rows. The
+reference values P_0 = P_H and v_0 = v_feed (Table 3) follow `operating`.
+Ref: [haghpanah2013, Tables 2-3; Secs. 8.1-8.3; U6; M4; M6]
+"""
+function haghpanah2013_parameters(operating::OperatingParameters)
     # Sec. 8.1, Table 2: (CO2, N2); loadings in mol kg⁻¹ (E1).
     isotherm = IsothermParameters(
         (8.65e-7, 2.5e-6),          # b_0, m³ mol⁻¹
@@ -497,19 +509,6 @@ function haghpanah2013_parameters()
         1.6e-5,     # D_m, m² s⁻¹
         1.0e-3,     # r_p, m
     )
-    # Secs. 8.2, 8.3 (Table 3) and 8.5 (Table 4).
-    operating = OperatingParameters(
-        1.0e5,      # P_H, Pa
-        2.0e4,      # P_I, Pa
-        1.0e4,      # P_L, Pa
-        1.0,        # v_feed, m s⁻¹
-        0.15,       # y_feed (CO2)
-        0.5,        # λ, s⁻¹
-        15.0,       # t_press, s
-        15.0,       # t_ads, s
-        30.0,       # t_bd, s
-        40.0,       # t_evac, s
-    )
     energy = EnergyParameters(
         1.0e5,                  # P_f, Pa (Sec. 8.3)
         1.4,                    # γ (Sec. 8.3)
@@ -522,6 +521,70 @@ function haghpanah2013_parameters()
         0.9,                    # capture_fraction (M6)
     )
     return Haghpanah2013Parameters(isotherm, column, ldf, operating, energy)
+end
+
+"""
+    table4_operating() -> OperatingParameters{Float64}
+
+The operating group of the base case: Table 3 (Secs. 8.2, 8.3) and Table 4 (Sec. 8.5),
+as the SI values of the spec's signed rows.
+Ref: [haghpanah2013, Tables 3-4; Secs. 8.2, 8.3, 8.5]
+"""
+function table4_operating()
+    return OperatingParameters(
+        1.0e5,      # P_H, Pa
+        2.0e4,      # P_I, Pa
+        1.0e4,      # P_L, Pa
+        1.0,        # v_feed, m s⁻¹
+        0.15,       # y_feed (CO2)
+        0.5,        # λ, s⁻¹
+        15.0,       # t_press, s
+        15.0,       # t_ads, s
+        30.0,       # t_bd, s
+        40.0,       # t_evac, s
+    )
+end
+
+"""
+    table6_operating(P_L::Real) -> OperatingParameters{Float64}
+
+The operating group of the Table 6 minimum-energy point at the evacuation pressure `P_L`
+(Pa): t_ads, t_bd, t_evac (s), P_I, P_H (Pa) and v_feed (m s⁻¹) of the row, t_press = 20 s
+(A4) and y_feed and λ of Table 4. `P_L` must be one of the rows' evacuation pressures to a
+relative 1e-12, so that a value converted from bar with one rounding (0.07 bar) is
+found. The row at 0.005 bar is refused: its P_L is below Mocca's pressure floor (D006).
+Ref: [haghpanah2013, Table 6 (Sec. 8.6); Sec. 9.7; A4; Table 4]; D006
+"""
+function table6_operating(P_L::Real)
+    # Sec. 8.6, Table 6, bar × 1e5 = Pa:
+    # (P_L Pa, t_ads s, t_bd s, t_evac s, P_I Pa, P_H Pa, v_feed m s⁻¹).
+    rows = (
+        (5.0e2, 89.55, 34.54, 120.7, 2.6e4, 1.0e5, 0.91),
+        (1.0e3, 80.24, 54.05, 101.83, 2.2e4, 1.0e5, 0.86),
+        (2.0e3, 94.89, 122.84, 189.46, 1.8e4, 1.0e5, 0.58),
+        (3.0e3, 69.36, 30.95, 124.27, 2.2e4, 1.76e5, 0.41),
+        (5.0e3, 91.63, 161.32, 195.24, 4.3e4, 3.54e5, 0.19),
+        (7.0e3, 70.93, 54.13, 88.45, 5.3e4, 5.73e5, 0.15),
+        (1.0e4, 97.36, 94.52, 128.45, 1.07e5, 9.04e5, 0.11),
+    )
+    # Excluded from V7: below Mocca's pressure floor (D006).
+    excluded = 5.0e2
+    t_press = 20.0      # s, A4: "fixed at 20 s" (p. 4259)
+    k = findfirst(row -> isapprox(P_L, row[1]; rtol = 1.0e-12), rows)
+    k === nothing && throw(
+        ArgumentError(
+            "P_L = $P_L Pa is not a Table 6 evacuation pressure; the rows are $(join((row[1] for row in rows), ", ")) Pa"
+        )
+    )
+    row = rows[k]
+    row[1] == excluded && throw(
+        ArgumentError(
+            "P_L = $P_L Pa (0.005 bar) is below Mocca's pressure floor, so this Table 6 row cannot be run (D006)"
+        )
+    )
+    base = table4_operating()
+    _, t_ads, t_bd, t_evac, P_I, P_H, v_feed = row
+    return OperatingParameters(P_H, P_I, row[1], v_feed, base.y_feed, base.λ, t_press, t_ads, t_bd, t_evac)
 end
 
 """
@@ -636,7 +699,8 @@ end
 """
     departure_input(p::Haghpanah2013Parameters, change::Pair) -> Tuple{Symbol, Symbol}
 
-The `(group, field)` key of `change`, checked to name a scalar field of `p`.
+The `(group, field)` key of `change`, checked to name a scalar field of `p` that some
+equation reads: `energy.P_discharge` is refused (Eqs. (68)-(69) use P_atm).
 """
 function departure_input(p::Haghpanah2013Parameters, change::Pair)
     input = first(change)
@@ -650,6 +714,11 @@ function departure_input(p::Haghpanah2013Parameters, change::Pair)
         throw(ArgumentError("unknown field $(repr(field)) of parameter group $(repr(group))"))
     getfield(values, field) isa Real ||
         throw(ArgumentError("$group.$field is a (CO2, N2) pair; departures change scalar fields only"))
+    input == (:energy, :P_discharge) && throw(
+        ArgumentError(
+            "energy.P_discharge is read by no equation (Eqs. (68)-(69) and Mocca's ambient_pressure use P_atm), so a departure on it would have no effect"
+        )
+    )
     return input
 end
 

@@ -5,6 +5,7 @@ seed = 1
 [case]
 spec = "haghpanah2013"
 parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+# A Table 6 point instead: parameter_set = "table6" and P_L = <evacuation pressure, Pa>.
 
 [numerics]
 # Provisional grid: N = 30, the paper's choice for optimisation (spec 9.6) and the

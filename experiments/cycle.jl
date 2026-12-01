@@ -29,7 +29,7 @@ the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed an
 CO2 leaving over the cycle and their balance error (%, D001); purity and recovery
 (fractions, Eqs. (60), (61)); the step energies (J, Eqs. (66)-(69)); the specific energy
 (J kg⁻¹ and, at output, kWh t⁻¹, Eq. (70)); productivity (mol m⁻³ s⁻¹, Eq. (71)) and the
-energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007; D008 for the feed):
+energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007, D008, D009):
 valve steps use the face flow F/c_up and the ramp pressure of Eqs. (57)-(59);
 adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of Eq. (36)
 from the first cell's pressure.
@@ -105,12 +105,11 @@ for k = 1) are written and the error is rethrown without `finish_run`: the missi
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
-    check_case(config)
     numerics = config_table(config, "numerics")
     ncells = positive_integer(numerics, "ncells")
     cycles = positive_integer(numerics, "cycles")
     (; max_dt, first_dt, keep_step_pattern, nonlinear_tolerance) = solver_settings(numerics)
-    p, departures = apply_departures(haghpanah2013_parameters(), config_departures(config))
+    p, departures = apply_departures(case_parameters(config), config_departures(config))
     process = cycle_process(p; ncells, max_dt, first_dt, keep_step_pattern)
 
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.

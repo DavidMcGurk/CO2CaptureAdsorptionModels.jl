@@ -1,5 +1,5 @@
-# Tests P1-P4 of docs/plans/haghpanah2013-reproduction-a2-tests.md: the parameter structs
-# of the haghpanah2013 case against the signed rows of spec Secs. 8.1-8.5, the reference
+# Tests P1-P8 of docs/plans/haghpanah2013-reproduction-a2-tests.md: the parameter structs
+# of the haghpanah2013 case against the signed rows of spec Secs. 8.1-8.6, the reference
 # and derived values of Secs. 8.2 and 8.4, departures (decision 9) and validation at the
 # public boundary. The spec is only read; nothing is written.
 using Mocca: Mocca
@@ -381,4 +381,79 @@ end
         # The names found, in their order: N2, then CO2 after at most a quote and a separator.
         @test occursin(r"N2\W{1,4}CO2", message)
     end
+end
+
+@testset "P5: table6_operating gives the signed Table 6 rows in SI, t_press = 20 s [haghpanah2013, Table 6 (8.6), A4, Table 4]" begin
+    tables = spec_tables_between(HAGHPANAH2013_SPEC_PATH, "8.6", "8.7")
+    @test length(tables) == 1
+    table = only(tables)
+    column(name::AbstractString) = table_column(table, name)
+    cell(row::AbstractVector, name::AbstractString) = parse(Float64, row[column(name)])
+    base = haghpanah2013_parameters().operating
+    bar = 1.0e5   # spec 8.6: "bar × 1.0e5 = Pa"
+    @test length(table.rows) == 7
+    @testset "$(row[column("Case")])" for row in table.rows
+        @test occursin("DM ", row[column("Verified")])
+        m = match(r"^\$P_L\$ = (\d+(?:\.\d+)?) bar$", row[column("Case")])
+        @test m !== nothing
+        m === nothing && continue
+        P_L = parse(Float64, m[1]) * bar
+        if m[1] == "0.005"
+            # Below Mocca's pressure floor (D006); its refusal is checked in P6.
+            @test_throws ArgumentError table6_operating(P_L)
+            continue
+        end
+        op = table6_operating(P_L)
+        @test op.t_ads == cell(row, raw"$t_{ads}$ [s]")
+        @test op.t_bd == cell(row, raw"$t_{bd}$ [s]")
+        @test op.t_evac == cell(row, raw"$t_{evac}$ [s]")
+        @test op.v_feed == cell(row, raw"$v_{feed}$ [m s⁻¹]")
+        # rtol 1e-15: one rounding in the × 1e5 conversion (0.07 bar and 9.04 bar are inexact).
+        @test isapprox(op.P_L, P_L; rtol = 1.0e-15)
+        @test isapprox(op.P_I, cell(row, raw"$P_I$ [bar]") * bar; rtol = 1.0e-15)
+        @test isapprox(op.P_H, cell(row, raw"$P_H$ [bar]") * bar; rtol = 1.0e-15)
+        @test op.t_press == 20.0   # A4: t_press "fixed at 20 s" (p. 4259)
+        @test op.y_feed == base.y_feed
+        @test op.λ == base.λ
+    end
+end
+
+@testset "P6: table6_operating refuses a P_L that is not a Table 6 row, and the row below the pressure floor [julia-code rule; D006]" begin
+    err = thrown_by(() -> table6_operating(4000.0))
+    @test err isa ArgumentError
+    message = err === nothing ? "" : sprint(showerror, err)
+    @test occursin("4000.0 Pa", message)
+
+    err = thrown_by(() -> table6_operating(500.0))
+    @test err isa ArgumentError
+    message = err === nothing ? "" : sprint(showerror, err)
+    @test occursin("D006", message)
+end
+
+@testset "P7: a Table 6 parameter set keeps the base case outside the operating group [haghpanah2013, Secs. 8.2, 8.6]" begin
+    base = haghpanah2013_parameters()
+    op = table6_operating(3000.0)
+    p = haghpanah2013_parameters(op)
+    for group in (:isotherm, :column, :ldf, :energy)
+        @test getfield(p, group) == getfield(base, group)
+    end
+    @test p.operating == op
+    # Spec 8.6, row P_L = 0.03 bar: P_H = 1.76 bar, v_feed = 0.41 m s⁻¹; P_0 = P_H and
+    # v_0 = v_feed (Table 3).
+    @test CO2CaptureAdsorptionModels.P_0(p) == p.operating.P_H == 1.76e5
+    @test CO2CaptureAdsorptionModels.v_0(p) == p.operating.v_feed == 0.41
+    @test haghpanah2013_parameters(base.operating) == base
+end
+
+@testset "P8: a departure on P_discharge is refused, since no equation reads it [haghpanah2013, Sec. 8.3, Eqs. (68)-(69)]" begin
+    p = haghpanah2013_parameters()
+    err = thrown_by(() -> apply_departures(p, [(:energy, :P_discharge) => 2.0]))
+    @test err isa ArgumentError
+    message = err === nothing ? "" : sprint(showerror, err)
+    @test occursin("P_discharge", message)
+    @test occursin("P_atm", message)
+
+    changed, departures = apply_departures(p, [(:energy, :P_atm) => 2.0])
+    @test changed.energy.P_atm == 2 * p.energy.P_atm
+    @test length(departures) == 1
 end

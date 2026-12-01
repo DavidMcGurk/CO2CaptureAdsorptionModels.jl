@@ -42,8 +42,10 @@ E3, so the result is an amount per step, and with the flow positive in the step'
 direction (E4 (b)): for the extract device in the evacuation, towards Z = 0. Steps with
 backflow (F < 0) subtract, with the composition of the device's outlet port. Eq. (64)
 with y_N2 gives the N2 amount (M3). The integral is the right-endpoint sum over the
-accepted steps (plan Q2).
-Ref: [haghpanah2013, Eqs. (62)-(64); E3; E4; M3]; D007
+accepted steps (plan Q2). F and y_up are Mocca's device flows at the bed ends, not the
+face values the equations print (D008), and a backflow through an outlet valve carries
+the valve's boundary gas (D009).
+Ref: [haghpanah2013, Eqs. (62)-(64); E3; E4; M3]; D007; D008; D009
 """
 function component_moles(rec::DeviceRecord)
     n_CO2 = zero(eltype(rec.F))

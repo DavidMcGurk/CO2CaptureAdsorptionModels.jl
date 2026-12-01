@@ -181,8 +181,9 @@ with `first_dt` (s; Mocca's default min(0.05 s, `max_dt`)), and with
 `keep_step_pattern` as in `Mocca.TimeStepping` (default `false`: the steps of a stage
 follow its duration). The pumps and compressors of Mocca's own metrics take P_atm, η and γ.
 Mocca discretises and integrates the model (D003, D004), and its feed imposes v_feed
-through a volumetric flow rather than at the inlet face (D008).
-Ref: [haghpanah2013, Sec. 7.1; Eqs. (8)-(14); U3]; D003; D004; D008
+through a volumetric flow rather than at the inlet face (D008). A backflow through the
+product valve brings in Mocca's light product at T_feed, not the end cell's gas (D009).
+Ref: [haghpanah2013, Sec. 7.1; Eqs. (8)-(14); U3]; D003; D004; D008; D009
 """
 function breakthrough_process(
         p::Haghpanah2013Parameters; ncells::Integer, duration::Real, max_dt::Real,
@@ -216,8 +217,10 @@ P_L, T = T_w = T_feed = T_a, in equilibrium with the sorbent. Time steps of at m
 `max_dt`)), and with `keep_step_pattern` as in `Mocca.TimeStepping` (default `false`).
 The pumps and compressors of Mocca's own metrics take P_atm, η and γ.
 Mocca discretises and integrates the model (D003, D004), and its adsorption feed imposes
-v_feed through a volumetric flow rather than at the inlet face (D008).
-Ref: [haghpanah2013, Secs. 7.5-7.9; Eqs. (57)-(59); Table 4; U5; U9; U11]; D003; D004; D008
+v_feed through a volumetric flow rather than at the inlet face (D008). A backflow through
+the extract or product valve brings in the feed gas or Mocca's light product at T_feed,
+not the end cell's gas (D009).
+Ref: [haghpanah2013, Secs. 7.5-7.9; Eqs. (57)-(59); Table 4; U5; U9; U11]; D003; D004; D008; D009
 """
 function cycle_process(
         p::Haghpanah2013Parameters; ncells::Integer, max_dt::Real,

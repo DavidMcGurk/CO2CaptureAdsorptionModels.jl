@@ -17,18 +17,35 @@ function config_table(config::AbstractDict, name::AbstractString)
 end
 
 """
-    check_case(config::AbstractDict) -> Nothing
+    case_parameters(config::AbstractDict) -> Haghpanah2013Parameters
 
-Require `[case]` to name the spec `haghpanah2013` and the parameter set `base`, the
-only set the package builds (`haghpanah2013_parameters()`: spec 8.1–8.5, M4, M6).
+The stated inputs the config's `[case]` table selects, before any departures. `[case]`
+names the spec `haghpanah2013` and a `parameter_set`: `"base"` for the base case
+(`haghpanah2013_parameters()`: spec 8.1–8.5, M4, M6), or `"table6"` with `P_L`, the
+evacuation pressure in Pa, for that Table 6 minimum-energy point (spec 8.6, A4) with the
+base case elsewhere. `P_L` is refused with `"base"`, and any other key is refused, so a
+misspelled entry cannot leave the base case in place unnoticed.
 """
-function check_case(config::AbstractDict)
+function case_parameters(config::AbstractDict)
     case = config_table(config, "case")
+    known = ("spec", "parameter_set", "P_L")
+    unknown = sort!([key for key in keys(case) if !(key in known)])
+    isempty(unknown) ||
+        throw(ArgumentError("[case] has unknown entries $(join(unknown, ", ")); the entries are $(join(known, ", "))"))
     get(case, "spec", nothing) == "haghpanah2013" ||
         throw(ArgumentError("[case] spec must be \"haghpanah2013\", got $(repr(get(case, "spec", nothing)))"))
-    get(case, "parameter_set", nothing) == "base" ||
-        throw(ArgumentError("[case] parameter_set must be \"base\", got $(repr(get(case, "parameter_set", nothing)))"))
-    return nothing
+    parameter_set = get(case, "parameter_set", nothing)
+    if parameter_set == "base"
+        haskey(case, "P_L") &&
+            throw(ArgumentError("[case] P_L selects a Table 6 row and needs parameter_set = \"table6\", got parameter_set = \"base\""))
+        return haghpanah2013_parameters()
+    elseif parameter_set == "table6"
+        P_L = get(case, "P_L", nothing)
+        (P_L isa Real && !(P_L isa Bool)) ||
+            throw(ArgumentError("[case] parameter_set = \"table6\" needs P_L, the evacuation pressure in Pa, got $(repr(P_L))"))
+        return haghpanah2013_parameters(table6_operating(P_L))
+    end
+    throw(ArgumentError("[case] parameter_set must be \"base\" or \"table6\", got $(repr(parameter_set))"))
 end
 
 """

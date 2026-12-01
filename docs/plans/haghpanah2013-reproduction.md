@@ -115,7 +115,8 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
   - V2, V5 and V6 are compared with the Richardson limit.
 - **Steady state (decision 2):** Mocca's Newton method, checked at two grids against 500 plain cycles and against the D001 criterion, so that the error budget is not an artefact of the method.
 - **Cost:** from the report's logs, 500 plain cycles at N = 30 and `max_dt` = 1 s took about 12 min. At N = 240 and ⅛ s that grows to about a day per run, so the Newton route (decision 2) is the practical one. Where it runs is chosen in A2b; for the cluster a job script is written, then the work stops for DM.
-- Evidence run IDs are added to D003 and D004, revised in place under their IDs.
+- **Bed-end flows (D008, D009):** each cycle run also reports the paper's integrands of Eqs. (62)–(64) on its own face values next to Mocca's flows, and the backflow per step through each outlet valve, so the parts of D008 and D009 that do not vanish under refinement are measured separately from the Richardson estimate.
+- Evidence run IDs are added to D003, D004, D008 and D009, revised in place under their IDs.
 
 **A4. Validation tests V2–V9 at the stated inputs** (tier `validation`), with the grid and step from X1 and the tolerance rule of decision 1: each test asserts the reference tolerance alone, at a grid and step where X1's estimate of the remaining numerical error is at most one third of that tolerance, cited by run ID in the test's comment. Where that grid is unaffordable, the test runs at the finest affordable grid and reports the miss with the estimated numerical error; the tolerance is never widened. Most tests are expected to fail, and each failure is reported as a result.
 
@@ -220,7 +221,7 @@ Drafted with the `draft-spec` skill; comparisons only after DM verifies.
 |---|---|
 | Runs with provenance | `results/` |
 | New evidence replacing the report's | conformance Sec. 8, point 1, edited at DM's request |
-| X1 run IDs; code locations | D003–D006 in `docs/deviations.md`, revised in place |
+| X1 run IDs; code locations | D003–D009 in `docs/deviations.md`, revised in place |
 | Inferred inputs | `docs/deviations.md`, the next free IDs, only under outcome (2) |
 | Investigation summary, and whether each test stays | spec Sec. 12, by DM or at DM's request |
 | Status | `docs/setup-todo.md`, item 1(c) |

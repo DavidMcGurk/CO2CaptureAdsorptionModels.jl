@@ -31,7 +31,7 @@ export load_reference, reference_check
 # haghpanah2013 case. purity, recovery and productivity are not exported: Mocca exports
 # the same names.
 export IsothermParameters, ColumnParameters, LDFParameters, OperatingParameters, EnergyParameters
-export Haghpanah2013Parameters, haghpanah2013_parameters, Departure, apply_departures
+export Haghpanah2013Parameters, haghpanah2013_parameters, table6_operating, Departure, apply_departures
 export Haghpanah2013Isotherm, haghpanah2013_isotherm, heat_of_adsorption
 export ldf_model, haghpanah2013_gas, haghpanah2013_adsorbent, breakthrough_process, cycle_process
 export BED, FEED_DEVICE, PRODUCT_DEVICE, EXTRACT_DEVICE
