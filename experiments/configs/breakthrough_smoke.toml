@@ -1,0 +1,17 @@
+# Smoke configuration of experiments/breakthrough.jl (test S1): N = 10, 200 s, as the
+# fast-tier fixture. Runs in seconds once compiled; not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+duration = 200.0   # s
+max_dt = 1.0       # s
+first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671)
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+
+[departures]

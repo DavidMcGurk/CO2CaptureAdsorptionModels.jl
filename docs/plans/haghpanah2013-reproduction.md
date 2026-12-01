@@ -58,10 +58,10 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 
 **A2. The case built from the spec through Mocca's public API** (skill `implement-from-spec`)
 - **Parameters:** structs from spec Secs. 8.1–8.6, in SI units.
-- **Isotherm:**
-  - the exported `DualSiteLangmuir(; qsb, b0, ΔUb, qsd, d0, ΔUd)`, with capacities $\rho_s \times$ Table 2 in mol m⁻³ (E1 (a)), converted once at the input boundary;
-  - wrapped in an own `AbstractIsotherm` whose `compute_enthalpy` returns $\Delta U_{b,i} - RT$ (D002, negative);
-  - not `dual_site_langmuir(...; basis = :mass)`, which needs the unexported `build_isotherm`.
+- **Isotherm** (changed on 2026-12-01 by Q1 of the A2 test list):
+  - an own `AbstractIsotherm` that evaluates Eqs. (37)–(39) itself with R = 8.314 (decision 3), with capacities $\rho_s \times$ Table 2 in mol m⁻³ (E1 (a)), converted once at the input boundary. Delegating to Mocca's `DualSiteLangmuir` would put Mocca's R into the Arrhenius factors, an offset of about 8e-4 (D011);
+  - its `compute_enthalpy` returns $\Delta U_{b,i} - RT$ (D002, D008; negative);
+  - Mocca's `DualSiteLangmuir` serves only as a cross-check in the tests.
 - **LDF:** Mocca's own `LinearDrivingForce`, constructed explicitly with `LinearDrivingForce(; D_m, τ, ϵ_p, d_p)` and passed to `Adsorbent(...; mass_transfer)`. This keeps decision 2(c) withdrawn and needs no own mass transfer code.
 - **Builders** for the breakthrough (`Adiabatic()`) and the cycle:
   - feed pressure $P_H$;

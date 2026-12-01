@@ -1,0 +1,384 @@
+# Tests P1-P4 of docs/plans/haghpanah2013-reproduction-a2-tests.md: the parameter structs
+# of the haghpanah2013 case against the signed rows of spec Secs. 8.1-8.5, the reference
+# and derived values of Secs. 8.2 and 8.4, departures (decision 9) and validation at the
+# public boundary. The spec is only read; nothing is written.
+using Mocca: Mocca
+
+@isdefined(haghpanah2013_fixtures) || include("fixtures.jl")
+
+const HAGHPANAH2013_SPEC_PATH = joinpath(ROOT, "docs", "specs", "haghpanah2013.md")
+
+# Spec Symbol cell -> one entry per value in the SI value cell (two for a range row
+# "a → b"), each a list of (group, field, index) the value must equal. Index 0 marks a
+# scalar field, 1 and 2 the (CO2, N2) entries of a tuple. Group :accessor names an
+# unexported accessor of the whole parameter set (P_0, T_0, v_0, q_s0; Table 3, U6, E1).
+# r_p and D_m of Table 3 are the inputs of both the bed (Eqs. 6, 42) and the LDF model
+# (Eqs. 40, 41), held apart by decision 9.
+const SPEC_PARAMETER_FIELDS = Dict{String, Vector{Vector{Tuple{Symbol, Symbol, Int}}}}(
+    # Sec. 8.1, Table 2
+    raw"$b_{0,CO_2}$" => [[(:isotherm, :b_0, 1)]],
+    raw"$b_{0,N_2}$" => [[(:isotherm, :b_0, 2)]],
+    raw"$d_{0,CO_2}$" => [[(:isotherm, :d_0, 1)]],
+    raw"$d_{0,N_2}$" => [[(:isotherm, :d_0, 2)]],
+    raw"$\Delta U_{b,CO_2}$" => [[(:isotherm, :ΔU_b, 1)]],
+    raw"$\Delta U_{b,N_2}$" => [[(:isotherm, :ΔU_b, 2)]],
+    raw"$\Delta U_{d,CO_2}$" => [[(:isotherm, :ΔU_d, 1)]],
+    raw"$\Delta U_{d,N_2}$" => [[(:isotherm, :ΔU_d, 2)]],
+    raw"$q_{sb,CO_2}$" => [[(:isotherm, :q_sb, 1)]],
+    raw"$q_{sb,N_2}$" => [[(:isotherm, :q_sb, 2)]],
+    raw"$q_{sd,CO_2}$" => [[(:isotherm, :q_sd, 1)]],
+    raw"$q_{sd,N_2}$" => [[(:isotherm, :q_sd, 2)]],
+    # Sec. 8.2, Table 3
+    raw"$L$" => [[(:column, :L, 0)]],
+    raw"$r_{in}$" => [[(:column, :r_in, 0)]],
+    raw"$r_{out}$" => [[(:column, :r_out, 0)]],
+    raw"$\varepsilon$" => [[(:column, :ε, 0)]],
+    raw"$\varepsilon_p$" => [[(:ldf, :ε_p, 0)]],
+    raw"$r_p$" => [[(:column, :r_p, 0), (:ldf, :r_p, 0)]],
+    raw"$\tau'$" => [[(:ldf, :τ_tort, 0)]],
+    raw"$\rho_s$" => [[(:column, :ρ_s, 0)]],
+    raw"$\rho_w$" => [[(:column, :ρ_w, 0)]],
+    raw"$C_{p,g}$" => [[(:column, :C_pg, 0)]],
+    raw"$C_{p,a}$" => [[(:column, :C_pa, 0)]],
+    raw"$C_{p,s}$" => [[(:column, :C_ps, 0)]],
+    raw"$C_{p,w}$" => [[(:column, :C_pw, 0)]],
+    raw"$\mu$" => [[(:column, :μ, 0)]],
+    raw"$D_m$" => [[(:column, :D_m, 0), (:ldf, :D_m, 0)]],
+    raw"$K_z$" => [[(:column, :K_z, 0)]],
+    raw"$K_w$" => [[(:column, :K_w, 0)]],
+    raw"$h_{in}$" => [[(:column, :h_in, 0)]],
+    raw"$h_{out}$" => [[(:column, :h_out, 0)]],
+    raw"$R$" => [[(:column, :R, 0)]],
+    raw"$v_{feed}$" => [[(:operating, :v_feed, 0)]],
+    raw"$T_{feed}$" => [[(:column, :T_feed, 0)]],
+    raw"$T_a$" => [[(:column, :T_a, 0)]],
+    raw"$P_H$" => [[(:operating, :P_H, 0)]],
+    raw"$P_0$" => [[(:accessor, :P_0, 0)]],
+    raw"$T_0$" => [[(:accessor, :T_0, 0)]],
+    raw"$v_0$" => [[(:accessor, :v_0, 0)]],
+    raw"$q_{s,0}$" => [[(:accessor, :q_s0, 0)]],
+    # Sec. 8.3, Table 3 remaining entries and energy constants
+    raw"$P_f$" => [[(:energy, :P_f, 0)]],
+    raw"$\gamma$" => [[(:energy, :γ, 0)]],
+    raw"$\eta$" => [[(:energy, :η, 0)]],
+    raw"$P_I$" => [[(:operating, :P_I, 0)]],
+    raw"$P_L$" => [[(:operating, :P_L, 0)]],
+    raw"$P_{atm}$" => [[(:energy, :P_atm, 0)]],
+    "—" => [[(:energy, :P_discharge, 0)]],
+    # Sec. 8.5, Table 4
+    raw"$t_{press}$" => [[(:operating, :t_press, 0)]],
+    raw"$y_{feed,CO_2}$" => [[(:operating, :y_feed, 0)]],
+    raw"$\lambda$" => [[(:operating, :λ, 0)]],
+    raw"$P_L \to P_H$" => [[(:operating, :P_L, 0)], [(:operating, :P_H, 0)]],
+    raw"$t_{ads}$" => [[(:operating, :t_ads, 0)]],
+    raw"$t_{bd}$" => [[(:operating, :t_bd, 0)]],
+    raw"$P_H \to P_I$" => [[(:operating, :P_H, 0)], [(:operating, :P_I, 0)]],
+    raw"$t_{evac}$" => [[(:operating, :t_evac, 0)]],
+    raw"$P_I \to P_L$" => [[(:operating, :P_I, 0)], [(:operating, :P_L, 0)]],
+)
+
+# Struct fields with no row in Secs. 8.1-8.5: the constants of spec 12.4 M4 and M6,
+# checked where they are used (tests M6, M7).
+const PARAMETER_FIELDS_OUTSIDE_SECS_8_1_TO_8_5 = Set(
+    [
+        (:energy, :M_CO2, 0), (:energy, :P_plant, 0),
+        (:energy, :m_dot_CO2_emitted, 0), (:energy, :capture_fraction, 0),
+    ]
+)
+
+"""
+    markdown_table_cells(line::AbstractString) -> Vector{String}
+
+The stripped cells of one Markdown table row `| a | b | ... |`.
+"""
+function markdown_table_cells(line::AbstractString)
+    row = strip(line)
+    (startswith(row, "|") && endswith(row, "|")) ||
+        error("not a Markdown table row: $(repr(line))")
+    return [String(strip(cell)) for cell in split(chop(row; head = 1, tail = 1), '|')]
+end
+
+"""
+    spec_tables_between(path::AbstractString, first_section::AbstractString, end_section::AbstractString) -> Vector{NamedTuple}
+
+The Markdown tables of the file at `path` from the heading `### first_section` up to, not
+including, the heading `### end_section`. One entry per table, `(; heading, header, rows)`:
+the `###` heading line the table sits under, its header cells and its body rows as cell
+vectors. Errors if a heading is missing, a separator row is malformed or a row has a cell
+count other than the header's.
+"""
+function spec_tables_between(
+        path::AbstractString, first_section::AbstractString, end_section::AbstractString,
+    )
+    lines = readlines(path)
+    start = findfirst(startswith("### $first_section "), lines)
+    stop = findfirst(startswith("### $end_section "), lines)
+    (start === nothing || stop === nothing || stop <= start) &&
+        error("headings ### $first_section and ### $end_section not found in order in $path")
+    tables = NamedTuple{(:heading, :header, :rows), Tuple{String, Vector{String}, Vector{Vector{String}}}}[]
+    heading = lines[start]
+    k = start
+    while k < stop
+        if startswith(lines[k], "### ")
+            heading = lines[k]
+            k += 1
+        elseif startswith(lines[k], "|")
+            block = Vector{String}[]
+            while k < stop && startswith(lines[k], "|")
+                push!(block, markdown_table_cells(lines[k]))
+                k += 1
+            end
+            length(block) >= 2 && all(cell -> occursin(r"^:?-+:?$", cell), block[2]) ||
+                error("table under $(repr(heading)) has no separator row")
+            header = block[1]
+            rows = block[3:end]
+            for row in rows
+                length(row) == length(header) ||
+                    error("row $(repr(row)) under $(repr(heading)) has $(length(row)) cells, header $(length(header))")
+            end
+            push!(tables, (; heading, header, rows))
+        else
+            k += 1
+        end
+    end
+    return tables
+end
+
+"""
+    table_column(table::NamedTuple, name::AbstractString) -> Int
+
+The index of the header cell `name` of a table from `spec_tables_between`; errors if absent.
+"""
+function table_column(table::NamedTuple, name::AbstractString)
+    index = findfirst(==(name), table.header)
+    index === nothing && error("table under $(repr(table.heading)) has no column $(repr(name))")
+    return index
+end
+
+"""
+    parse_spec_si_value(cell::AbstractString) -> Vector{Float64}
+
+The numbers of a spec "SI value" cell, read strictly: a number (`8.65e-7`, with `−` as
+minus), `printed = number` (the number after `=`), `number (note)` (the leading number) or
+a range `number → number` (both, in order). Errors on any other form.
+"""
+function parse_spec_si_value(cell::AbstractString)
+    pattern = r"^(?:[^=]*=\s*)?([-−]?\d+(?:\.\d+)?(?:e[-+]?\d+)?)(?:\s+\([^()]*\))?$"
+    values = Float64[]
+    for part in split(cell, "→")
+        m = match(pattern, strip(part))
+        m === nothing && error("SI value cell $(repr(cell)) is not a number, `a = number`, `number (note)` or `number → number`")
+        push!(values, parse(Float64, replace(m[1], '−' => '-')))
+    end
+    return values
+end
+
+"""
+    parameter_entry(p::Haghpanah2013Parameters, target::Tuple{Symbol, Symbol, Int}) -> Real
+
+The value `target = (group, field, index)` names in `p`: the scalar field `p.group.field`
+for index 0, entry `index` of the tuple field otherwise, and for group `:accessor` the
+unexported accessor `field` applied to `p`.
+"""
+function parameter_entry(p::Haghpanah2013Parameters, target::Tuple{Symbol, Symbol, Int})
+    group, field, index = target
+    group == :accessor && return getproperty(CO2CaptureAdsorptionModels, field)(p)
+    value = getfield(getfield(p, group), field)
+    return index == 0 ? value : value[index]
+end
+
+"""
+    parameter_entries(p::Haghpanah2013Parameters) -> Set{Tuple{Symbol, Symbol, Int}}
+
+Every (group, field, index) of `p`'s groups: index 0 for a scalar field, 1 and 2 for the
+entries of a tuple field.
+"""
+function parameter_entries(p::Haghpanah2013Parameters)
+    entries = Set{Tuple{Symbol, Symbol, Int}}()
+    for group in fieldnames(typeof(p))
+        values = getfield(p, group)
+        for field in fieldnames(typeof(values))
+            value = getfield(values, field)
+            if value isa Tuple
+                foreach(index -> push!(entries, (group, field, index)), eachindex(value))
+            else
+                push!(entries, (group, field, 0))
+            end
+        end
+    end
+    return entries
+end
+
+"""
+    axial_dispersion_eq42(p::Haghpanah2013Parameters) -> Real
+
+D_L = 0.7 D_m + 0.5 v_0 d_p in m² s⁻¹, written here from the spec with the bed's D_m and
+d_p = 2 r_p (Sec. 8.4) and v_0 = v_feed (Table 3). Ref: [haghpanah2013, Eq. (42)]
+"""
+function axial_dispersion_eq42(p::Haghpanah2013Parameters)
+    return 0.7 * p.column.D_m + 0.5 * p.operating.v_feed * (2 * p.column.r_p)
+end
+
+"""
+    rebuilt_with(x::Any, field::Symbol, value::Real) -> Any
+
+A call of the positional constructor of `x`'s struct type (its name without type
+parameters) with the field values of `x` in field order, `field` replaced by `value`.
+"""
+function rebuilt_with(x::Any, field::Symbol, value::Real)
+    constructor = Base.typename(typeof(x)).wrapper
+    return constructor((name == field ? value : getfield(x, name) for name in fieldnames(typeof(x)))...)
+end
+
+"""
+    thrown_by(thunk::Function) -> Union{Exception, Nothing}
+
+The exception `thunk()` throws, or `nothing` if it returns.
+"""
+function thrown_by(thunk::Function)
+    try
+        thunk()
+    catch err
+        return err
+    end
+    return nothing
+end
+
+@testset "P1: parameter structs equal the SI values of the signed rows of spec Secs. 8.1-8.5 [haghpanah2013, Tables 2-4]" begin
+    p = haghpanah2013_parameters()
+    tables = spec_tables_between(HAGHPANAH2013_SPEC_PATH, "8.1", "8.6")
+    with_values = filter(table -> "SI value" in table.header, tables)
+    without_values = filter(table -> !("SI value" in table.header), tables)
+
+    # No silent skips: the only table without an SI value column is 8.4, whose derived
+    # values P2 checks; its rows must be signed as well.
+    @test [table.heading for table in without_values] == ["### 8.4 Derived values"]
+    for table in without_values
+        symbol, verified = table_column(table, "Symbol"), table_column(table, "Verified")
+        @test Set(row[symbol] for row in table.rows) == Set([raw"$d_p$", raw"$A$", raw"$y_{N_2,feed}$"])
+        @test all(row -> occursin("DM ", row[verified]), table.rows)
+    end
+
+    rows = [
+        (;
+            heading = table.heading, symbol = row[table_column(table, "Symbol")],
+            si_value = row[table_column(table, "SI value")], verified = row[table_column(table, "Verified")],
+        )
+            for table in with_values for row in table.rows
+    ]
+    @test Set(row.symbol for row in rows) == Set(keys(SPEC_PARAMETER_FIELDS))
+
+    @testset "$(row.symbol) ($(row.heading))" for row in rows
+        @test occursin("DM ", row.verified)
+        targets = get(SPEC_PARAMETER_FIELDS, row.symbol, nothing)
+        @test targets !== nothing
+        if targets !== nothing
+            parsed = parse_spec_si_value(row.si_value)
+            @test length(parsed) == length(targets)
+            for (value, fields) in zip(parsed, targets), target in fields
+                @test parameter_entry(p, target) == value
+            end
+        end
+    end
+
+    # Every field of the structs is covered by a row, or is one of the M4/M6 constants.
+    mapped = Set(
+        target for targets in values(SPEC_PARAMETER_FIELDS)
+            for fields in targets for target in fields if target[1] != :accessor
+    )
+    @test union(mapped, PARAMETER_FIELDS_OUTSIDE_SECS_8_1_TO_8_5) == parameter_entries(p)
+    @test isempty(intersect(mapped, PARAMETER_FIELDS_OUTSIDE_SECS_8_1_TO_8_5))
+end
+
+@testset "P2: reference and derived values follow their rules [haghpanah2013, Secs. 8.2, 8.4, U6, E1]" begin
+    p = haghpanah2013_parameters()
+    (; isotherm, column, operating) = p
+    @test CO2CaptureAdsorptionModels.P_0(p) == operating.P_H
+    @test CO2CaptureAdsorptionModels.T_0(p) == column.T_feed
+    @test CO2CaptureAdsorptionModels.v_0(p) == operating.v_feed
+    @test CO2CaptureAdsorptionModels.q_s0(p) == isotherm.q_sb[2]
+    # Doubling is exact in binary floating point.
+    @test CO2CaptureAdsorptionModels.d_p(column) == 2 * column.r_p
+    # One product with π: rtol 1e-15 (about 1 ulp) allows another rounding order.
+    @test CO2CaptureAdsorptionModels.A(column) ≈ π * column.r_in^2 rtol = 1.0e-15
+    # One correctly rounded subtraction has a single result.
+    @test CO2CaptureAdsorptionModels.y_N2_feed(operating) == 1 - operating.y_feed
+
+    # The base case has P_H = P_atm = P_f, T_feed = T_a and v_feed = 1 m/s; these departures
+    # separate each pair, so a reference value read from the wrong field fails.
+    q, _ = apply_departures(p, [(:operating, :P_H) => 2.0, (:column, :T_feed) => 1.1, (:operating, :v_feed) => 0.5])
+    @test q.operating.P_H != q.energy.P_atm && q.operating.P_H != q.energy.P_f
+    @test q.column.T_feed != q.column.T_a
+    @test q.operating.v_feed != 1
+    @test CO2CaptureAdsorptionModels.P_0(q) == q.operating.P_H
+    @test CO2CaptureAdsorptionModels.P_0(q) != q.energy.P_atm
+    @test CO2CaptureAdsorptionModels.T_0(q) == q.column.T_feed
+    @test CO2CaptureAdsorptionModels.T_0(q) != q.column.T_a
+    @test CO2CaptureAdsorptionModels.v_0(q) == q.operating.v_feed
+end
+
+@testset "P3: apply_departures changes only the named input and records it [haghpanah2013, decision 9]" begin
+    p = haghpanah2013_parameters()
+
+    unchanged, none = apply_departures(p, Pair[])
+    @test unchanged == p
+    @test isempty(none)
+
+    changed, departures = apply_departures(p, [(:ldf, :D_m) => 2.0])
+    @test changed.ldf.D_m == 2 * p.ldf.D_m
+    for target in parameter_entries(p)
+        target == (:ldf, :D_m, 0) && continue
+        @test parameter_entry(changed, target) == parameter_entry(p, target)
+    end
+    @test length(departures) == 1
+    departure = only(departures)
+    @test departure.input == (:ldf, :D_m)
+    @test departure.spec_value == p.ldf.D_m
+    @test departure.factor == 2.0
+    @test p == haghpanah2013_parameters()
+    # D_L of Eq. (42) takes the bed's D_m, not the LDF model's.
+    @test axial_dispersion_eq42(changed) == axial_dispersion_eq42(p)
+end
+
+@testset "P4: invalid inputs are refused with the field, the value and its SI unit [julia-code rule]" begin
+    p = haghpanah2013_parameters()
+    # (group, field, SI unit as in the spec's SI unit column, values to refuse)
+    cases = vcat(
+        [(:column, field, "m", (0.0, -1.0)) for field in (:L, :r_in, :r_out, :r_p)],
+        [(:ldf, :r_p, "m", (0.0, -1.0))],
+        [(:column, field, "kg m⁻³", (0.0, -1.0)) for field in (:ρ_s, :ρ_w)],
+        [(:operating, field, "Pa", (0.0, -1.0)) for field in (:P_H, :P_I, :P_L)],
+        [(:energy, field, "Pa", (0.0, -1.0)) for field in (:P_f, :P_atm, :P_discharge)],
+        [(:column, :ε, "", (0.0, 1.0, -0.1, 1.5)), (:ldf, :ε_p, "", (0.0, 1.0, -0.1, 1.5))],
+    )
+    @testset "$group.$field = $bad" for (group, field, unit, bads) in cases, bad in bads
+        err = thrown_by(() -> rebuilt_with(getfield(p, group), field, bad))
+        @test err isa ArgumentError
+        message = err === nothing ? "" : sprint(showerror, err)
+        @test occursin(Regex("\\b" * string(field) * "\\b"), message)
+        @test occursin(isempty(unit) ? string(bad) : "$bad $unit", message)
+    end
+
+    # A gas like haghpanah2013_gas(p) with its components in the wrong order, (N2, CO2):
+    # the molar masses reversed with the names; the thermodynamics (C_pg for both
+    # components) and the mixture's viscosity, density and diffusivity as in the base gas.
+    base_gas = haghpanah2013_gas(p)
+    reversed_gas = Mocca.Gas(
+        reverse(base_gas.names); molar_masses = reverse(base_gas.molar_masses),
+        thermodynamics = base_gas.thermodynamics, transport = base_gas.transport,
+        viscosity = base_gas.viscosity, density = base_gas.density, diffusivity = base_gas.diffusivity,
+    )
+    @test reversed_gas.names == ["N2", "CO2"]
+    (; ncells, bt_duration, max_dt) = HAGHPANAH2013_NUMERICS
+    builders = (
+        "breakthrough_process" => () -> breakthrough_process(p; ncells, duration = bt_duration, max_dt, gas = reversed_gas),
+        "cycle_process" => () -> cycle_process(p; ncells, max_dt, gas = reversed_gas),
+    )
+    @testset "$label refuses the component order (N2, CO2)" for (label, build) in builders
+        err = thrown_by(build)
+        @test err isa ArgumentError
+        message = err === nothing ? "" : sprint(showerror, err)
+        # The names found, in their order: N2, then CO2 after at most a quote and a separator.
+        @test occursin(r"N2\W{1,4}CO2", message)
+    end
+end

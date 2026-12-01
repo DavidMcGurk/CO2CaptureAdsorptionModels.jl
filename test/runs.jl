@@ -1,6 +1,7 @@
 # Tests R1-R18 of docs/plans/haghpanah2013-reproduction-a1-tests.md: run directories and
 # provenance (.claude/rules/experiments.md). Everything is written under mktempdir();
-# tests that need git build a throwaway repository there.
+# tests that need git build a throwaway repository there. The `departures` field of R7 and
+# test R19 come from docs/plans/haghpanah2013-reproduction-a2-tests.md (decision 9).
 using Dates
 using SHA
 using StableRNGs
@@ -30,16 +31,18 @@ function test_git(repository::AbstractString, args::AbstractVector{<:AbstractStr
 end
 
 """
-    test_start_run(name::AbstractString, config::AbstractString; root, repository, start_time) -> Run
+    test_start_run(name::AbstractString, config::AbstractString; root, repository, start_time, departures) -> Run
 
 `start_run` with the same isolated git environment as `test_git`. Keywords:
-`root::AbstractString`, `repository::AbstractString`, `start_time::DateTime = now(UTC)`.
+`root::AbstractString`, `repository::AbstractString`, `start_time::DateTime = now(UTC)`,
+`departures::AbstractVector = Departure[]`, passed through to `start_run`.
 """
 function test_start_run(
         name::AbstractString, config::AbstractString;
         root::AbstractString, repository::AbstractString, start_time::DateTime = now(UTC),
+        departures::AbstractVector = Departure[],
     )
-    return withenv(() -> start_run(name, config; root, repository, start_time), TEST_GIT_ENV...)
+    return withenv(() -> start_run(name, config; root, repository, start_time, departures), TEST_GIT_ENV...)
 end
 
 """
@@ -162,7 +165,7 @@ end
 
 const PROVENANCE_FIELDS = (
     "commit", "dirty", "on_origin_main", "manifest_sha256", "julia_version", "threads",
-    "hostname", "seed", "start_time", "end_time",
+    "hostname", "seed", "start_time", "end_time", "departures",
 )
 
 @testset "R7: every provenance field is present and non-empty [experiments rule]" begin
@@ -312,4 +315,23 @@ end
     write(joinpath(repository, "source.jl"), "x = 3\n")
     test_git(repository, ["commit", "-q", "-am", "not pushed"])
     @test on_origin_main(repository, T0) === false
+end
+
+@testset "R19: start_run records the departures list [decision 9]" begin
+    p = haghpanah2013_parameters()
+    _, departures = apply_departures(p, [(:ldf, :D_m) => 2.0, (:ldf, :r_p) => 0.5])
+    @test length(departures) == 2
+    repository = test_repository(mktempdir())
+    run = test_start_run("x1", test_config(mktempdir()); root = mktempdir(), repository, start_time = T0, departures)
+    finish_run(run)
+    record = TOML.parsefile(joinpath(run.directory, "provenance.toml"))
+    # One [[departures]] table per change, in order, and kept by finish_run.
+    @test record["departures"] == [
+        Dict("input" => "ldf.D_m", "spec_value" => p.ldf.D_m, "factor" => 2.0),
+        Dict("input" => "ldf.r_p", "spec_value" => p.ldf.r_p, "factor" => 0.5),
+    ]
+    @test occursin("[[departures]]", read(joinpath(run.directory, "provenance.toml"), String))
+    # Without departures the field is an empty array.
+    (; run) = fresh_run()
+    @test TOML.parsefile(joinpath(run.directory, "provenance.toml"))["departures"] == []
 end

@@ -42,6 +42,17 @@ if TIER in ("fast", "all")
         include("mocca.jl")
         include("runs.jl")
         include("reference_loader.jl")
+        # The haghpanah2013 case (A2). fixtures.jl builds and simulates one breakthrough and
+        # one cycle once; every Mocca-backed file below reuses them.
+        include("haghpanah2013/fixtures.jl")
+        include("haghpanah2013/parameters.jl")
+        include("haghpanah2013/isotherm.jl")
+        include("haghpanah2013/transport.jl")
+        include("haghpanah2013/builders.jl")
+        include("haghpanah2013/metrics.jl")
+        include("haghpanah2013/fixtures_invariants.jl")
+        include("haghpanah2013/extractors.jl")
+        include("haghpanah2013/smoke.jl")
     end
 end
 
