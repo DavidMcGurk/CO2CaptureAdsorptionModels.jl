@@ -33,6 +33,8 @@ tolerance_basis = "rounding of the printed value, digitisation accuracy, or expe
 - A value is entered only after the matching validation target in its spec has been verified against the source.
 - A tolerance is set from what is known before the code is run: rounding of the printed value, digitisation accuracy, or the expected discretisation error. It is never tuned to how close the current code gets.
 - An entry with `bound = "lower"` is one-sided: the source states the result only as a minimum, such as a constraint its optimiser met. The test asserts `result >= value - atol`. An entry without `bound` is two-sided.
+- Two-sided entries: a result passes if $|r - v| \le \mathrm{atol} + \mathrm{rtol}\,|v|$, where $r$ is the model's result and $v$ the published value.
+- Lower-bound entries: an entry with `bound = "lower"` must have `rtol = 0`.
 - A digitised value is read from the figure image embedded in the source PDF, and the maintainer checks each reading on an overlay of the original figure before entering it.
 - A published value that proves unreproducible keeps its entry. The investigation is recorded under the spec's "Ambiguities and errata", together with an explicit decision on whether the test stays.
 - An entry with excluded is a published value this project cannot test. The tests do not assert it, and they list it with its reason in their output.
