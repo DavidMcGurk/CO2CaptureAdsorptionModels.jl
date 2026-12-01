@@ -18,6 +18,13 @@ jobs:
     name: Julia fast and validation tiers
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      # Hosted runners have different CPUs (AMD and Intel). Package images are compiled
+      # for the "native" CPU unless this is set, so a cache saved on one CPU is rejected
+      # on another and nearly everything recompiles. This is the multi-target list the
+      # official Julia 1.13 x86_64 Linux binaries are built with (Sys.sysimage_target()),
+      # so the cached images load on any runner.
+      JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,11 +42,22 @@ jobs:
         with:
           version: ${{ steps.julia-version.outputs.version }}
 
-      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+      # The runner's CPU, so that a cold precompile can be traced to it.
+      - name: Julia and CPU
+        run: julia -e 'using InteractiveUtils; versioninfo()'
 
+      # The cache name carries a tag for JULIA_CPU_TARGET: images compiled for another
+      # target fail to load under this one ("Precompiled image ... not available with
+      # flags"), so a cache from another target must never be restored. Change the tag
+      # whenever JULIA_CPU_TARGET changes.
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu-target=release-1.13
+
+      # strict: a package that fails to precompile fails this step, not only the tests.
       - name: Instantiate and precompile the workspace
         id: instantiate
-        run: julia --project -e 'using Pkg; Pkg.instantiate(; workspace=true); Pkg.precompile(; workspace=true)'
+        run: julia --project -e 'using Pkg; Pkg.instantiate(; workspace=true); Pkg.precompile(; workspace=true, strict=true)'
 
       - name: Fast tests
         if: ${{ !cancelled() && steps.instantiate.outcome == 'success' }}
