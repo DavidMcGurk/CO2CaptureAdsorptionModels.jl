@@ -89,13 +89,14 @@ struct ReferenceCheck
 end
 
 """
-    reference_entry(raw::AbstractDict, position::Integer) -> ReferenceEntry{Float64}
+    entry_from_toml(raw::AbstractDict, position::Integer) -> ReferenceEntry{Float64}
 
-Check one `[[reference]]` table of a reference file for unknown, missing and mistyped
-fields, and build its entry, whose constructor applies the README's rules on values.
-Errors name the entry's `id`, or its `position` if it has no valid `id`.
+Turn one `[[reference]]` table of a reference file into an entry. Checks only what a
+file can get wrong: unknown and missing keys, and values of the wrong TOML type. The
+README's rules on values are applied by the `ReferenceEntry` constructor. Errors name
+the entry's `id`, or its `position` if it has no valid `id`.
 """
-function reference_entry(raw::AbstractDict, position::Integer)
+function entry_from_toml(raw::AbstractDict, position::Integer)
     id = get(raw, "id", nothing)
     label = id isa String && !isempty(id) ? "reference entry $(repr(id))" : "reference entry $position (no valid `id`)"
     fail(message::AbstractString) = throw(ArgumentError("$label: $message"))
@@ -107,23 +108,17 @@ function reference_entry(raw::AbstractDict, position::Integer)
     for field in (REFERENCE_STRING_FIELDS..., REFERENCE_NUMBER_FIELDS...)
         haskey(raw, field) || fail("missing required field `$field`")
     end
-    for field in REFERENCE_STRING_FIELDS
-        text = raw[field]
-        (text isa String && !isempty(text)) || fail("field `$field` must be a non-empty string, got $(repr(text))")
+    for field in (REFERENCE_STRING_FIELDS..., REFERENCE_OPTIONAL_FIELDS...)
+        text = get(raw, field, nothing)
+        (text === nothing || text isa String) || fail("field `$field` must be a string, got $(repr(text))")
     end
     for field in REFERENCE_NUMBER_FIELDS
-        number = raw[field]
-        (number isa Real && !(number isa Bool)) || fail("field `$field` must be a finite real number, got $(repr(number))")
-    end
-    for field in REFERENCE_OPTIONAL_FIELDS
-        text = get(raw, field, nothing)
-        (text === nothing || text isa String) || fail("field `$field` must be a non-empty string, got $(repr(text))")
+        raw[field] isa Real || fail("field `$field` must be a finite real number, got $(repr(raw[field]))")
     end
 
     return ReferenceEntry{Float64}(
-        raw["id"], raw["quantity"], raw["conditions"], float(raw["value"]), get(raw, "bound", nothing), raw["unit"],
-        float(raw["rtol"]), float(raw["atol"]), raw["source"], raw["obtained"], raw["tolerance_basis"],
-        get(raw, "excluded", nothing),
+        raw["id"], raw["quantity"], raw["conditions"], raw["value"], get(raw, "bound", nothing), raw["unit"],
+        raw["rtol"], raw["atol"], raw["source"], raw["obtained"], raw["tolerance_basis"], get(raw, "excluded", nothing),
     )
 end
 
@@ -151,7 +146,7 @@ function load_reference(path::AbstractString)
     entries = ReferenceEntry{Float64}[]
     seen = Set{String}()
     for (position, raw) in enumerate(raw_entries)
-        entry = reference_entry(raw, position)
+        entry = entry_from_toml(raw, position)
         entry.id in seen && throw(ArgumentError("$(repr(path)): duplicate reference id $(repr(entry.id))"))
         push!(seen, entry.id)
         push!(entries, entry)
