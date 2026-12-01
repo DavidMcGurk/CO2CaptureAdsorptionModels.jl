@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "d7260c18da548b5ee1095b0d381085840a77eb67"
+project_hash = "dd801d858ce18d140bdc43820bb2089c72b7fb30"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -236,7 +236,7 @@ uuid = "fa961155-64e5-5f13-b03f-caf6b980ea82"
 version = "0.5.0"
 
 [[deps.CO2CaptureAdsorptionModels]]
-deps = ["Mocca"]
+deps = ["Dates", "Mocca", "SHA", "StableRNGs", "TOML"]
 path = "."
 uuid = "a7e7edfb-1d91-41a2-8202-0cba8b04a3e8"
 version = "0.1.0"
@@ -1137,8 +1137,9 @@ version = "1.0.0"
 
 [[deps.JET]]
 deps = ["CodeTracking", "Compiler", "InteractiveUtils", "JuliaInterpreter", "JuliaSyntax", "Libdl", "LoweredCodeUtils", "MacroTools", "PrecompileTools", "Preferences", "Revise", "Test"]
-git-tree-sha1 = "ab9abd9cd79ae70602aab4d75409d9983629d320"
-registries = "General"
+git-tree-sha1 = "5583c7bc238011def22899ee895217867a3dc0c1"
+repo-rev = "766e58b32b2bc34423b5b69362d6efc8b2210ecb"
+repo-url = "https://github.com/DavidMcGurk/JET.jl"
 uuid = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 version = "0.13.4"
 
