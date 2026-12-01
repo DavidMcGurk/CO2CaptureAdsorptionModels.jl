@@ -75,7 +75,7 @@ end
     @test abs(E[2]) <= B + B_fp
 end
 
-@testset "C3: Mocca keeps every saved state within its physical bounds (D006/D012) on our runs [haghpanah2013, Eq. (37)]" begin
+@testset "C3: Mocca keeps every saved state within its physical bounds (D006) on our runs [haghpanah2013, Eq. (37)]" begin
     (; p, bt_result, cycle_result) = haghpanah2013_fixtures()
     # Saturation capacity of Eq. (37) on the E1 (a) basis, mol per m³ of adsorbent.
     q_sat = p.column.ρ_s .* (collect(p.isotherm.q_sb) .+ collect(p.isotherm.q_sd))

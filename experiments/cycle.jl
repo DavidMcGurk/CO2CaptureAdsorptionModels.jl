@@ -2,7 +2,7 @@
 # 8.5), at the stated inputs or with the departures of the config. Runs `cycles` cycles
 # one at a time, each after the first from the final state of the one before
 # (Mocca.restart_state), and writes per cycle the performance of Eqs. (60)-(72) with the
-# CO2 balance error of D007, and the bed profiles at the end of each step (V6).
+# CO2 balance error of D001, and the bed profiles at the end of each step (V6).
 #
 #     julia --project experiments/cycle.jl experiments/configs/cycle.toml
 # Base.include: the smoke tests include this script into a bare Module(), which has no `include`.
@@ -26,12 +26,13 @@ const PERFORMANCE_HEADER = [
 
 The performance of one simulated cycle `result` of `process`, with `ncells` cells, in
 the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed and all
-CO2 leaving over the cycle and their balance error (%, D007); purity and recovery
+CO2 leaving over the cycle and their balance error (%, D001); purity and recovery
 (fractions, Eqs. (60), (61)); the step energies (J, Eqs. (66)-(69)); the specific energy
 (J kg⁻¹ and, at output, kWh t⁻¹, Eq. (70)); productivity (mol m⁻³ s⁻¹, Eq. (71)) and the
-energy penalty (1, Eq. (72)). Face values follow plan Q2: valve steps use the face flow
-F/c_up and the ramp pressure of Eqs. (57)-(59); adsorption uses ε A v_feed (v̄ = 1,
-Eq. (14)) and the inlet face pressure of Eq. (36) from the first cell's pressure.
+energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007; D008 for the feed):
+valve steps use the face flow F/c_up and the ramp pressure of Eqs. (57)-(59);
+adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of Eq. (36)
+from the first cell's pressure.
 """
 function cycle_performance(
         result::Mocca.ProcessResult, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,

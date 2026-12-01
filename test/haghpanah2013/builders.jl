@@ -177,7 +177,7 @@ end
     @test sum(Δt) ≈ o.t_press + o.t_ads + o.t_bd + o.t_evac rtol = 1.0e-12
 end
 
-@testset "B7: time-step inputs are checked at the boundary, 0 < first_dt ≤ max_dt [julia-code rule; D015]" begin
+@testset "B7: time-step inputs are checked at the boundary, 0 < first_dt ≤ max_dt [julia-code rule; D004]" begin
     timestepping = CO2CaptureAdsorptionModels.haghpanah2013_timestepping
     @test timestepping(1.0, 0.05, false) isa Mocca.TimeStepping
     @test timestepping(1.0, 1.0, true) isa Mocca.TimeStepping

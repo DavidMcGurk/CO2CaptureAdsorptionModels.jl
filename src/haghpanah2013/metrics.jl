@@ -1,7 +1,7 @@
 # Cycle metrics of the haghpanah2013 case, Eqs. (60)-(72), from device records and face
 # values. The time integrals of Eqs. (62)-(69) are sums over the solver's accepted steps
-# with the value at the end of each step (right-endpoint rule, plan Q2), a discretisation
-# choice: the paper integrates continuously.
+# with the value at the end of each step (right-endpoint rule, plan Q2; D007), a
+# discretisation choice: the paper integrates continuously.
 
 """
     J_PER_KWH
@@ -21,7 +21,7 @@ const KG_PER_TONNE = 1.0e3
     CSS_TOLERANCE_PERCENT
 
 Threshold of the cyclic CO2 mass balance error, percent: a cycle counts towards cyclic
-steady state while its error is strictly below it. Ref: [haghpanah2013, U7]; D007
+steady state while its error is strictly below it. Ref: [haghpanah2013, U7]; D001
 """
 const CSS_TOLERANCE_PERCENT = 0.5
 
@@ -29,7 +29,7 @@ const CSS_TOLERANCE_PERCENT = 0.5
     CSS_CONSECUTIVE_CYCLES
 
 Number of consecutive cycles whose CO2 mass balance error must lie below
-`CSS_TOLERANCE_PERCENT` for cyclic steady state. Ref: [haghpanah2013, U7]; D007
+`CSS_TOLERANCE_PERCENT` for cyclic steady state. Ref: [haghpanah2013, U7]; D001
 """
 const CSS_CONSECUTIVE_CYCLES = 5
 
@@ -43,7 +43,7 @@ direction (E4 (b)): for the extract device in the evacuation, towards Z = 0. Ste
 backflow (F < 0) subtract, with the composition of the device's outlet port. Eq. (64)
 with y_N2 gives the N2 amount (M3). The integral is the right-endpoint sum over the
 accepted steps (plan Q2).
-Ref: [haghpanah2013, Eqs. (62)-(64); E3; E4; M3]
+Ref: [haghpanah2013, Eqs. (62)-(64); E3; E4; M3]; D007
 """
 function component_moles(rec::DeviceRecord)
     n_CO2 = zero(eltype(rec.F))
@@ -118,7 +118,7 @@ end
 `counts(P_k)` holds; the others add 0. `Q` is the face volumetric flow in m³ s⁻¹, `P` the
 face pressure in Pa and `Δt` the step lengths in s. The common form of Eqs. (66)-(69),
 right-endpoint sum over the steps (plan Q2).
-Ref: [haghpanah2013, Eqs. (66)-(69)]
+Ref: [haghpanah2013, Eqs. (66)-(69)]; D007
 """
 function step_energy(
         Q::AbstractVector{<:Real}, P::AbstractVector{<:Real}, Δt::AbstractVector{<:Real},
@@ -237,7 +237,7 @@ energy_penalty(E_T::Real, e::EnergyParameters) = E_T * e.capture_fraction * e.m_
 Cyclic CO2 mass balance error of one cycle, percent: |in - out| / in × 100, with
 `n_CO2_in` (mol, positive) the CO2 fed in the pressurisation and adsorption (Eq. 62) and
 `n_CO2_out` (mol) the CO2 leaving in the adsorption, blowdown (Eq. 63) and evacuation
-(Eq. 64). Ref: [haghpanah2013, U7]; [estupinanperez2019, Eq. (1)]; D007
+(Eq. 64). Ref: [haghpanah2013, U7]; [estupinanperez2019, Eq. (1)]; D001
 """
 function css_error(n_CO2_in::Real, n_CO2_out::Real)
     n_CO2_in > 0 || throw(ArgumentError("n_CO2_in must be positive, got $n_CO2_in mol"))
@@ -251,7 +251,7 @@ The first cycle (counted from 1) that ends a run of `CSS_CONSECUTIVE_CYCLES` con
 cycles whose CO2 mass balance errors `errors` (percent, one per cycle, non-negative) are
 strictly below `CSS_TOLERANCE_PERCENT`, or `nothing` if there is none. No minimum number
 of cycles beyond the run itself (plan Q4).
-Ref: [haghpanah2013, U7]; [pai2020, p. 4]; D007
+Ref: [haghpanah2013, U7]; [pai2020, p. 4]; D001
 """
 function css_reached(errors::AbstractVector{<:Real})
     all(>=(0), errors) || throw(ArgumentError("errors must be non-negative, got $(minimum(errors)) %"))

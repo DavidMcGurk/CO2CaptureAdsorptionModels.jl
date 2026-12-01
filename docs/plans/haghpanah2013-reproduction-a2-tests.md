@@ -83,7 +83,7 @@ Each new model type costs about 30 s of compilation. Measured on 2026-12-01: the
 | B4 | The adsorption feed: F / `molar_concentration(P_out, T_in)` equals ε π r_in² v_feed (catches a superficial velocity or a wrong area) | computed in the test from the struct | rtol 1e-9 | Eq. (14), Table 3 |
 | B5 | No result depends on M_N2: two cycles differing only in the N2 molar mass give identical device streams and final states | identical | exact: M_N2 enters no residual with molar cp and given μ, D_m | decision 4 |
 | B6 | Time stepping: every step ≤ max_dt; steps sum to the cycle time | as stated | rtol 1e-12 | D004, U9 |
-| B7 | Time-step inputs checked at the boundary: `haghpanah2013_timestepping` refuses first_dt outside (0, max_dt] and a non-positive max_dt, naming the value and its unit (added 2026-12-01 with D015) | throws | n/a | julia-code rule, D015 |
+| B7 | Time-step inputs checked at the boundary: `haghpanah2013_timestepping` refuses first_dt outside (0, max_dt] and a non-positive max_dt, naming the value and its unit (added 2026-12-01 with the revision of D004) | throws | n/a | julia-code rule, D004 |
 
 ### 3.5 Metrics on synthetic data (`test/metrics.jl`)
 
@@ -106,7 +106,7 @@ All expected values are closed forms written in the test from the spec's equatio
 |---|---|---|---|---|
 | C1 | One-cycle CO2 and N2 balance at N = 10: inventory change minus (feed − product − extract), inventories from Mocca's `component_inventory`, streams from the package's own Eqs. (62)–(64) | 0 | \|E_i\| ≤ B + B_fp, with B = nonlinear tolerance × Σ over steps and cells of the cell's gas moles, computed from the run; B_fp ≈ 1e-12 mol (derivation in Sec. 6) | Eqs. (A.2), (62)–(64) |
 | C2 | The same balance on the breakthrough fixture (an open-open step, no extra compilation) | 0 | as C1 | Eqs. (A.2), (62), (63) |
-| C3 | Mocca keeps every saved state within its physical bounds on our runs (D006/D012; it checks Mocca behaviour this package relies on, and cannot fail through this package's code): 0 < y_i < 1, \|Σy − 1\| ≤ 1e-12, 0 < q_i < q_sb,i + q_sd,i, P > 0, T > 0; no assertion relies on y == 0 or 1 | bounds hold | 1e-12 on Σy | Eq. (37), D006 |
+| C3 | Mocca keeps every saved state within its physical bounds on our runs (D006; it checks Mocca behaviour this package relies on, and cannot fail through this package's code): 0 < y_i < 1, \|Σy − 1\| ≤ 1e-12, 0 < q_i < q_sb,i + q_sd,i, P > 0, T > 0; no assertion relies on y == 0 or 1 | bounds hold | 1e-12 on Σy | Eq. (37), D006 |
 | C4 | Valve face flow equals the half-cell Darcy flow of Eqs. (34)/(35) at every step of the valve steps: F/c_up == C_v (P_in − P_out), with C_v written in the test | equal | 1e-9 × C_v P_up | Eqs. (34)–(35), SI Table 2 (Q2, Q3) |
 | C5 | Own metrics against Mocca's on the cycle fixture: purity and recovery equal `performance(r)`; own productivity / Mocca's == 1 − ε; own moles equal `stream_totals` | equal | rtol 1e-12: same states, independent summation | conformance Sec. 6 |
 
@@ -145,8 +145,8 @@ None is missing for A2. Optional: the right-axis readings of Figures 12 and 13 (
   - valve steps: face volumetric flow F/c_up, which equals C_vΔP and needs no choice of R; face pressure the boundary ramp pressure;
   - adsorption: v̄ = 1 (Eq. 14), and P̄_0.5 from the signed SI Table 2 half-cell row, not the end-cell pressure, which would understate E_ads by about 1/(2N) of the inlet overpressure;
   - exit: v/v_0 = F/(ε A c_N)/v_0.
-- **D005 understates an effect.** It gives about 5e-5 for "every term with R", but in an Arrhenius factor the relative R difference is multiplied by \|ΔU\|/RT, about 6 to 15: −8.2e-4 in b_CO2, −8.0e-4 in d_CO2, −3.5e-4 in b_N2. Its "negligible against any validation tolerance" is unsupported for V5 (atol 5e-5 on purity). A new entry supersedes D005. With Q1 decided, the isotherm no longer carries this offset; Mocca's gas law, c = P/(RT), keeps its own R.
-- **Superseding entries for D001–D006** give the code locations once the code exists. They take the next free IDs, as will later inferred-input entries (the plan had reserved D007 onwards for those).
+- **D005 understates an effect.** It gives about 5e-5 for "every term with R", but in an Arrhenius factor the relative R difference is multiplied by \|ΔU\|/RT, about 6 to 15: −8.2e-4 in b_CO2, −8.0e-4 in d_CO2, −3.5e-4 in b_N2. Its "negligible against any validation tolerance" is unsupported for V5 (atol 5e-5 on purity). D005 is revised accordingly. With Q1 decided, the isotherm no longer carries this offset; Mocca's gas law, c = P/(RT), keeps its own R.
+- **Code locations for D001–D006** are added to those entries once the code exists; entries are revised in place under stable IDs (header of `docs/deviations.md`). Later inferred-input entries take the next free IDs.
 - **One-cycle balance bound (C1).** Mocca's gas-balance convergence measure is \|R\|Δt divided by the cell's gas moles, with tolerance 1e-6, checked before each solve. StreamCT adds exactly F·y_up, and the uptake uses q itself. The cycle error of component i is therefore at most the summed residuals, B = 1e-6 × Σ_steps Σ_cells N_gas, plus rounding. Estimated relative size for CO2: about 2e-5.
 
 ## 7. Dependencies and scaffolding
@@ -160,7 +160,7 @@ None is missing for A2. Optional: the right-axis readings of Figures 12 and 13 (
 1. **R in the isotherm:** the wrapper evaluates Eqs. (37)–(39) itself with the spec's R = 8.314 (decision 3), not by delegating to Mocca's `DualSiteLangmuir`, whose Arrhenius factors use 8.3144598 and would shift the isotherm by about 8e-4. Mocca's `DualSiteLangmuir` remains a cross-check in I1. This changes the plan's A2 isotherm bullet.
 2. **Energy and exit-velocity mapping:** as in Sec. 6. The face-value rules follow signed spec rows and are documented in the docstrings; the right-endpoint quadrature is logged as a deviation, like D003 and D004.
 3. **U11 and the 7.9 note:** signed; τ in Eqs. (57)–(59) runs from the start of each step.
-4. **D001 minimum cycle count:** none beyond the five consecutive cycles, so the earliest cyclic steady state is at cycle 5. Stated in D001's superseding entry.
+4. **D001 minimum cycle count:** none beyond the five consecutive cycles, so the earliest cyclic steady state is at cycle 5. Stated in D001.
 5. **One-cycle balance bound:** \|E_i\| ≤ B + B_fp as derived in Sec. 6, for C1 and C2.
 6. V1 and the V8 conversion are in the validation tier.
 7. V1's T and P are parsed strictly from `conditions`.

@@ -142,7 +142,7 @@ end
 
 Mocca's `initial_state` setting of a bed of pure N2 at the pressure `P` (Pa), at
 T = T_w = T_feed = T_a (K), with the sorbent at equilibrium by the isotherm. Mocca
-clamps the zero CO2 fraction and loading to its floors (D012, superseding D006).
+clamps the zero CO2 fraction and loading to its floors (D006).
 Ref: [haghpanah2013, U3, U5]
 """
 function initial_bed(p::Haghpanah2013Parameters, P::Real)
@@ -180,7 +180,9 @@ equilibrium with the sorbent. Time steps of at most `max_dt` (s), each stage sta
 with `first_dt` (s; Mocca's default min(0.05 s, `max_dt`)), and with
 `keep_step_pattern` as in `Mocca.TimeStepping` (default `false`: the steps of a stage
 follow its duration). The pumps and compressors of Mocca's own metrics take P_atm, η and γ.
-Ref: [haghpanah2013, Sec. 7.1; Eqs. (8)-(14); U3]
+Mocca discretises and integrates the model (D003, D004), and its feed imposes v_feed
+through a volumetric flow rather than at the inlet face (D008).
+Ref: [haghpanah2013, Sec. 7.1; Eqs. (8)-(14); U3]; D003; D004; D008
 """
 function breakthrough_process(
         p::Haghpanah2013Parameters; ncells::Integer, duration::Real, max_dt::Real,
@@ -213,7 +215,9 @@ P_L, T = T_w = T_feed = T_a, in equilibrium with the sorbent. Time steps of at m
 `max_dt` (s), each stage starting with `first_dt` (s; Mocca's default min(0.05 s,
 `max_dt`)), and with `keep_step_pattern` as in `Mocca.TimeStepping` (default `false`).
 The pumps and compressors of Mocca's own metrics take P_atm, η and γ.
-Ref: [haghpanah2013, Secs. 7.5-7.9; Eqs. (57)-(59); Table 4; U5; U9; U11]
+Mocca discretises and integrates the model (D003, D004), and its adsorption feed imposes
+v_feed through a volumetric flow rather than at the inlet face (D008).
+Ref: [haghpanah2013, Secs. 7.5-7.9; Eqs. (57)-(59); Table 4; U5; U9; U11]; D003; D004; D008
 """
 function cycle_process(
         p::Haghpanah2013Parameters; ncells::Integer, max_dt::Real,

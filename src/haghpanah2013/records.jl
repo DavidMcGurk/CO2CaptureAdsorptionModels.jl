@@ -73,7 +73,7 @@ The record of `device` over every accepted solver step of `result`, a simulation
 (mol m⁻³) of the upstream port (inlet if the flow is non-negative, outlet otherwise),
 with both port pressures in Pa. The concentration is Mocca's ideal-gas
 `molar_concentration` of the process gas at the upstream port, so it carries Mocca's gas
-constant (D011, superseding D005). The gas must have the two components (CO2, N2).
+constant (D005). The gas must have the two components (CO2, N2).
 """
 function device_record(result::Mocca.ProcessResult, process::Mocca.Process, device::Symbol)
     states, Δt = result.states, result.timesteps

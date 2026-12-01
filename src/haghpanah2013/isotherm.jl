@@ -1,5 +1,5 @@
 # Isotherm of the haghpanah2013 case: the dual-site Langmuir equilibrium of Eqs. (37)-(39)
-# on the E1 (a) basis and the heat of adsorption of M1 (D008, superseding D002), as a
+# on the E1 (a) basis and the heat of adsorption of M1 (D002), as a
 # Mocca isotherm. The gas constant is the spec's R (Table 3; decision 3), never Mocca's
 # GAS_CONSTANT.
 
@@ -7,7 +7,7 @@
     Haghpanah2013Isotherm{T} <: Mocca.AbstractIsotherm
 
 The dual-site Langmuir isotherm of Eqs. (37)-(39), per component in the order (CO2, N2),
-with the heat of adsorption of M1 (D008, superseding D002). Saturation concentrations
+with the heat of adsorption of M1 (D002). Saturation concentrations
 are per m³ of adsorbent, ρ_s times Table 2 (E1 (a)).
 Ref: [haghpanah2013, Eqs. (37)-(39); Table 2; E1; M1]
 
@@ -118,7 +118,7 @@ end
 
 The heat of adsorption (ΔH_CO2, ΔH_N2) = ΔU_b,i − R T in J mol⁻¹ at the local temperature
 `T` in K, site 1 only, with the isotherm's R; negative for exothermic adsorption.
-Ref: [haghpanah2013, M1]; D008 (supersedes D002)
+Ref: [haghpanah2013, M1]; D002
 """
 heat_of_adsorption(iso::Haghpanah2013Isotherm, T::Real) = (iso.ΔU_b[1] - iso.R * T, iso.ΔU_b[2] - iso.R * T)
 
@@ -138,7 +138,7 @@ end
 
 Mocca's heat-of-adsorption hook: `heat_of_adsorption(iso, T)` in J mol⁻¹ at the
 temperature `T` in K, independent of the concentrations `C` (mol m⁻³).
-Ref: [haghpanah2013, M1]; D008 (supersedes D002)
+Ref: [haghpanah2013, M1]; D002
 """
 function Mocca.compute_enthalpy(iso::Haghpanah2013Isotherm, C::Union{AbstractVector{<:Real}, Tuple{Real, Real}}, T::Real)
     return heat_of_adsorption(iso, T)
