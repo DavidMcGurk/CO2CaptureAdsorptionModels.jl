@@ -1,0 +1,13 @@
+1 - epsilon = 0.63 (epsilon = 0.37, haghpanah2013 Table 3, spec 8.2)
+p_L [bar]  orange V1      V11   ratio tolerance  within tolerance of 1 - epsilon
+     0.02     0.3114    0.495   0.629     0.021  True
+     0.03     0.5079    0.810   0.627     0.013  True
+     0.05     0.3412    0.545   0.626     0.019  True
+     0.07     0.6868    1.097   0.626     0.009  True
+      0.1     0.6921    1.103   0.627     0.009  True
+0.02 bar against V8 (printed 0.49 ± 0.005): ratio 0.636 ± 0.014, within tolerance of 1 - epsilon: True
+blue / orange at 0.02 bar: 0.955
+blue / orange at 0.03 bar: 0.996
+blue / orange at 0.05 bar: 0.969
+blue / orange at 0.07 bar: 1.010
+blue / orange at 0.1 bar: 1.036
