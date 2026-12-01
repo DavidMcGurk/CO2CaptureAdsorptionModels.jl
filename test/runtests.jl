@@ -40,6 +40,8 @@ if TIER in ("fast", "all")
         include("style.jl")
         include("project.jl")
         include("mocca.jl")
+        include("runs.jl")
+        include("reference_loader.jl")
     end
 end
 

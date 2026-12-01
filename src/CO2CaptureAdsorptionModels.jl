@@ -8,4 +8,16 @@ the specs in `docs/specs/`; departures from a cited method are logged in
 """
 module CO2CaptureAdsorptionModels
 
+using Dates: Dates, DateTime, UTC, now
+using SHA: sha256
+using StableRNGs: StableRNG
+using TOML: TOML
+
+include("runs.jl")
+include("reference.jl")
+
+export Run, results_root, start_run, finish_run, write_output, run_rng
+export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
+export load_reference, reference_check
+
 end
