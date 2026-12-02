@@ -23,6 +23,7 @@ include("haghpanah2013/builders.jl")
 include("haghpanah2013/records.jl")
 include("haghpanah2013/metrics.jl")
 include("haghpanah2013/extractors.jl")
+include("haghpanah2013/productivity_basis.jl")
 
 export Run, results_root, start_run, finish_run, write_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -39,5 +40,9 @@ export DeviceRecord, device_record, restrict, step_windows
 export component_moles, face_flow, inlet_face_pressure, E_press, E_ads, E_bd, E_evac, E_T, kWh_per_t
 export energy_penalty, css_error, css_reached
 export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
+# Analysis X2d, the productivity basis (M5).
+export adsorbent_volume, implied_CO2_per_cycle, implied_CO2_per_cycle_E3_printed, bound_pressure
+export adsorption_CO2_bound, N2_solid_bound, N2_inventory_bound, recovered_CO2_bound
+export break_even_temperature, break_even_summary
 
 end
