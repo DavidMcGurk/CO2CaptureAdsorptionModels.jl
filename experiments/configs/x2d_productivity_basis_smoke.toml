@@ -1,0 +1,37 @@
+# Smoke configuration of experiments/x2d_productivity_basis.jl (tests PB19-PB21): the rows
+# at 0.02 and 0.1 bar, a short T_min grid and two values of delta. Runs in seconds; not a
+# result. Everything else as in x2d_productivity_basis.toml, whose comments give the sources.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "table6"
+reference_file = "test/reference/haghpanah2013.toml"
+
+[[rows]]
+P_L = 2.0e3     # Pa, 0.02 bar; V8, printed
+reference_id = "v8-productivity"
+
+[[rows]]
+P_L = 1.0e4     # Pa, 0.1 bar; V11, digitised
+reference_id = "v11-productivity-pl0.1bar"
+
+[bound]
+readings = ["bed", "solid"]
+T_min_start = 290.0   # K
+T_min_stop = 298.0    # K
+T_min_step = 4.0      # K
+T_min_last = 298.15   # K, T_feed
+delta = [0.0, 0.05]
+s = 0.005
+
+[numerics]
+T_lo = 150.0   # K
+T_hi = 400.0   # K
+atol = 1.0e-6  # K
+
+[rounding]
+h_v_feed = 0.005   # m s⁻¹
+h_P_H = 500.0      # Pa
+
+[departures]

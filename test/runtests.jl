@@ -54,6 +54,8 @@ if TIER in ("fast", "all")
         include("haghpanah2013/extractors.jl")
         include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
+        # X2d, the productivity basis (M5); uses the smoke-run helpers of smoke.jl.
+        include("haghpanah2013/productivity_basis.jl")
     end
 end
 
