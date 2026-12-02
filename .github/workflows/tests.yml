@@ -20,10 +20,21 @@ permissions:
   actions: write # julia-actions/cache deletes the caches it supersedes
 
 jobs:
+  # One job per test tier, in parallel, so each tier reports its own check as soon as it
+  # finishes: a failing fast tier shows without waiting for validation. fail-fast is off,
+  # so validation still runs, and reports, when the fast tier fails.
   julia:
-    name: Julia fast and validation tiers
+    name: Julia ${{ matrix.tier }} tier
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tier: fast
+            test_args: "String[]"
+          - tier: validation
+            test_args: '["validation"]'
     env:
       # Hosted runners have different CPUs (AMD and Intel). Package images are compiled
       # for the "native" CPU unless this is set, so a cache saved on one CPU is rejected
@@ -56,22 +67,25 @@ jobs:
       # target fail to load under this one ("Precompiled image ... not available with
       # flags"), so a cache from another target must never be restored. Change the tag
       # whenever JULIA_CPU_TARGET changes.
+      # Both tiers share one cache: the same commit gives the same Manifest.toml and
+      # JULIA_CPU_TARGET, so their depots are interchangeable. include-matrix: false keeps
+      # the tier out of the key; the job id stays `julia`, so the name is the one the
+      # earlier single job saved under. Both jobs of a run try to save under the same
+      # key; the second gets a reserve error, which the action logs as "Cache already
+      # exists, skipping save" (julia-actions/cache v3.5.0, src/post.ts).
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu-target=release-1.13
+          include-matrix: false
 
       # strict: a package that fails to precompile fails this step, not only the tests.
       - name: Instantiate and precompile the workspace
         id: instantiate
         run: julia --project -e 'using Pkg; Pkg.instantiate(; workspace=true); Pkg.precompile(; workspace=true, strict=true)'
 
-      - name: Fast tests
-        if: ${{ !cancelled() && steps.instantiate.outcome == 'success' }}
-        run: julia --project -e 'using Pkg; Pkg.test()'
-
-      - name: Validation tests
-        if: ${{ !cancelled() && steps.instantiate.outcome == 'success' }}
-        run: julia --project -e 'using Pkg; Pkg.test(; test_args=["validation"])'
+      # test_args is a Julia literal from the matrix above, not from any event input.
+      - name: Tests (${{ matrix.tier }} tier)
+        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ${{ matrix.test_args }})'
 
   stop-hook:
     name: Stop-hook scenario tests
