@@ -1,0 +1,70 @@
+# X2d: upper bound on the CO2 recovered per cycle, against the amount each reading of the
+# adsorbent volume (M5) implies, at the five Table 6 rows with a productivity. Derivation:
+# docs/derivations/haghpanah2013-x2d-productivity-bound.md; test list and decisions:
+# docs/plans/haghpanah2013-reproduction-x2d-tests.md (questions 1-5, decided 2026-12-02).
+# Run: julia --project experiments/x2d_productivity_basis.jl experiments/configs/x2d_productivity_basis.toml
+# Required by start_run; nothing in the analysis is random.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+# One Table 6 row per P_L (spec 8.6; A4 and Sec. 9.7 for t_press and y_feed), the A2
+# parameter set; the base case elsewhere.
+parameter_set = "table6"
+# The productivities are read from this file by reference id (question 3); the run only
+# reads it.
+reference_file = "test/reference/haghpanah2013.toml"
+
+# The Table 6 rows with a productivity (question 2): P_L in Pa, and the reference id of
+# the row's productivity. The rows at 0.005 and 0.01 bar have none.
+[[rows]]
+P_L = 2.0e3     # Pa, 0.02 bar; V8, printed
+reference_id = "v8-productivity"
+
+[[rows]]
+P_L = 3.0e3     # Pa, 0.03 bar; V11, digitised
+reference_id = "v11-productivity-pl0.03bar"
+
+[[rows]]
+P_L = 5.0e3     # Pa, 0.05 bar; V11, digitised
+reference_id = "v11-productivity-pl0.05bar"
+
+[[rows]]
+P_L = 7.0e3     # Pa, 0.07 bar; V11, digitised
+reference_id = "v11-productivity-pl0.07bar"
+
+[[rows]]
+P_L = 1.0e4     # Pa, 0.1 bar; V11, digitised
+reference_id = "v11-productivity-pl0.1bar"
+
+[bound]
+# Readings of the adsorbent volume of Eq. (71): M5 (a) the bed volume, (b) the solid volume.
+readings = ["bed", "solid"]
+# T_min grid, K (question 4): 230 K to 298 K in 1 K steps, then T_feed = 298.15 K as the
+# last point, since 1 K steps from 230 K do not land on it.
+T_min_start = 230.0
+T_min_stop = 298.0
+T_min_step = 1.0
+T_min_last = 298.15
+# P_max = P_H (1 + delta), B3 of the derivation (question 4).
+delta = [0.0, 0.01, 0.02, 0.05]
+# CSS criterion (iii), "a mass balance error of less than 0.5%" (spec Sec. 9.7, U7 (iii);
+# U7 resolution, D001), as the factor 1 + s of derivation Sec. 4.3 (question 4).
+s = 0.005
+
+[numerics]
+# Bisection for the break-even temperature T* (question 4): bracket and tolerance, K.
+# A numerical choice, not a deviation (test list Sec. 6).
+T_lo = 150.0
+T_hi = 400.0
+atol = 1.0e-6
+
+[rounding]
+# Half the last printed digit of Table 6 (spec 8.6), carried as intervals (question 5):
+# v_feed is printed to 0.01 m/s and P_H to 0.01 bar.
+h_v_feed = 0.005   # m s⁻¹
+h_P_H = 500.0      # Pa (0.005 bar)
+
+# Changes to the stated inputs (decision 9). Must stay empty: the corners of question 5 are
+# built from table6_operating(P_L) by the run, not as departures.
+[departures]
