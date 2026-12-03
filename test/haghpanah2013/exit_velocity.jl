@@ -16,8 +16,8 @@
 # - `[comparison]` holds, besides `reference_id`, the lists `exit_T_ids` and `exit_y_ids`
 #   of question 3, decided (b): ids of readings at the column exit at tau = 6000 of T/T0,
 #   which SS1 takes as 1, and of y_CO2, which it takes as y_feed. The committed configs
-#   list none until the entries are in the reference file; the run records each listed
-#   reading next to its result, with whether it agrees with SS1 within its tolerance
+#   list v2-T-tau6000 and v2-y-tau6000, in the reference file since 2026-12-03; the run
+#   records each listed reading next to its result, with whether it agrees with SS1 within its tolerance
 #   (test/reference/README.md, two-sided rule). An id is refused, naming it, if it is
 #   unknown, excluded, a one-sided bound, not in unit 1, or listed twice;
 # - `summary.toml` holds `label`; `[reference]` (`id`, `value`, `atol`, `obtained`);
@@ -592,9 +592,9 @@ end
             "spec" => "haghpanah2013", "parameter_set" => "base", "reference_file" => "test/reference/haghpanah2013.toml",
         )
         @test config["comparison"]["reference_id"] == EV_REFERENCE_ID
-        # Question 3 (b): no reading of tau = 6000 is listed until the reference file holds it.
-        @test config["comparison"]["exit_T_ids"] == []
-        @test config["comparison"]["exit_y_ids"] == []
+        # Question 3 (b): the readings of tau = 6000, in the reference file since 2026-12-03.
+        @test config["comparison"]["exit_T_ids"] == ["v2-T-tau6000"]
+        @test config["comparison"]["exit_y_ids"] == ["v2-y-tau6000"]
         # Test list Sec. 2: half the last printed digit of r_p (m), ε (1) and μ (Pa s).
         @test config["rounding"] == Dict{String, Any}("h_r_p" => 5.0e-5, "h_eps" => 0.005, "h_mu" => 5.0e-8)
     end
@@ -683,6 +683,41 @@ function ev_summary_checks(summary::AbstractDict, config::AbstractDict)
     return nothing
 end
 
+"""
+    ev_agrees(entry::ReferenceEntry, assumed::Real) -> Bool
+
+Whether the value SS1 assumes lies within the entry's tolerance, by the two-sided rule of
+`test/reference/README.md`: |assumed − value| ≤ atol + rtol |value|.
+"""
+ev_agrees(entry::ReferenceEntry, assumed::Real) = abs(assumed - entry.value) <= entry.atol + entry.rtol * abs(entry.value)
+
+"""
+    ev_expected_exit_readings(config::AbstractDict) -> Vector{Dict{String, Any}}
+
+The `exit_readings` tables a run of the parsed `config` must write (question 3 (b); test
+list Sec. 2): one per listed id, `exit_T_ids` first, each list in its config order, with
+the entry read here with `load_reference`, the value SS1 assumes (T/T0 = 1, derivation
+Sec. 3.5; y_CO2 = y_feed of the run's parameter set after its departures, Sec. 3.4) and
+`ev_agrees`.
+"""
+function ev_expected_exit_readings(config::AbstractDict)
+    reference_file = config["case"]["reference_file"]
+    reference_path = isabspath(reference_file) ? reference_file : joinpath(ROOT, reference_file)
+    entries = Dict(e.id => e for e in load_reference(reference_path))
+    p, _ = apply_departures(haghpanah2013_parameters(), ev_changes(config))
+    listed = [
+        [(id, "T/T0", 1.0) for id in config["comparison"]["exit_T_ids"]];
+        [(id, "y_CO2", p.operating.y_feed) for id in config["comparison"]["exit_y_ids"]]
+    ]
+    return [
+        Dict{String, Any}(
+            "reference_id" => id, "quantity" => quantity, "value" => entries[id].value, "atol" => entries[id].atol,
+            "rtol" => entries[id].rtol, "obtained" => entries[id].obtained, "assumed" => assumed,
+            "agrees" => ev_agrees(entries[id], assumed),
+        ) for (id, quantity, assumed) in listed
+    ]
+end
+
 @testset "EV16: x2b experiment smoke runs, stated inputs and rival, and the recording of exit readings [experiments rule; tests rule; derivation Secs. 5, 7; question 3 (b)]" begin
     # The rival's departures with their Table 3 spec value, r_p = 1.0e-3 m, not a corner value.
     rival_departures = [
@@ -705,7 +740,9 @@ end
         @test smoke_repository_files(ROOT) == before
         summary = ev_smoke_checks(directory, root, session_config, departures)
         ev_summary_checks(summary, config)
-        @test get(summary, "exit_readings", nothing) == []
+        # The committed configs list v2-T-tau6000 and v2-y-tau6000 (EV15).
+        @test length(config["comparison"]["exit_T_ids"]) + length(config["comparison"]["exit_y_ids"]) == 2
+        @test get(summary, "exit_readings", nothing) == ev_expected_exit_readings(config)
         nominal_β[label] = summary["nominal"]["beta"]
     end
     @test length(nominal_β) == 2
@@ -713,9 +750,9 @@ end
     length(nominal_β) == 2 && @test nominal_β["rival, r_p halved"] ≈ 4 * nominal_β["stated inputs, smoke config"] rtol = 1.0e-14
 
     @testset "exit readings of question 3 (b), on a synthetic reference file" begin
-        # Synthetic stand-ins for v2-T-tau6000 and v2-y-tau6000, which the reference file
-        # does not hold yet: one T reading within atol of 1, one only within rtol of 1, and
-        # a y reading farther than atol from y_feed.
+        # Synthetic readings that exercise what v2-T-tau6000 and v2-y-tau6000 do not: one T
+        # reading within atol of 1, one only within rtol of 1, and a y reading farther than
+        # atol from y_feed.
         directory = mktempdir()
         readings = [
             ev_synthetic_entry("ev16-T-tau6000", "T/T0 at the column exit", 1.004, 0.0059, 0.0),
