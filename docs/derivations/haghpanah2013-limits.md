@@ -1,8 +1,8 @@
 # X2e and X2f: equilibrium theory of the adiabatic breakthrough, and the constant-pattern LDF front width
 
-Status: draft, 2026-12-04, for verification. Analyses X2e and X2f of `docs/plans/haghpanah2013-reproduction.md` (Sec. 2, A5; decision 6). X2e bears on hypotheses H4 ($`\Delta H_i`$) and H1 (capacity) and is to serve as a tier-2 test of this package's model; X2f is a scaling check of H2 (LDF coefficient), whose width H7 also affects.
+Status: draft, 2026-12-03, for verification. Analyses X2e and X2f of `docs/plans/haghpanah2013-reproduction.md` (Sec. 2, A5; decision 6). X2e bears on hypotheses H4 ($`\Delta H_i`$) and H1 (capacity) and is to serve as a tier-2 test of this package's model; X2f is a scaling check of H2 (LDF coefficient), whose width H7 also affects.
 
-Every equation, parameter and condition below is an item of `docs/specs/haghpanah2013.md` marked verified, or a result of the verified X2b and X2c derivations (`docs/derivations/haghpanah2013-x2b-exit-velocity.md`, `docs/derivations/haghpanah2013-x2c-front-time.md`), cited by section and equation number. No physical formulation is taken from outside the spec. The constructions of equilibrium theory used here (the jump condition at a moving discontinuity, self-similar waves, the coherence condition, the constant-pattern profile) are not quoted from the literature: each is derived from the spec's balances, so that every step can be checked. Where a step needs a criterion that the balances do not supply (how a non-conservative term jumps, which of several solutions applies, how a sharp front of the limit is compared with a dispersed curve, how the pressure drop is treated), it is listed as an open question with options and a recommendation (Sec. 10), not chosen. No results are given: the analysis computes them, and they are read from its run directory. Numbers marked "hand estimate" are rough arithmetic from spec values, for orientation only. Symbols shared with X2a–X2c are those of X2b Sec. 8; the new ones are listed in Sec. 12.
+Every equation, parameter and condition below is an item of `docs/specs/haghpanah2013.md` marked verified, or a result of the verified X2b and X2c derivations (`docs/derivations/haghpanah2013-x2b-exit-velocity.md`, `docs/derivations/haghpanah2013-x2c-front-time.md`), cited by section and equation number. No physical formulation is taken from outside the spec. The constructions of equilibrium theory used here (the jump condition at a moving discontinuity, self-similar waves, the coherence condition, the constant-pattern profile) are not quoted from the literature: each is derived from the spec's balances, so that every step can be checked. The one exception is the characteristic inequalities of Sec. 4.9 (a), a general result that is quoted, not derived, and listed in Sec. 2 as a source outside the spec. Where a step needs a criterion that the balances do not supply (how a non-conservative term jumps, which of several solutions applies, how a sharp front of the limit is compared with a dispersed curve, how the pressure drop is treated, how a rival capacity basis acts on the energy balance), it is listed as an open question with options and a recommendation (Sec. 10), not chosen. No results are given: the analysis computes them, and they are read from its run directory. Numbers marked "hand estimate" are rough arithmetic from spec values, for orientation only. Symbols shared with X2a–X2c are those of X2b Sec. 8; the new ones are listed in Sec. 12.
 
 ## 1. The questions, and what the answers can show
 
@@ -19,12 +19,12 @@ What this can and cannot show:
 - **A limit, not the paper's run.** The paper's curves come from a model with LDF resistance and dispersion (WENO, $`N`$ = 2000). A sharp front of the limit is compared with a dispersed curve only through a rule that the balances do not supply (question 5).
 - **Isobaric.** With Darcy's law kept, the limit has no closed form, because $`\beta`$ introduces a length scale (Sec. 4.12). The plan's limit removes only mass-transfer resistance and dispersion; removing the pressure drop as well is a further step (question 1).
 - **Heat of adsorption.** The spec's $`\Delta H_i`$ (M1, D002) depends on the local temperature, which makes the energy balance non-conservative. Across a sharp front its jump is then not fixed by the limit alone (Sec. 4.7, question 2).
-- **Wave structure not assumed.** Whether each transition is a sharp front (shock) or a spreading wave (simple wave) follows from an admissibility criterion that the balances do not supply (question 4). The derivation gives the equations for each structure.
+- **Wave structure not assumed.** Whether each transition is a sharp front (shock) or a spreading wave (simple wave, fan) follows from the conditions of Sec. 4.9, part of which the balances do not supply (question 4). The derivation gives the equations for each structure of each wave, including a plateau without CO2 behind a leading thermal wave (Sec. 4.8).
 - **Conditional.** Assumptions EA1–EA7 (Sec. 6).
 
 ### 1.2 X2f
 
-X2f asks how wide the CO2 front is when the LDF resistance of Eq. (3) is kept and dispersion is not: the constant-pattern profile of the LDF model between the end states of an X2e shock (Sec. 5). Its width in $`\tau`$ scales exactly as $`1/f`$ when every $`\alpha_i`$ is multiplied by one factor $`f`$, which is how each reading of H2 acts (Sec. 5.3).
+X2f asks how wide the CO2 front is when the LDF resistance of Eq. (3) is kept and dispersion is not: the constant-pattern profile of the LDF model between the end states of an X2e shock (Sec. 5). Its width in $`\tau`$ scales exactly as $`1/\nu`$ when every $`\alpha_i`$ is multiplied by one factor $`\nu`$, which is how each reading of H2 acts (Sec. 5.3).
 - **Scaling check only.** By plan decision 6, X2f is never used to identify H2. It shows whether the width of the V2 front is of the order that the stated coefficient gives, or of the order that a reading of H2 gives.
 - **Approximate.** The breakthrough has dispersion ($`Pe`$, Eq. 42) and conduction ($`K_z`$); the profile may not have reached its constant pattern by $`Z = 1`$; and the end states depend on the readings of H1 and H4. X2f neglects dispersion and conduction; question 6 asks whether to estimate the dispersive width separately.
 - **H7.** Numerical dispersion widens a front in the same way. X2f is compared with V2 (WENO, $`N`$ = 2000) only, never with V9 (UDS, $`N`$ = 200), whose width is what H7 concerns.
@@ -51,9 +51,10 @@ X2f asks how wide the CO2 front is when the LDF resistance of Eq. (3) is kept an
 | V9 (Figure 4b, c; UDS, $`N`$ = 200) | Sec. 5.4: not used, and why |
 | Sec. 9.1–9.2 (discretised balances, WENO); U4 | EA6, CP5 |
 
-Two sources that are not spec items are cited, each only as a formula for a rival reading or as an order of size:
+Three sources that are not spec items are cited, the first two only as a formula for a rival reading or as an order of size, the third as a candidate criterion:
 - the conformance table, `docs/conformance/haghpanah2013-mocca.md`, row 'Heat of adsorption' (signed 30/11/26), which states Mocca's built-in $`\Delta H_i`$ as a formula. X2e evaluates that formula as one of the H4 readings (question 3). No Mocca code is used.
 - deviation D003 (`docs/deviations.md`), for the size of the numerical dispersion of an upwind scheme (Sec. 5.4).
+- the admissibility theory of hyperbolic conservation laws, for the characteristic inequalities of Sec. 4.9 (a). They are a general result, quoted here without a cited source and not derived from the spec's balances, so they are not a spec item. Question 4 (a) states what choosing them as the criterion would need.
 
 ## 3. The balances in conservative form
 
@@ -101,7 +102,7 @@ Index 1 is CO2 and 2 is N2. The N2 balance is (X2e-2) minus (X2e-1), with $`y_{N
 
 ### 3.3 Energy balance
 
-Let $`D = \rho_s C_{ps} + q_{s,0} C_{pa}\sum_i x_i`$, the common factor of the denominators of $`\Omega_1`$–$`\Omega_4`$ and $`\sigma_i`$ (SI Table 1). Multiply Eq. (4) by $`\frac{1-\varepsilon}{\varepsilon}\,D/(C_{p,g}\,c_0)`$, which is $`1/\Omega_2`$. Term by term, from SI Table 1 and $`\psi = (1-\varepsilon)\,q_{s,0}/(\varepsilon\,c_0)`$:
+Let $`\mathcal D = \rho_s C_{p,s} + q_{s,0} C_{p,a}\sum_i x_i`$, the common factor of the denominators of $`\Omega_1`$–$`\Omega_4`$ and $`\sigma_i`$ (SI Table 1). Multiply Eq. (4) by $`\frac{1-\varepsilon}{\varepsilon}\,\mathcal D/(C_{p,g}\,c_0)`$, which is $`1/\Omega_2`$. Term by term, from SI Table 1 and $`\psi = (1-\varepsilon)\,q_{s,0}/(\varepsilon\,c_0)`$:
 - the factor itself is $`\Gamma_s + \Gamma_a\,m`$;
 - $`\Omega_2`$ times it is 1;
 - $`\Omega_3`$ times it is $`\Gamma_a\,\psi`$, so the term $`-\Omega_3\bar T\sum_i\partial x_i/\partial\tau`$ becomes $`-\Gamma_a\bar T\,\partial m/\partial\tau`$;
@@ -210,7 +211,7 @@ A smooth wave therefore exists only where $`y`$ and $`\bar T`$ change together a
 
 $`\mathcal C`$ depends on $`y`$ and $`\bar T`$ only, not on $`G`$. Under the stated inputs $`\Gamma_a = 1`$, so $`e_i = \Lambda_i`$.
 
-**A simple wave** (fan) of family $`k`$ follows an integral curve of the eigenvector $`r_k`$ of $`\mathcal C`$ through the state space of $`(y, \bar T)`$. Along it $`\mathrm dG = \xi_k\,\mathrm d\mathcal U_2 = (G/\kappa_k)\,\mathrm d\mathcal U_2`$, so
+**A simple wave** (fan) of family $`k`$ follows an integral curve of the right eigenvector of $`\mathcal C`$ for $`\kappa_k`$ through the state space of $`(y, \bar T)`$. Along it $`\mathrm dG = \xi_k\,\mathrm d\mathcal U_2 = (G/\kappa_k)\,\mathrm d\mathcal U_2`$, so
 
 ```math
 \frac{\mathrm dG}{G} = \frac{\mathrm d\mathcal U_2}{\kappa_k}. \qquad\text{(X2e-9)}
@@ -219,6 +220,8 @@ $`\mathcal C`$ depends on $`y`$ and $`\bar T`$ only, not on $`G`$. Under the sta
 Each point of the curve occupies the single ray $`Z/\tau = \xi_k`$, so a fan exists only if $`\xi_k`$ increases monotonically from its upstream end (nearer the inlet) to its downstream end.
 
 **At the initial state B** ($`y = 0`$), $`m_1^* \equiv 0`$ for every $`\bar T`$, so $`m_{1,T} = 0`$ and $`\mathcal C_{12} = 0`$. The eigenvalues are $`\mathcal C_{11} = \bar P_e + m_{1,y}`$, the CO2 isotherm slope at infinite dilution, and $`\mathcal C_{22}`$, with eigenvector $`(0, 1)`$: a pure temperature change at $`y = 0`$. Hand estimate at the stated inputs under D002: $`\mathcal C_{11}`$ is about 1.3e4 and $`\mathcal C_{22}`$ about 1.9e3. At B, then, the fast family is the pure thermal one, while the faster of the two transitions observed at the exit is the CO2 front. Which family each transition belongs to is therefore decided by the computed states (Sec. 4.9), not assumed.
+
+**On the line $`y = 0`$.** The argument at B holds at every $`\bar T`$: on $`y = 0`$, $`m_1^* \equiv 0`$, so $`\mathcal C_{12} = 0`$ and $`(0, 1)`$ is an eigenvector of $`\mathcal C`$ with eigenvalue $`\mathcal C_{22}`$. On a stretch of the line where $`\mathcal C_{22} < \mathcal C_{11}`$, which includes B by the hand estimate above, that eigenvector belongs to family 2, so the line itself is the family-2 integral curve through B there. A fan of family 2 that ends at B therefore lies on $`y = 0`$: it is a pure thermal fan, and carries no CO2. Where $`\mathcal C_{11}`$ and $`\mathcal C_{22}`$ cross on the line, EA3 fails and the run refuses a candidate that passes there.
 
 ### 4.6 Shocks: the jump conditions
 
@@ -245,15 +248,15 @@ Under D002, $`\Lambda_i = \Lambda_i^0 + (R/C_{p,g})\bar T`$, and the energy equa
 \frac{\partial}{\partial\tau}\left[\left(\Gamma_s + \Gamma_a m\right)\bar T - \sum_i\Lambda_i^0 m_i\right] + \frac{\partial\left(G\bar T\right)}{\partial Z} = \frac{R}{C_{p,g}}\,\bar T\,\frac{\partial m}{\partial\tau}.
 ```
 
-Write $`\mathcal U_3'`$ for the bracket. Across a shock both $`\bar T`$ and $`m`$ jump, and the box integral of Sec. 4.6 needs $`\int\bar T\,\mathrm dm`$ across the discontinuity, which the limit system does not determine. It is determined by a profile of the full model that the shock is the limit of. Through a profile that moves at $`s`$, $`\partial_\tau m = -s\,\mathrm dm/\mathrm d\eta`$ with $`\eta = Z - s\tau`$, so the right side contributes $`-s\,(R/C_{p,g})\int_L^R\bar T\,\mathrm dm`$ to the box balance. If $`m`$ is monotone through the profile and $`\bar T`$ is continuous (EA7), the mean value theorem for Stieltjes integrals gives $`\int_L^R\bar T\,\mathrm dm = \bar T_*\,\Delta m`$, with $`\bar T_*`$ between the least and the greatest $`\bar T`$ on the profile, and between $`\bar T_L`$ and $`\bar T_R`$ if $`\bar T`$ is monotone too. The energy jump is then
+Write $`\mathcal U_3'`$ for the bracket. Across a shock both $`\bar T`$ and $`m`$ jump, and the box integral of Sec. 4.6 needs $`\int\bar T\,\mathrm dm`$ across the discontinuity, which the limit system does not determine. It is determined by a profile of the full model that the shock is the limit of. Through a profile that moves at $`s`$, $`\partial_\tau m = -s\,\mathrm dm/\mathrm d\zeta`$ with $`\zeta = Z - s\tau`$, so the right side contributes $`-s\,(R/C_{p,g})\int_L^R\bar T\,\mathrm dm`$ to the box balance. If $`m`$ is monotone through the profile and $`\bar T`$ is continuous (EA7), the mean value theorem for Stieltjes integrals gives $`\int_L^R\bar T\,\mathrm dm = \bar T_*\,\Delta m`$, with $`\bar T_*`$ between the least and the greatest $`\bar T`$ on the profile, and between $`\bar T_L`$ and $`\bar T_R`$ if $`\bar T`$ is monotone too. The energy jump is then
 
 ```math
 s\left(\Delta\mathcal U_3' - \frac{R}{C_{p,g}}\,\bar T_*\,\Delta m\right) = \Delta\left(G\bar T\right), \qquad\text{(X2e-12)}
 ```
 
-and (X2e-11) holds with $`\Delta\mathcal U_3`$ replaced by $`\Delta\mathcal U_3' - (R/C_{p,g})\bar T_*\Delta m`$. Which $`\bar T_*`$ applies is question 2; X2f's profile gives one value (Sec. 5.5). Smooth waves are not affected: (X2e-7) uses $`\Lambda_i`$ at the local $`\bar T`$.
+and (X2e-11) holds with $`\Delta\mathcal U_3`$ replaced by $`\Delta\mathcal U_3' - (R/C_{p,g})\bar T_*\Delta m`$. Which $`\bar T_*`$ applies is question 2; X2f's profile gives one value (Sec. 5.5). Each shock has its own profile and so its own $`\bar T_*`$: $`\bar T_{*,1}`$ for the slow shock and $`\bar T_{*,2}`$ for the fast one (Sec. 4.8), independent of each other. Fans are not affected: (X2e-7) uses $`\Lambda_i`$ at the local $`\bar T`$, so $`\bar T_*`$ is needed only for a wave that is a shock.
 
-Hand estimate: with $`R/C_{p,g}`$ about 0.27 and $`\Lambda^0_{CO_2}`$ about 4.0, a change of 0.15 in $`\bar T`$ across a front changes the heat per mole of CO2 adsorbed by about 1 %; the range of $`\bar T_*`$ is a fraction of that.
+Hand estimate: with $`R/C_{p,g}`$ about 0.27 and $`\Lambda_{CO_2}`$ about 4.3 ($`\Lambda^0_{CO_2}`$ about 4.0 plus $`R/C_{p,g}`$), a temperature jump of about 0.2 across a front, the size of the plateau rise, changes the heat per mole of CO2 adsorbed by about 0.27 × 0.2 / 4.3, about 1.3 %. $`\bar T_*`$ can lie anywhere in the jump, so between the options of question 2 the D002 term of the jump can differ by up to that 1.3 % of the CO2 heat, and the plateau temperature by an amount of order 1e-3 in $`\bar T_M`$.
 
 ### 4.8 The Riemann problem of the breakthrough
 
@@ -270,13 +273,25 @@ s_2 = \frac{y_M\,G_M}{\mathcal U_{1,M}}, \qquad
 G_B = G_M + s_2\left(\mathcal U_{2,B} - \mathcal U_{2,M}\right), \qquad\text{(X2e-13a, b)}
 ```
 
-and the second relation of (X2e-11), with $`\bar T_B = 1`$ and $`s_2/G_M = y_M/\mathcal U_{1,M}`$:
+and the second relation of (X2e-11), with $`\bar T_B = 1`$ and $`s_2/G_M = y_M/\mathcal U_{1,M}`$, both sides divided by $`y_M > 0`$:
 
 ```math
-\mathcal U_{1,M}\left(1 - \bar T_M\right) = y_M\left[\left(\mathcal U_{3,B} - \mathcal U_{3,M}\right) - \left(\mathcal U_{2,B} - \mathcal U_{2,M}\right)\right]. \qquad\text{(X2e-13c)}
+\frac{\mathcal U_{1,M}}{y_M}\left(1 - \bar T_M\right) = \left(\mathcal U_{3,B} - \mathcal U_{3,M}\right) - \left(\mathcal U_{2,B} - \mathcal U_{2,M}\right), \qquad
+\frac{\mathcal U_{1,M}}{y_M} = \frac{\bar P_e}{\bar T_M} + \frac{m_{1,M}^*}{y_M}. \qquad\text{(X2e-13c)}
 ```
 
-$`G`$ has cancelled. $`s_2`$ is the CO2 flux on the plateau divided by the CO2 the plateau holds, gas and adsorbed. Under D002, $`\mathcal U_{3,B} - \mathcal U_{3,M}`$ is replaced as in (X2e-12).
+$`G`$ has cancelled. $`s_2 = G_M/(\mathcal U_{1,M}/y_M)`$ is the CO2 flux on the plateau divided by the CO2 the plateau holds, gas and adsorbed. The division by $`y_M`$ matters: before it, both sides vanish on the whole line $`y_M = 0`$, where $`m_1^* \equiv 0`$, so the undivided relation has a spurious root wherever the other relation of the pair crosses that line. After it, the quotient $`\mathcal U_{1,M}/y_M`$ has a finite limit as $`y_M \to 0`$: each CO2 term of Eq. (37) is proportional to $`c_{CO_2}`$, so $`m_1^*/y`$ is evaluated with $`y`$ cancelled, and tends to the Henry slope. Under D002, $`\mathcal U_{3,B} - \mathcal U_{3,M}`$ is replaced as in (X2e-12), by $`\mathcal U_{3,B}' - \mathcal U_{3,M}' - (R/C_{p,g})\,\bar T_{*,2}\,(m_B - m_M)`$, with $`\bar T_{*,2}`$ the mean temperature of this shock's own profile.
+
+**Fast wave, M to B, as a fan.** M lies on the family-2 integral curve through B, and $`G_B/G_M`$ follows from integrating (X2e-9) along it. By Sec. 4.5 that curve is the line $`y = 0`$ wherever $`\mathcal C_{22} < \mathcal C_{11}`$ on it, so a fast fan has $`y_M = 0`$: it is the fan form of the thermal-leading structure below. A fast fan with $`y_M > 0`$, a spreading CO2 front, does not end at B. At the exit the fan passes from $`\tau = 1/\xi_2(\text{B})`$ to $`1/\xi_2(\text{M})`$ (Sec. 4.10).
+
+**Thermal-leading structure, $`y_M = 0`$.** The line $`y = 0`$ is also the pure thermal branch through B of the jump conditions: with $`y_M = y_B = 0`$, the CO2 relation of (X2e-10) holds trivially, and a shock from M to B is a pure temperature jump, the bed ahead heated before any CO2 arrives. Its speed and the flux ahead follow from (X2e-10) for $`k = 2`$ and the energy relation of (X2e-11), with L = M, R = B, $`\bar T_B = 1`$:
+
+```math
+G_M\left(1 - \bar T_M\right) = s_2\left[\left(\mathcal U_{3,B} - \mathcal U_{3,M}\right) - \left(\mathcal U_{2,B} - \mathcal U_{2,M}\right)\right], \qquad
+G_B = G_M + s_2\left(\mathcal U_{2,B} - \mathcal U_{2,M}\right), \qquad y_M = 0, \qquad\text{(X2e-13d, e)}
+```
+
+with the same replacement under D002, since $`m`$ changes across it through $`m_2^*`$. In this structure the slow wave carries all the CO2, from $`y_F`$ to $`y_M = 0`$, and the plateau holds none. It is a candidate like the others, admitted or rejected under Sec. 4.9; at the stated inputs it is expected to fail ordering, since a weak thermal wave moves near $`\xi_2(\text{B})`$, about $`G_B/1.9\text{e}3`$ (Sec. 4.5), while the slow CO2 shock of this structure moves at $`1/\Theta_P(P_H)`$ (below), about 1/1.1e3 (X2c test list, hand estimates); both are hand estimates, and the run decides.
 
 **Slow wave, F to M, as a shock.** (X2e-11) with L = F, R = M, the two relations divided into each other:
 
@@ -289,27 +304,29 @@ s_1 = \frac{G_F\left(y_M - y_F\right)}{\Delta\mathcal U_1 - y_M\,\Delta\mathcal 
 G_M = G_F + s_1\,\Delta\mathcal U_2 . \qquad\text{(X2e-14b, c)}
 ```
 
-(If $`y_M = y_F`$, $`s_1`$ follows from the temperature relation of (X2e-11) instead.)
+(If $`y_M = y_F`$, $`s_1`$ follows from the temperature relation of (X2e-11) instead.) Under D002, $`\Delta\mathcal U_3`$ in (X2e-14a) is replaced by $`\Delta\mathcal U_3' - (R/C_{p,g})\,\bar T_{*,1}\,\Delta m`$, with $`\Delta = (\cdot)_M - (\cdot)_F`$ and $`\bar T_{*,1}`$ the mean temperature of the slow shock's own profile, independent of $`\bar T_{*,2}`$. In the thermal-leading structure, $`y_M = 0`$ makes (X2e-14a) one equation in $`\bar T_M`$, and (X2e-14b) becomes $`s_1 = y_F G_F/\mathcal U_{1,F}`$, the stoichiometric speed $`1/\Theta_P(P_H)`$ of X2c at $`G_F = 1`$.
 
-**Slow wave, F to M, as a fan.** M lies on the integral curve of family 1 through F (Sec. 4.5), and $`G_M`$ follows from integrating (X2e-9) along it from $`G_F`$. This replaces (X2e-14a, c).
+**Slow wave, F to M, as a fan.** M lies on the integral curve of family 1 through F (Sec. 4.5), and $`G_M`$ follows from integrating (X2e-9) along it from $`G_F`$. This replaces (X2e-14a, c). In the thermal-leading structure, M is the point where that curve reaches $`y = 0`$.
 
-**The plateau.** $`(y_M, \bar T_M)`$ solves (X2e-13c) together with (X2e-14a), or together with the integral curve: two equations in two unknowns, neither of which contains $`G`$. Then $`s_1`$ (or the fan), $`G_M`$, $`s_2`$ and $`G_B`$ follow in that order, each proportional to $`G_F`$, as (X2e-6) requires.
+**The plateau.** For $`y_M > 0`$, $`(y_M, \bar T_M)`$ solves (X2e-13c) together with (X2e-14a), or together with the family-1 integral curve through F: two equations in two unknowns, neither of which contains $`G`$. For $`y_M = 0`$, $`\bar T_M`$ solves (X2e-14a) at $`y_M = 0`$, or is where the family-1 curve meets $`y = 0`$. Then $`s_1`$ (or the slow fan), $`G_M`$, $`s_2`$ (or the fast fan) and $`G_B`$ follow in that order, each proportional to $`G_F`$, as (X2e-6) requires. The fan form of the slow wave is computed in every case, not only when a shock candidate fails, since the conditions of Sec. 4.9 test the two forms independently.
 
-**Trivial roots.** (X2e-14a) holds at M = F, and (X2e-13c) holds at M = B, where both sides vanish. These are not solutions of the pair unless both hold at one point. The root search excludes them, and it may find more than one non-trivial root (question 4).
+**Trivial roots.** (X2e-14a) holds at M = F, where both factors on each side vanish. Undivided, (X2e-13c) would hold on the whole line $`y_M = 0`$, not only at B; the divided form does not, and the line is treated as the separate thermal-leading structure. The root search for $`y_M > 0`$ excludes M = F, and it may find more than one non-trivial root (question 4).
 
 ### 4.9 Admissibility: which structure applies
 
-The balances admit, for given F and B, several candidate solutions: a shock or a fan for the slow wave, possibly several roots of Sec. 4.8, and the assignment of the observed transitions to the families. Every candidate must satisfy:
-- **positivity**: $`G_M`$, $`G_B`$, $`s_1`$ (or the fan's speeds) and $`s_2`$ are positive, so that every wave moves into the column (EA3);
-- **ordering**: the slow wave lies wholly behind the fast one, $`s_1 < s_2`$, or $`\xi_1(\text{M}) \le s_2`$ for a fan;
-- **a fan spreads**: $`\xi_1`$ increases monotonically from F to M along the integral curve (Sec. 4.5).
+The balances admit, for given F and B, several candidate solutions: a shock or a fan for each wave, with $`y_M > 0`$ or $`y_M = 0`$ (Sec. 4.8), possibly several roots, and the assignment of the observed transitions to the families. Every candidate must satisfy:
+- **positivity**: $`G_M`$, $`G_B`$, and the speeds of both waves ($`s_k`$, or every $`\xi_k`$ across a fan) are positive, so that every wave moves into the column (EA3);
+- **ordering**: the slow wave lies wholly behind the fast one: its fastest speed ($`s_1`$, or $`\xi_1(\text{M})`$ for a fan) is at most the slowest speed of the fast wave ($`s_2`$, or $`\xi_2(\text{M})`$ for a fan);
+- **a fan spreads**: across a fan of family $`k`$, $`\xi_k`$ increases monotonically from its upstream to its downstream end along the integral curve (Sec. 4.5): from F to M for the slow wave, from M to B for the fast one.
 
-These do not in general select one candidate. A further criterion is needed for shocks, and the balances do not supply it. The candidates (question 4):
-- **(a) characteristic inequalities:** a shock of family $`k`$ from L to R is admitted if $`\xi_k(R) < s < \xi_k(L)`$, the characteristics of its own family running into it from both sides, and if the other family's characteristics cross it ($`s_1 < \xi_2(\text{M})`$ for the slow shock, $`\xi_1(\text{M}) < s_2`$ for the fast one). This is a general result of the theory of hyperbolic conservation laws, not a spec item.
-- **(b) the constant-pattern criterion of the paper's own model:** a shock is admitted if the LDF model without dispersion has a profile that travels at $`s`$ and joins its end states (X2f, Sec. 5). This is derived from the spec's equations (Sec. 5.1). It depends on the ratio $`\alpha_1/\alpha_2`$ but not on a common factor of the $`\alpha_i`$ (Sec. 5.3).
+For a fan these three conditions are the whole test: a fan that satisfies them is admitted. They do not in general settle a shock, for which a further criterion is needed that the balances do not supply. The candidates apply to shocks only (question 4):
+- **(a) characteristic inequalities:** a shock of family $`k`$ from L to R is admitted if $`\xi_k(R) < s < \xi_k(L)`$, the characteristics of its own family running into it from both sides, and if the other family's characteristics cross it ($`s_1 < \xi_2(\text{M})`$ for the slow shock, $`\xi_1(\text{M}) < s_2`$ for the fast one). These are quoted from the general theory of hyperbolic conservation laws (Sec. 2), not derived here and not a spec item.
+- **(b) the constant-pattern criterion of the paper's own model:** a shock is admitted if the LDF model without dispersion has a profile that travels at $`s`$ and joins its end states (X2f, Sec. 5). This is derived from the spec's equations (Sec. 5.1). It depends on the ratio $`\alpha_1/\alpha_2`$ but not on a common factor of the $`\alpha_i`$ (Sec. 5.3). For an expansive jump, one across which its family's characteristic speed increases from L to R, no such profile is expected, but that is not derived here: the run tests it like any other shock. (b) says nothing about a fan, which spreads in proportion to $`\tau`$ and so is not a travelling profile.
 - **(c)** as (b), with dispersion and conduction in the profile, a boundary-value problem.
 
 If no candidate is admitted, or two are, the run reports that and chooses none. A composite wave, part shock and part fan within one family, is not constructed (EA4).
+
+The fan is not a remote case. A check of these equations at the stated inputs, made during review with a separate script and not recorded as a run, found the shock root of (X2e-14a) with $`y_M > 0`$ expansive ($`\xi_1`$ increasing from F to M), so the slow wave would be a fan, and only the fast front a shock. The run decides; Secs. 4.10 and 4.11 and questions 2 and 4 are written for either case.
 
 ### 4.10 Exit history
 
@@ -317,17 +334,23 @@ At $`Z = 1`$, with $`\bar v = G\bar T/\bar P_e`$:
 
 ```math
 \begin{array}{lll}
-\tau < 1/s_2: & y = 0,\ \bar T = 1, & \bar v = G_B/\bar P_e;\\
-1/s_2 < \tau < \tau_1: & y = y_M,\ \bar T = \bar T_M, & \bar v = G_M\bar T_M/\bar P_e;\\
+\tau < \tau_2: & y = 0,\ \bar T = 1, & \bar v = G_B/\bar P_e;\\
+\tau_2' < \tau < \tau_1: & y = y_M,\ \bar T = \bar T_M, & \bar v = G_M\bar T_M/\bar P_e;\\
 \tau > \tau_1': & y = y_F,\ \bar T = 1, & \bar v = 1,
 \end{array} \qquad\text{(X2e-15)}
 ```
 
-with $`\tau_1 = \tau_1' = 1/s_1`$ for a slow shock. For a slow fan, $`\tau_1 = 1/\xi_1(\text{M})`$ and $`\tau_1' = 1/\xi_1(\text{F})`$, and between them the exit state is the point of the integral curve at which $`\xi_1 = 1/\tau`$.
+with $`\tau_2 = \tau_2' = 1/s_2`$ for a fast shock and $`\tau_1 = \tau_1' = 1/s_1`$ for a slow shock. For a fast fan, $`\tau_2 = 1/\xi_2(\text{B})`$ and $`\tau_2' = 1/\xi_2(\text{M})`$; for a slow fan, $`\tau_1 = 1/\xi_1(\text{M})`$ and $`\tau_1' = 1/\xi_1(\text{F})`$. Inside a fan of family $`k`$ the exit state is the point of its integral curve at which $`\xi_k = 1/\tau`$. In the thermal-leading structure $`y_M = 0`$, and CO2 first reaches the exit with the slow wave.
 
 ### 4.11 Consistency with X2b and X2c
 
-- **The CO2 balance of X2c.** Integrating (X2e-5) for CO2 over the column and over time gives (X2c-4) with no transient excess: in the limit at $`\bar P_e = 1`$, the inflow factor $`r`$ of X2c is 1 at all times. The CO2 retained over the whole exit history therefore equals $`\Theta_P(P_H) = \mathcal U_{1,F}/y_F`$ of (X2c-5). For two shocks this can be verified directly: by (X2e-15) the retained amount is $`\tau_1 - (y_M G_M/y_F)(\tau_1 - \tau_2)`$ with $`\tau_k = 1/s_k`$; (X2e-13a) gives $`y_M G_M\,\tau_2 = \mathcal U_{1,M}`$, and (X2e-10) for $`k = 1`$ across the slow shock gives $`(y_M G_M - y_F)\,\tau_1 = \mathcal U_{1,M} - \mathcal U_{1,F}`$, so the retained amount is $`\mathcal U_{1,F}/y_F`$. This identity holds for every reading and is an independent check of a computed root.
+- **The CO2 balance of X2c.** Integrating (X2e-5) for CO2 over the column and over time gives (X2c-4) with no transient excess: in the limit at $`\bar P_e = 1`$, the inflow factor $`r`$ of X2c is 1 at all times. With $`G_F = 1`$, the CO2 retained over the whole exit history, $`\int_0^{\tau_1'}\left(y_F - \mathcal F_1(1,\tau)\right)\mathrm d\tau / y_F`$, therefore equals $`\Theta_P(P_H) = \mathcal U_{1,F}/y_F`$ of (X2c-5). The computed exit history verifies this for every structure. Take one wave between an upstream state L and a downstream state R, whose passage at the exit spans $`[\tau_R, \tau_L]`$ ($`\tau_R = \tau_L = 1/s`$ for a shock; $`\tau_R = 1/\xi_k(\text{R})`$, $`\tau_L = 1/\xi_k(\text{L})`$ for a fan). Then
+
+```math
+\int_{\tau_R}^{\tau_L}\mathcal F_1(1,\tau)\,\mathrm d\tau = \mathcal F_{1,L}\,\tau_L - \mathcal F_{1,R}\,\tau_R - \left(\mathcal U_{1,L} - \mathcal U_{1,R}\right). \qquad\text{(X2e-18)}
+```
+
+  For a shock the left side is 0, and so is the right side, by (X2e-10) for $`k = 1`$. For a fan, integrate by parts, $`\int\mathcal F_1\,\mathrm d\tau = [\mathcal F_1\tau] - \int\tau\,\mathrm d\mathcal F_1`$; along the fan $`\mathrm d\mathcal F_1 = \xi_k\,\mathrm d\mathcal U_1`$ (Sec. 4.5), and at the exit $`\tau\,\xi_k = 1`$, so $`\int\tau\,\mathrm d\mathcal F_1 = \mathcal U_{1,L} - \mathcal U_{1,R}`$. Adding (X2e-18) for both waves to the constant states before, between and after them, with $`\mathcal F_{1,B} = \mathcal U_{1,B} = 0`$, gives $`\int_0^{\tau_1'}\mathcal F_1(1,\tau)\,\mathrm d\tau = y_F\,\tau_1' - \mathcal U_{1,F}`$, which is the statement above. The run does not use (X2e-18): it integrates the exit flux of (X2e-15) directly, by quadrature over each fan along the computed integral curve, with $`G`$ from the integrated (X2e-9). The residual against $`\mathcal U_{1,F}/y_F`$ then checks the computed root, or for a fan the integration of its curve and of (X2e-9), for every reading.
 - **The final state of X2b.** In the limit the final state is F, with $`\bar v = 1`$ at the exit, which is (X2b-1) at $`\beta = 0`$.
 - **The exit-velocity identity of X2b Sec. 6.** At $`\bar P = 1`$ it reads $`\bar v(1,\tau) = \bar T(1,\tau)\,[1 - \mathrm dJ/\mathrm d\tau]`$; in the limit, $`1 - \mathrm dJ/\mathrm d\tau = G(1,\tau)`$, which (X2e-15) satisfies.
 
@@ -344,11 +367,11 @@ y(Z,\tau) = \tilde y(Z,\vartheta), \qquad \bar T(Z,\tau) = \tilde T(Z,\vartheta)
 solves (X2e-5) with the inlet flux $`G_F(\tau)`$: each $`\partial_\tau`$ term becomes $`G_F\,\partial_\vartheta`$, each $`\partial_Z`$ term carries the factor $`G_F`$, and the factor cancels, including in the non-conservative energy term. The inlet pressure follows from Eq. (6) with $`\bar v = G\bar T/\bar P`$: $`\partial_Z(\bar P^2) = -2\beta\,G_F\,\tilde G\tilde T`$, and with $`\bar P(1) = 1`$ (Eq. 13) and $`G_F = \bar P(0)`$,
 
 ```math
-\bar P(0,\tau) = \beta\,I + \sqrt{1 + \beta^2 I^2}, \qquad I(\vartheta) = \int_0^1\tilde G\,\tilde T\,\mathrm dZ, \qquad
-\tau(\vartheta) = \int_0^\vartheta\frac{\mathrm d\vartheta'}{\beta\,I(\vartheta') + \sqrt{1 + \beta^2 I(\vartheta')^2}}. \qquad\text{(X2e-17)}
+\bar P(0,\tau) = \beta\,\mathcal K + \sqrt{1 + \beta^2\mathcal K^2}, \qquad \mathcal K(\vartheta) = \int_0^1\tilde G\,\tilde T\,\mathrm dZ, \qquad
+\tau(\vartheta) = \int_0^\vartheta\frac{\mathrm d\vartheta'}{\beta\,\mathcal K(\vartheta') + \sqrt{1 + \beta^2\mathcal K(\vartheta')^2}}. \qquad\text{(X2e-17)}
 ```
 
-$`I(\vartheta)`$ is a closed form, since the profile of (X2e-15) in $`Z`$ is piecewise constant (or a fan). At the final state $`\tilde G\tilde T = 1`$, so $`I = 1`$ and (X2e-17) reduces to (X2b-1). The waves reach the exit when $`\vartheta = 1/\tilde s_k`$, and the exit velocity is $`\bar v(1,\tau) = \bar P(0,\tau)\,\tilde G(1,\vartheta)\,\tilde T(1,\vartheta)`$, since $`\bar P(1) = 1`$.
+Where the profile of (X2e-15) in $`Z`$ is piecewise constant, $`\mathcal K(\vartheta)`$ is a closed form. Over a fan it is not: there $`\int\tilde G\tilde T\,\mathrm dZ = \vartheta\int\tilde G\tilde T\,\mathrm d\xi`$ along the integral curve, with $`\tilde G`$ from (X2e-9), a quadrature. At the final state $`\tilde G\tilde T = 1`$, so $`\mathcal K = 1`$ and (X2e-17) reduces to (X2b-1). The waves reach the exit when $`\vartheta`$ equals the times $`\tau_2`$, $`\tau_2'`$, $`\tau_1`$, $`\tau_1'`$ of (X2e-15) for the tilde solution, and the exit velocity is $`\bar v(1,\tau) = \bar P(0,\tau)\,\tilde G(1,\vartheta)\,\tilde T(1,\vartheta)`$, since $`\bar P(1) = 1`$.
 
 What the correction leaves out: the pressure dependence of the holdups (the gas term relative to $`\bar P - 1`$, the adsorbed term through the slope of Eq. 37 in $`P`$), and the initial compression of the bed from the uniform $`\bar P = 1`$ of U3 to the Darcy profile. Both are of order $`\beta`$, as is the part kept, so the correction is the part of the first-order effect carried by the inflow, not the whole of it. It brings $`\beta`$, and with it H3, into the times and the velocities. It leaves the plateau composition and temperature unchanged, by (X2e-6).
 
@@ -356,7 +379,7 @@ What the correction leaves out: the pressure dependence of the holdups (the gas 
 
 ### 5.1 Travelling profiles of the LDF model without dispersion
 
-Keep the LDF (X2e-3) with $`\alpha_i`$ of Eq. (40) evaluated as in U2 (a), and remove dispersion and conduction ($`Pe \to \infty`$, $`K_z \to 0`$; CP2), at uniform pressure $`\bar P_e`$ (CP3). Seek a profile that depends on $`\eta = Z - s\tau`$ only, between an upstream state L ($`\eta \to -\infty`$) and a downstream state R ($`\eta \to +\infty`$), both constant states at equilibrium. With $`\partial_\tau = -s\,\mathrm d/\mathrm d\eta`$ and $`\partial_Z = \mathrm d/\mathrm d\eta`$, the conservation laws integrate from R:
+Keep the LDF (X2e-3) with $`\alpha_i`$ of Eq. (40) evaluated as in U2 (a), and remove dispersion and conduction ($`Pe \to \infty`$, $`K_z \to 0`$; CP2), at uniform pressure $`\bar P_e`$ (CP3). Seek a profile that depends on $`\zeta = Z - s\tau`$ only, between an upstream state L ($`\zeta \to -\infty`$) and a downstream state R ($`\zeta \to +\infty`$), both constant states at equilibrium. With $`\partial_\tau = -s\,\mathrm d/\mathrm d\zeta`$ and $`\partial_Z = \mathrm d/\mathrm d\zeta`$, the conservation laws integrate from R:
 
 ```math
 y\,G - y_R G_R = s\left(\frac{y\bar P_e}{\bar T} + m_1 - \mathcal U_{1,R}\right), \qquad\text{(X2f-1)}
@@ -370,7 +393,7 @@ G - G_R = s\left(\frac{\bar P_e}{\bar T} + m - \mathcal U_{2,R}\right), \qquad\t
 G\bar T - G_R\bar T_R = s\left(\left(\Gamma_s + \Gamma_a m\right)\bar T - \sum_i\Lambda_i m_i - \mathcal U_{3,R}\right), \qquad\text{(X2f-3)}
 ```
 
-with $`m_i`$ the actual amounts, not at equilibrium inside the profile, and constant $`\Lambda_i`$ (D002 in Sec. 5.5). At $`\eta \to -\infty`$ the same relations at L are (X2e-10). So a constant pattern can exist only between the states, and at the speed, of an X2e shock. The LDF itself, at fixed $`Z`$, is
+with $`m_i`$ the actual amounts, not at equilibrium inside the profile, and constant $`\Lambda_i`$ (D002 in Sec. 5.5). At $`\zeta \to -\infty`$ the same relations at L are (X2e-10). So a constant pattern can exist only between the states, and at the speed, of an X2e shock. The LDF itself, at fixed $`Z`$, is
 
 ```math
 \frac{\mathrm dm_i}{\mathrm d\tau} = \alpha_i\left(m_i^*(y, \bar T) - m_i\right), \qquad\text{(X2f-4)}
@@ -393,25 +416,25 @@ The constant pattern is thus the autonomous system (X2f-4) in $`(m_1, m_2)`$, wi
 
 ### 5.3 The width, and its scaling with the LDF coefficient
 
-Let $`\tau(\ell)`$ be the time along a trajectory of (X2f-4) at which $`y`$ crosses the level $`\ell`$. The width between two levels is $`W(\ell_a, \ell_b) = \tau(\ell_b) - \tau(\ell_a)`$. It does not depend on where the profile sits; (X2f-4) does not give the absolute time of a crossing, only differences.
+Let $`\tau(\ell)`$ be the time along a trajectory of (X2f-4) at which $`y`$ crosses the level $`\ell`$. The width between two levels is $`\delta\tau(\ell_a, \ell_b) = \tau(\ell_b) - \tau(\ell_a)`$. It does not depend on where the profile sits; (X2f-4) does not give the absolute time of a crossing, only differences.
 
-**Scaling.** If every $`\alpha_i`$ is multiplied by one constant $`f > 0`$, then (X2f-4) in the variable $`f\tau`$ is unchanged, and (X2f-5) contains no $`\alpha_i`$. The trajectory in $`(m_1, m_2)`$ is the same, and
+**Scaling.** If every $`\alpha_i`$ is multiplied by one constant $`\nu > 0`$, then (X2f-4) in the variable $`\nu\tau`$ is unchanged, and (X2f-5) contains no $`\alpha_i`$. The trajectory in $`(m_1, m_2)`$ is the same, and
 
 ```math
-W \;\to\; W/f \quad \text{exactly}. \qquad\text{(X2f-6)}
+\delta\tau \;\to\; \delta\tau/\nu \quad \text{exactly}. \qquad\text{(X2f-6)}
 ```
 
-Each reading of H2 multiplies every $`\alpha_i`$ by one factor: the constant 15 of Eq. (40) replaced by 60 ($`f = 4`$); $`r_p`$ halved in Eq. (40) only ($`f = 4`$); $`D_p = D_m/\tau'`$ (Eq. 41) or $`\varepsilon_p`$ changed in Eq. (40) only. The factor $`c_i/q_i^*`$ of U2 (a) is not changed by any of them. $`\alpha_i`$ also contains $`L/v_0`$ (Eq. 40), so a change of $`v_{feed}`$ at fixed $`k_i`$ acts on the width in the same way (plan A6). (X2f-6) does not hold for a change that acts on one component only, or that moves the end states: the readings of H1 and H4 move L and R and so change the trajectory itself.
+Each reading of H2 multiplies every $`\alpha_i`$ by one factor: the constant 15 of Eq. (40) replaced by 60 ($`\nu = 4`$); $`r_p`$ halved in Eq. (40) only ($`\nu = 4`$); $`D_p = D_m/\tau'`$ (Eq. 41) or $`\varepsilon_p`$ changed in Eq. (40) only. The factor $`c_i/q_i^*`$ of U2 (a) is not changed by any of them. $`\alpha_i`$ also contains $`L/v_0`$ (Eq. 40), so a change of $`v_{feed}`$ at fixed $`k_i`$ acts on the width in the same way (plan A6). (X2f-6) does not hold for a change that acts on one component only, or that moves the end states: the readings of H1 and H4 move L and R and so change the trajectory itself.
 
 ### 5.4 What X2f leaves out
 
 - **Dispersion and conduction (CP2).** A dispersion-only profile, with $`\alpha_i \to \infty`$ and $`K_z \to 0`$ but $`Pe`$ finite, follows from (X2e-1) integrated from R in the same way:
 
 ```math
-\frac{\bar P_e}{Pe\,\bar T}\,\frac{\mathrm dy}{\mathrm d\eta} = y\,G - y_R G_R - s\left(\mathcal U_1 - \mathcal U_{1,R}\right), \qquad\text{(X2f-7)}
+\frac{\bar P_e}{Pe\,\bar T}\,\frac{\mathrm dy}{\mathrm d\zeta} = y\,G - y_R G_R - s\left(\mathcal U_1 - \mathcal U_{1,R}\right), \qquad\text{(X2f-7)}
 ```
 
-  with $`m_i = m_i^*(y, \bar T)`$, and $`\bar T`$ and $`G`$ from (X2f-2), (X2f-3) at equilibrium, which fixes $`\bar T`$ implicitly for each $`y`$. The exit-time width is $`\Delta\eta/s`$, and it scales exactly as $`1/Pe`$. No verified item says how this width and the LDF width combine; question 6 proposes to report them side by side.
+  with $`m_i = m_i^*(y, \bar T)`$, and $`\bar T`$ and $`G`$ from (X2f-2), (X2f-3) at equilibrium, which fixes $`\bar T`$ implicitly for each $`y`$. The exit-time width is $`\Delta\zeta/s`$, and it scales exactly as $`1/Pe`$. No verified item says how this width and the LDF width combine; question 6 proposes to report them side by side.
 - **Development (CP1).** The profile forms near the inlet and is assumed to have reached its constant pattern before $`Z = 1`$. No verified item gives the distance this takes.
 - **Numerical dispersion (CP5).** The V2 curves come from WENO with $`N`$ = 2000; their numerical widening is assumed small. For an upwind scheme D003 gives a numerical dispersion of about $`v\,\Delta z/2`$, that is a numerical Péclet number of about $`2N`$: hand estimate about 400 at the $`N`$ = 200 of V9, against $`Pe`$ of Eq. (42) of about 1e3 at the stated inputs. This is why V9 is not compared with X2f; H7 compares the V9 and V2 widths.
 - **Pressure drop (CP3)**, as in Sec. 4.12.
@@ -424,7 +447,13 @@ Under D002, (X2f-3) becomes
 G\bar T - G_R\bar T_R = s\left(\left(\Gamma_s + \Gamma_a m\right)\bar T - \sum_i\Lambda_i^0 m_i - \frac{R}{C_{p,g}}\,w - \mathcal U_{3,R}'\right), \qquad w = \int_R \bar T\,\mathrm dm,
 ```
 
-with the integral taken along the profile from R, and $`\mathcal U_{3,R}'`$ the bracket of Sec. 4.7 at R. Adding $`\mathrm dw/\mathrm d\tau = \bar T\,\mathrm dm/\mathrm d\tau`$ to (X2f-4) gives a system in $`(m_1, m_2, w)`$; the closure stays linear in $`\bar T`$, with $`\sum_i\Lambda_i^0 m_i + (R/C_{p,g})w`$ in place of $`\sum_i\Lambda_i m_i`$ in (X2f-5). The upstream end of the profile then fixes $`\bar T_*`$ of (X2e-12) as $`w_L/\Delta m`$. That $`\bar T_*`$ is the one the LDF model without dispersion selects. It depends on $`\alpha_1/\alpha_2`$ and on $`s/G_R`$, but not on a common factor of the $`\alpha_i`$ (Sec. 5.3), and dispersion would change it.
+with the integral taken along the profile from R, and $`\mathcal U_{3,R}'`$ the bracket of Sec. 4.7 at R. Adding $`\mathrm dw/\mathrm d\tau = \bar T\,\mathrm dm/\mathrm d\tau`$ to (X2f-4) gives a system in $`(m_1, m_2, w)`$; the closure stays linear in $`\bar T`$, with $`\sum_i\Lambda_i^0 m_i + (R/C_{p,g})w`$ in place of $`\sum_i\Lambda_i m_i`$ in (X2f-5). The upstream end of the profile then fixes $`\bar T_*`$ of (X2e-12). Since $`w`$ runs from R, $`w_L = \int_R^L\bar T\,\mathrm dm = -\int_L^R\bar T\,\mathrm dm = -\bar T_*\,\Delta m`$, so with $`\Delta = (\cdot)_R - (\cdot)_L`$ as in Sec. 4.6
+
+```math
+\bar T_* = -\frac{w_L}{\Delta m} = \frac{w_L}{m_L - m_R}. \qquad\text{(X2f-8)}
+```
+
+The same follows from the relation above evaluated at L, $`\Delta(G\bar T) = s\left(\Delta\mathcal U_3' + (R/C_{p,g})\,w_L\right)`$, matched with (X2e-12). Under EA7, $`\bar T_*`$ lies between the least and the greatest $`\bar T`$ on the profile, which the run checks (D6). The $`\bar T_*`$ of (X2f-8) is the one the LDF model without dispersion selects, for each shock from its own profile: L = F, R = M gives $`\bar T_{*,1}`$, and L = M, R = B gives $`\bar T_{*,2}`$. It depends on $`\alpha_1/\alpha_2`$ and on $`s/G_R`$, but not on a common factor of the $`\alpha_i`$ (Sec. 5.3), and dispersion would change it.
 
 For the fast front, R = B and $`G_B`$ is not known in advance. By (X2e-6) only $`s/G_B`$ enters, so under D002 the Riemann problem of Sec. 4.8 becomes a search over that one ratio: the profile from B must end at a state M that the slow wave joins to F.
 
@@ -435,7 +464,7 @@ The derivation of Secs. 3, 4.3–4.8 and 5.1–5.3 follows from verified items. 
 - **EA2, uniqueness.** The limit problem has one admissible solution, which is then self-similar (Sec. 4.4).
 - **EA3, hyperbolicity.** $`\mathcal C`$ has two real, distinct, positive eigenvalues at every state the solution passes through, and every wave speed is positive. The run checks this and refuses a solution that fails it.
 - **EA4, two waves.** The solution has one wave per family and one intermediate state; composite waves are not constructed (Sec. 4.9).
-- **EA5, the paper's run near the limit.** (i) At $`\tau`$ = 1500 and 2500 the exit of the paper's run is on the plateau M: both waves have passed or not yet arrived, with their spread. (ii) The rule of question 5 relates each wave of the limit to the dispersed curve. (iii) The effect of the pressure drop is as treated under question 1.
+- **EA5, the paper's run near the limit.** (i) At $`\tau`$ = 1500 and 2500 the exit of the paper's run is on the plateau M: the fast wave has passed and the slow wave has not yet arrived, each with its spread. (ii) The rule of question 5 relates each wave of the limit to the dispersed curve. (iii) The effect of the pressure drop is as treated under question 1.
 - **EA6, continuous and discrete.** The V2 curves (WENO, $`N`$ = 2000, Sec. 9.5) are close to the continuous model's, as X2b's SS2 and X2c's J5 assume.
 - **EA7, under D002 only.** Through each shock's profile, $`m`$ is monotone and $`\bar T`$ continuous (Sec. 4.7); for the end-state bounds of $`\bar T_*`$, $`\bar T`$ is monotone too.
 - **CP1, developed pattern.** The CO2 front has its constant pattern before it reaches $`Z = 1`$.
@@ -446,14 +475,14 @@ The derivation of Secs. 3, 4.3–4.8 and 5.1–5.3 follows from verified items. 
 ## 7. What the results can and cannot identify
 
 **X2e.** By Secs. 3.1 and 4.3, the states and speeds depend on the inputs only through $`\Upsilon`$, $`\Gamma_s`$, $`\Gamma_a`$, the $`\Lambda_i`$, the functions $`\hat q_i^*`$ (Table 2, $`R`$, $`T_0`$, and $`c_0`$ through $`P_H`$ and $`T_{feed}`$), $`y_F`$ and $`\bar P_e`$, with $`G_F`$ only as a time scale (X2e-6). Consequences:
-- $`\varepsilon`$ and $`\rho_s`$ enter $`\Upsilon`$ and $`\Gamma_s`$ only through $`(1-\varepsilon)\rho_s/\varepsilon`$, and cannot be told apart, as in X2c. $`\chi`$ enters $`\Upsilon`$ only: $`\Gamma_s/\Upsilon = C_{p,s}/(\chi\,C_{p,g})`$.
+- $`\varepsilon`$ and $`\rho_s`$ enter $`\Upsilon`$ and $`\Gamma_s`$ only through $`(1-\varepsilon)\rho_s/\varepsilon`$, and cannot be told apart, as in X2c. How $`\chi`$ enters depends on how a rival basis acts on the energy balance, which no approved document fixes (question 8). If it acts on the capacity only, $`\chi`$ enters $`\Upsilon`$ only, $`\Gamma_s/\Upsilon = C_{p,s}/(\chi\,C_{p,g})`$, and X2e can see a contrast that X2c cannot. If, for `bulk_density`, $`\rho_s`$ read as the bed density also sets the solid heat capacity, $`\Gamma_s`$ scales by the same $`\chi`$, the ratio is unchanged, and that reading acts like a change of $`\rho_s`$, which X2e cannot tell from $`\varepsilon`$.
 - A common factor on $`C_{p,s}`$, $`C_{p,a}`$, $`C_{p,g}`$ and every $`\Delta H_i`$ leaves every output unchanged, since only $`\Gamma_s`$, $`\Gamma_a`$ and $`\Lambda_i`$ enter. X2e tests $`\Delta H_i`$ relative to the heat capacities, as H4 is posed.
 - In $`\tau`$, nothing depends on $`v_{feed}`$, $`L`$, $`r_p`$ or $`\mu`$, except through $`\beta`$ in the correction of Sec. 4.12; nothing depends on Eq. (40) (H2), $`Pe`$, $`K_z`$ or the wall.
 - Whether the six outputs ($`y_M`$, $`\bar T_M`$, $`G_M`$, $`G_B`$, and the two speeds) separate $`\Upsilon`$, $`\Gamma_s`$ and the $`\Lambda_i`$ is not shown here. X2e evaluates named readings (questions 3 and Sec. 11, D1) and reports, for each, whether V2 excludes it. It identifies no value.
 
-**X2f.** The width depends on the end states (hence on H1 and H4), on $`\alpha_1/\alpha_2`$, and on a common factor $`f`$ of the $`\alpha_i`$ only as $`1/f`$. It leaves out dispersion, development and numerical width. A width of the V2 front close to $`W`$ at the stated coefficient, or close to $`W/4`$, is reported as such and never converted into a value of H2.
+**X2f.** The width depends on the end states (hence on H1 and H4), on $`\alpha_1/\alpha_2`$, and on a common factor $`\nu`$ of the $`\alpha_i`$ only as $`1/\nu`$. It leaves out dispersion, development and numerical width. A width of the V2 front close to $`\delta\tau`$ at the stated coefficient, or close to $`\delta\tau/4`$, is reported as such and never converted into a value of H2.
 
-**Tier-2 test.** The quantities that the model with LDF and dispersion must approach in the limit are the plateau state, $`G_B`$, and the speeds of the waves (through the rule of question 5). Under D002 the limit of the model is not unique without question 2: it depends on the path, and so on how the limit is approached (Sec. 5.5).
+**Tier-2 test.** The quantities that the model with LDF and dispersion must approach in the limit are the plateau state, $`G_B`$, and the speeds of the waves, or for a fan its exit history (through the rule of question 5). Under D002 the limit of the model is not unique without question 2 where a wave is a shock: it depends on the path, and so on how the limit is approached (Sec. 5.5). A fan has no such dependence.
 
 ## 8. Observables and reference ids
 
@@ -463,22 +492,24 @@ The derivation of Secs. 3, 4.3–4.8 and 5.1–5.3 follows from verified items. 
 | $`\bar T_M`$ | `v2-T-tau1500`, `v2-T-tau2500` | value ± atol; EA5 (i) |
 | $`\bar v`$ on the plateau, $`G_M\bar T_M/\bar P_e`$, or by (X2e-16), (X2e-17) | `v2-v-tau1500`, `v2-v-tau2500` | joint with $`\beta`$ (H3) under question 1 (b); otherwise an error of order $`\beta`$ that is not corrected |
 | $`\bar v`$ ahead of the CO2 front, $`G_B/\bar P_e`$ | `v2-v-tau250` | as above |
-| arrival of the fast wave, $`1/s_2`$ (or $`\vartheta = 1/\tilde s_2`$) | `v2-tau-y0.020` to `v2-tau-y0.120`, `v2-y-tau495` to `v2-y-tau549`, `v2-tau-T1.100-first`, `v2-tau-v1.060-first`; `v3-tau-co2-front` (printed approximate, level not stated) | by the rule of question 5 |
+| arrival of the fast wave, $`1/s_2`$, or the fan from $`1/\xi_2(\text{B})`$ to $`1/\xi_2(\text{M})`$ (or the same in $`\vartheta`$) | `v2-tau-y0.020` to `v2-tau-y0.120`, `v2-y-tau495` to `v2-y-tau549`, `v2-tau-T1.100-first`, `v2-tau-v1.060-first`; `v3-tau-co2-front` (printed approximate, level not stated) | by the rule of question 5 |
 | arrival of the slow wave, $`1/s_1`$, or the fan from $`1/\xi_1(\text{M})`$ to $`1/\xi_1(\text{F})`$ | `v2-tau-y0.130` to `v2-tau-y0.145`, `v2-y-tau3010` to `v2-y-tau4200`, `v2-tau-T1.100-second`, `v2-tau-v1.125-second`; `v4-tau-heat-front` (printed approximate, level not stated) | by the rule of question 5; for a fan, the spread itself is a prediction |
 | final state F | `v2-y-tau6000`, `v2-T-tau6000` | equal to $`y_F`$ and 1 in the limit for every reading: a check of EA5, not of any input |
 | final exit velocity | `v2-v-tau6000` | X2b's, not repeated |
 | CO2 retained over the exit history | none | the identity of Sec. 4.11, a check of the root |
-| X2f width $`W`$ | differences of `v2-tau-y0.020` to `v2-tau-y0.120` | differences of crossing times, at the levels of question 6; V9 entries not used (Sec. 5.4) |
+| X2f width $`\delta\tau`$ | differences of `v2-tau-y0.020` to `v2-tau-y0.120` | differences of crossing times, at the levels of question 6; V9 entries not used (Sec. 5.4) |
+
+The table assigns the reference ids for a candidate with $`y_M > 0`$. For a candidate with $`y_M = 0`$ (Sec. 4.8), the run compares each id with that candidate's own exit history (X2e-15) at the id's $`\tau`$ or level.
 
 ## 9. What X2e and X2f report
 
 For each reading of $`\Delta H_i`$ (question 3), each basis $`\chi`$ (Sec. 11, D1) and each end of the rounding of $`\varepsilon`$ (D2):
-- the roots found for $`(y_M, \bar T_M)`$, for each candidate structure of the slow wave, and for each the verdicts of the criteria of Sec. 4.9;
-- for each admitted solution: $`y_M`$, $`\bar T_M`$, $`G_M`$, $`G_B`$, $`s_1`$ or the fan's two speeds, $`s_2`$, the eigenvalues $`\kappa_k`$ at F, M and B, and the exit history (X2e-15); with the correction of Sec. 4.12 if chosen, the same in $`\tau`$ through (X2e-17);
-- under D002, each of these at the values of $`\bar T_*`$ that question 2 selects;
+- the roots found for $`(y_M, \bar T_M)`$, for each candidate structure of each wave, including $`y_M = 0`$ (Sec. 4.8), and for each the verdicts of the conditions and criteria of Sec. 4.9;
+- for each admitted solution: $`y_M`$, $`\bar T_M`$, $`G_M`$, $`G_B`$, $`s_1`$ or the slow fan's two end speeds, $`s_2`$ or the fast fan's two end speeds, the eigenvalues $`\kappa_k`$ at F, M and B, and the exit history (X2e-15); with the correction of Sec. 4.12 if chosen, the same in $`\tau`$ through (X2e-17);
+- under D002, each of these at the values of $`\bar T_{*,1}`$ and $`\bar T_{*,2}`$ that question 2 selects, for each wave that is a shock;
 - the residual of the identity of Sec. 4.11;
 - the comparison with each reference id of Sec. 8: the predicted value or interval, the entry's value and atol, the distance in units of atol, and whether the reading is excluded;
-- for X2f, for each admitted fast shock: $`W`$ between the levels of question 6 at the stated coefficient and at $`f = 4`$ (the factor of H2's named readings, by (X2f-6)), beside the widths read from V2 with their intervals, and, if chosen, the dispersion-only width of (X2f-7). No factor is inferred from the data, so that nothing reads as a value of H2;
+- for X2f, for each admitted fast shock: $`\delta\tau`$ between the levels of question 6 at the stated coefficient and at $`\nu = 4`$ (the factor of H2's named readings, by (X2f-6)), beside the widths read from V2 with their intervals, and, if chosen, the dispersion-only width of (X2f-7). No factor is inferred from the data, so that nothing reads as a value of H2;
 - the departures of the run, and the label "seen data: calibration fit, not confirmation".
 
 ## 10. Open questions
@@ -493,7 +524,7 @@ One decision per item, each with options and a recommendation, in the order in w
 
    Recommendation: (b). The states, which carry most of the H4 and H1 signal, come from the exact limit; the correction is derived from Eq. (6) and reduces to (X2b-1) at the final state; and it treats the plateau and early exit velocities that X2b passed to X2e (X2b Sec. 6). If (a), (b) or (d) is chosen, the plan's X2e bullet would be amended to name the isobaric limit.
 
-2. **The energy jump under D002.** The spec's $`\Delta H_i`$ (M1) depends on the local temperature, so the jump of the energy balance across a shock depends on the profile through $`\bar T_*`$ (Sec. 4.7). Options:
+2. **The energy jump under D002.** The spec's $`\Delta H_i`$ (M1) depends on the local temperature, so the jump of the energy balance across a shock depends on the profile through $`\bar T_*`$ (Sec. 4.7). $`\bar T_*`$ is needed only for a wave that is a shock, so for each front separately: each option below fixes $`\bar T_{*,1}`$ of a slow shock (L = F, R = M) and $`\bar T_{*,2}`$ of a fast shock (L = M, R = B, or the thermal shock of (X2e-13d)), each from its own end states or profile, independently of the other. If the slow wave is a fan, as the review check of Sec. 4.9 suggests, only $`\bar T_{*,2}`$ is needed. Options:
    - (a) $`\bar T_* = \bar T_L`$;
    - (b) $`\bar T_* = \bar T_R`$;
    - (c) both (a) and (b), reported as a range, under EA7;
@@ -509,15 +540,15 @@ One decision per item, each with options and a recommendation, in the order in w
 
    Recommendation: (b). X2e is the plan's Mocca-independent check of H4, the extra readings cost nothing, and the two constant ones make the energy balance conservative, so their jumps are unique.
 
-4. **Admissibility and the choice among roots.** Sec. 4.9. Options:
-   - (a) the characteristic inequalities alone;
+4. **Admissibility and the choice among roots.** Sec. 4.9. The options differ only for shock candidates: in each of them a fan candidate is admitted by positivity, ordering and the spreading condition alone, since a fan has no constant pattern and is not a jump. Options:
+   - (a) the characteristic inequalities alone. They are quoted, not derived (Sec. 2), so choosing them as the deciding criterion would need a cited source with its own spec under `docs/specs/`, or a derivation of them from the spec's balances added here;
    - (b) the constant-pattern criterion of the paper's LDF model without dispersion (Sec. 5), with (a) reported beside it;
    - (c) (b) with dispersion and conduction in the profile;
    - (d) no criterion: report every candidate that passes positivity, ordering and the fan condition.
 
    In every option, if no candidate or more than one is admitted, the run reports that and chooses none, and composite waves are not constructed.
 
-   Recommendation: (b). It is derived from the paper's own equations rather than from general theory, it uses the X2f machinery that is built anyway, and it does not depend on the H2 factor (X2f-6). Reporting (a) beside it shows whether the criteria agree.
+   Recommendation: (b). It is derived from the paper's own equations rather than from general theory, it uses the X2f machinery that is built anyway, and it does not depend on the H2 factor (X2f-6). Reporting (a) beside it, labelled as quoted and not deciding anything, shows whether the criteria agree. If the slow wave is a fan, (b) bears only on the fast shock.
 
 5. **How a wave of the limit is compared with a dispersed exit curve.** A shock arrives at one time; the V2 curve crosses its levels over an interval. The balances do not fix which feature of the curve the shock time corresponds to: once the fast front is separated from the slow wave by the plateau, (X2e-1) integrated over $`[Z_w, 1]`$ with $`Z_w`$ on the plateau shows that the equal-area position of its CO2 profile moves at $`s_2`$, but the offset it starts with depends on how the two waves separate near the inlet, which the limit does not resolve. Options:
    - (a) the equal-area time of the exit CO2 flux over the transition, bounded from the V2 entries with the monotone envelopes of X2c Sec. 5.3, under the assumption that the offset is negligible (added to EA5 (ii));
@@ -537,23 +568,36 @@ One decision per item, each with options and a recommendation, in the order in w
 
    Recommendation: (c). Fractions keep the scaling check apart from the plateau; the dispersion-only width shows the size of what is left out; and no verified item supports a combination rule.
 
-7. **The tier-2 test of this package's model.** X2e is to be approached by this package's model as dispersion and mass-transfer resistance vanish. That needs model runs with departures that scale $`\alpha_i`$ up and $`D_L`$, $`K_z`$ and the numerical dispersion (D003, through $`N`$) down, and $`\beta`$ down for (a) of question 1. Options:
+7. **The tier-2 test of this package's model.** X2e is to be approached by this package's model as dispersion and mass-transfer resistance vanish. That needs model runs with departures that scale $`\alpha_i`$ up and $`D_L`$, $`K_z`$ and the numerical dispersion (D003, through $`N`$) down, and $`\beta`$ down for (a) of question 1. Other logged deviations also stand between this package's model and the limit, and each has to be refined away or bounded:
+   - D004 (backward Euler in time, with restarts): first order in the time step, so it vanishes under time-step refinement, which the test must then include; the differences the restarts make are measured, not bounded (D004).
+   - D006 (state bounds): the initial bed holds $`y_{CO_2} = 10^{-12}`$ and $`q_{CO_2} = 10^{-10}`$ mol m⁻³ where B has exactly 0. The bounds are fixed, so this does not vanish under any refinement. It biases the initial state B, negligibly as amounts by D006, and the model never reaches the line $`y = 0`$ of Sec. 4.8 exactly.
+   - D008 (a): the feed device imposes the face velocity $`v_{feed}(P_1/P_{0.5})(T_{0.5}/T_{feed})`$, not $`\bar v = 1`$ (Eq. 14). It changes $`G_F`$ and so, by (X2e-6), every time and flux. Its pressure factor is first order in $`\Delta z`$ and vanishes under grid refinement; its temperature factor need not vanish under refinement (D008). Whether it vanishes as $`K_z \to 0`$, where $`\bar T(0^+) \to 1`$ (Sec. 4.2), is not shown.
+   - D008 (c): the inflow enters at $`y_{feed}`$ and $`T_{feed}`$. Its composition agrees with the limit's inlet condition $`y(0^+) = y_F`$ (Sec. 4.2); its concentration at $`T_{feed}`$ rather than at the face temperature biases $`G_F`$ as (a) does, with the same caveat.
+
+   The X2b list (default D5) already places the model checks that need D008 (a) in X1, where that factor is measured. Options:
    - (a) specify it now, in the X2e test list, as a validation-tier test: refinement in each group, observed convergence of the plateau state and of the equal-area wave times to the limit, with a constant reading of $`\Delta H_i`$ (unique limit) and D002 compared with the range of question 2;
    - (b) defer it to the X1 test list, as X2c's checks of the model were (X2c list, default D6);
    - (c) leave it out.
 
-   Recommendation: (a), deferred in its details to the X2e test list. Before that list is written, whether Mocca's public API can set the axial dispersion and the conduction independently of the other inputs has to be read from its installed source; if it cannot, the test needs a decision under the dependency rule.
+   Recommendation: (a), deferred in its details to the X2e test list. Before that list is written, whether Mocca's public API can set the axial dispersion and the conduction independently of the other inputs has to be read from its installed source; if it cannot, the test needs a decision under the dependency rule. The test list states, for each of D004, D006 and D008 (a), (c), how the test refines it away or bounds it, and takes the D008 (a) factor from X1.
+
+8. **How a rival capacity basis acts on the energy balance.** X2c defines `bulk_density` ($`\chi = 1/(1-\varepsilon)`$) as $`\rho_s`$ read as the bed density, and needed only the capacity. In X2e the same $`\rho_s`$ also sets the solid heat capacity in $`\Gamma_s`$, through $`\rho_s C_{p,s}`$ in Eq. (A.8) and SI Table 1. A consistent bed-density reading would scale $`\Gamma_s`$ by $`1/(1-\varepsilon)`$ too; keeping $`\Gamma_s`$ fixed is a choice that no approved document makes, and it decides whether X2e sees the contrast of Sec. 7. `double_voidage` repeats the $`(1-\varepsilon)`$ of Eq. (A.2), a mass balance, on the loadings; through $`m`$ it also scales the adsorbed-phase heat term $`\Gamma_a m`$ in every option. Options:
+   - (a) capacity only: $`\chi`$ acts on $`q`$ (through $`\Upsilon`$ and $`m`$) for every rival, and $`\Gamma_s`$ is unchanged;
+   - (b) for `bulk_density`, $`\rho_s`$ replaced in $`\Gamma_s`$ too, so $`\Gamma_s`$ scales by $`\chi`$; `double_voidage` as in (a);
+   - (c) both (a) and (b) for `bulk_density`, reported side by side and labelled.
+
+   Recommendation: (c). It costs one more evaluation, X2c's definition of the reading does not decide between them, and side by side they show whether the H1 verdict of X2e depends on the choice. Until this is answered, D1 and Sec. 7 make no claim that a rival basis leaves $`\Gamma_s`$ unchanged.
 
 ## 11. Proposed defaults
 
 Each line states a default and its reason. They can be accepted as a block, or any one objected to.
 
-- **D1. Capacity basis.** Evaluate `particle` ($`\chi = 1`$, E1 (a)), `double_voidage` ($`\chi = 1-\varepsilon`$) and `bulk_density` ($`\chi = 1/(1-\varepsilon)`$), the readings of X2c's default D1 that bracket E1 (a); a rival basis changes $`\Upsilon`$ but not $`\Gamma_s`$ (Sec. 7), which X2e can see and X2c cannot.
-- **D2. Rounding.** $`\varepsilon`$ at the two corners of `rounding_corners(p, 0, h_eps, 0)` (X2b list, Sec. 2), every other input as printed; this follows the shared rule for X2a–X2c.
-- **D3. Root search.** $`y_M`$ in $`(0, 1)`$ and $`\bar T_M`$ in $`[0.5, 2]`$, bracketed on a grid and refined, with the grid size and the tolerance in the config; every non-trivial root reported. The bounds contain any adiabatic plateau of this column by a wide margin (hand estimate: the temperature rise is a few tenths of $`T_0`$).
+- **D1. Capacity basis.** Evaluate `particle` ($`\chi = 1`$, E1 (a)), `double_voidage` ($`\chi = 1-\varepsilon`$) and `bulk_density` ($`\chi = 1/(1-\varepsilon)`$), the readings of X2c's default D1 that bracket E1 (a). How each acts on $`\Gamma_s`$ is question 8; under its recommendation `bulk_density` is evaluated both ways.
+- **D2. Rounding.** Every input as printed except the column group of X2b's `rounding_corners` (X2b list, Sec. 2): under question 1 (b), its two corners `rounding_corners(p, h_r_p, h_eps, h_mu)`, since $`\beta`$, which contains $`r_p`$, $`\mu`$ and $`((1-\varepsilon)/\varepsilon)^2`$, enters (X2e-17) and the shared rule carries every input of a closed form that costs nothing to add; otherwise `rounding_corners(p, 0, h_eps, 0)`. The two choices give the same $`\varepsilon`$ at each corner, so the states are the same under both. Unlike X2a–X2c, no monotonicity of $`y_M`$, $`\bar T_M`$, $`G_M`$, $`G_B`$ or the wave speeds in $`\varepsilon`$ is shown, so the corners are reported as a sensitivity to the rounding, not as a bound. The run also evaluates the stated inputs and reports, for each output, whether its stated value lies between its corner values.
+- **D3. Root search.** For $`y_M > 0`$: $`y_M`$ in $`(0, 1)`$ and $`\bar T_M`$ in $`[0.5, 2]`$, on the divided form (X2e-13c), bracketed on a grid and refined, with the grid size and the tolerance in the config; every root other than M = F reported. For $`y_M = 0`$: $`\bar T_M`$ in $`[0.5, 2]`$, from (X2e-14a) at $`y_M = 0`$ or from the family-1 curve through F, in the same way. Fans are followed by integrating the eigenvector field, with the step and tolerance in the config. The bounds contain any adiabatic plateau of this column by a wide margin (hand estimate: the temperature rise is a few tenths of $`T_0`$).
 - **D4. Uncertainty.** Worst-case intervals from the atol of each entry, and for a width the sum of the two atol; no sampling, as X2c's default D4.
-- **D5. $`\beta`$ for Sec. 4.12.** X2b's `darcy_group` at the stated inputs, and at the rival "$`r_p`$ halved everywhere" as a labelled departure; X2e attributes no misfit to $`\beta`$, which is X2b's.
-- **D6. Internal checks as fast-tier tests.** The identity of Sec. 4.11 on every computed root; the closure (X2f-5) returning R at R; (X2e-6) by scaling $`G_F`$; (X2f-6) by scaling the $`\alpha_i`$. Each follows exactly from the derivation, so each is an independent test of the code.
+- **D5. $`\beta`$ for Sec. 4.12.** X2b's `darcy_group` at the stated inputs and at each corner of D2, and at the rival "$`r_p`$ halved everywhere" as a labelled departure applied to each, as in X2b; X2e attributes no misfit to $`\beta`$, which is X2b's.
+- **D6. Internal checks as fast-tier tests.** The identity of Sec. 4.11 on every computed candidate, for a fan by quadrature along its curve; the closure (X2f-5) returning R at R; (X2e-6) by scaling $`G_F`$; (X2f-6) by scaling the $`\alpha_i`$; under D002, the energy relation of Sec. 5.5 matching (X2e-12) at both ends of a profile with $`\bar T_*`$ of (X2f-8), and $`\bar T_*`$ lying between the least and the greatest $`\bar T`$ on the profile (EA7). Each follows exactly from the derivation, so each is an independent test of the code.
 - **D7. No Mocca.** X2e and X2f use no Mocca code; the tier-2 test lives in its own test list (question 7).
 - **D8. Time axis.** All times in $`\tau`$, as V2 plots them (A3).
 - **D9. Where the derivation lives.** This one file for both analyses, as the plan names it (A5).
@@ -570,19 +614,22 @@ Additions to the shared table of X2b Sec. 8. A symbol defined there keeps its me
 | $`\Gamma_s`$, $`\Gamma_a`$ | $`\frac{1-\varepsilon}{\varepsilon}\rho_s C_{p,s}/(c_0 C_{p,g})`$ and $`C_{p,a}/C_{p,g}`$ | 1 | Sec. 3.1 |
 | $`\Lambda_i`$, $`\Lambda_i^0`$ | $`-\Delta H_i/(C_{p,g}T_0)`$; under D002, $`\Lambda_i^0 = -\Delta U_{b,i}/(C_{p,g}T_0)`$ | 1 | Sec. 3.1 |
 | $`e_i`$ | $`\Lambda_i - (\Gamma_a - 1)\bar T`$ | 1 | Sec. 4.5 |
+| $`\mathcal D`$ | $`\rho_s C_{p,s} + q_{s,0} C_{p,a}\sum_i x_i`$, the common factor of the SI Table 1 denominators (not the defaults D1–D9 or the deviations D00n) | J m⁻³ K⁻¹ | Sec. 3.3 |
 | $`\tilde\Omega_1`$, $`\tilde\Omega_4`$ | $`\Omega_1`$, $`\Omega_4`$ divided by $`\Omega_2`$ | 1 | Sec. 3.3 |
 | $`\mathcal U_k`$, $`\mathcal F_k`$ | holdup and flux of conserved quantity $`k`$ (1 CO2, 2 total moles, 3 energy); $`\mathcal U_3'`$ the energy holdup without the $`RT`$ part of D002 | 1 | Secs. 4.3, 4.7 |
 | $`\bar P_e`$ | the uniform pressure of the limit, 1 under Eq. (13) | 1 | Sec. 4.1 |
 | F, M, B | the feed state, the intermediate (plateau) state, the initial bed; as subscripts | — | Sec. 4.2 |
+| $`y_F`$ | the CO2 mole fraction of F, $`y_{CO_2,feed}`$ of the spec, written $`y_{feed}`$ in X2c | 1 | Sec. 4.2 |
 | $`G_F`$, $`G_M`$, $`G_B`$ | $`G`$ in those states | 1 | Secs. 4.2, 4.8 |
 | $`\xi`$ | $`Z/\tau`$; $`\xi_k = G/\kappa_k`$ the characteristic speed of family $`k`$ | 1 | Secs. 4.4, 4.5 |
-| $`\mathcal C`$, $`\kappa_k`$, $`r_k`$ | the matrix of (X2e-7), its eigenvalues ($`\kappa_1 > \kappa_2`$) and right eigenvectors | 1 | Sec. 4.5 |
+| $`\mathcal C`$, $`\kappa_k`$ | the matrix of (X2e-7) and its eigenvalues ($`\kappa_1 > \kappa_2`$); the right eigenvectors have no symbol, to keep clear of X2c's inflow factor $`r`$ | 1 | Sec. 4.5 |
 | $`s`$, $`s_1`$, $`s_2`$ | speed of a shock in $`Z`$ per unit $`\tau`$; of the slow and the fast wave (not X2a's panel shift $`s_p`$) | 1 | Secs. 4.6, 4.8 |
-| $`\bar T_*`$ | the mean temperature of the D002 energy jump | 1 | Sec. 4.7 |
-| $`\vartheta`$, $`I`$ | the flux-time $`\int_0^\tau G_F\,\mathrm d\tau'`$, and $`\int_0^1\tilde G\tilde T\,\mathrm dZ`$; a tilde marks the solution at $`\bar P_e = 1`$, $`G_F = 1`$ | 1 | Sec. 4.12 |
-| $`\eta`$ | $`Z - s\tau`$, the coordinate moving with a front | 1 | Secs. 4.7, 5.1 |
-| $`W`$, $`\ell`$ | width of a front at the exit between two levels $`\ell`$ of $`y`$ | 1 | Sec. 5.3 |
-| $`f`$ | a common factor on every $`\alpha_i`$ | 1 | Sec. 5.3 |
+| $`\tau_2`$, $`\tau_2'`$, $`\tau_1`$, $`\tau_1'`$ | first and last exit time of the fast and of the slow wave (equal for a shock); $`\tau_R`$, $`\tau_L`$ the same for one wave in (X2e-18) | 1 | Secs. 4.10, 4.11 |
+| $`\bar T_*`$; $`\bar T_{*,1}`$, $`\bar T_{*,2}`$ | the mean temperature of the D002 energy jump; of the slow and of the fast shock | 1 | Secs. 4.7, 4.8 |
+| $`\vartheta`$, $`\mathcal K`$ | the flux-time $`\int_0^\tau G_F\,\mathrm d\tau'`$, and $`\int_0^1\tilde G\tilde T\,\mathrm dZ`$ (not the inventory $`I_i`$ of X2b Sec. 8); a tilde marks the solution at $`\bar P_e = 1`$, $`G_F = 1`$ | 1 | Sec. 4.12 |
+| $`\zeta`$ | $`Z - s\tau`$, the coordinate moving with a front ($`\eta`$ is the spec's efficiency) | 1 | Secs. 4.7, 5.1 |
+| $`\delta\tau`$, $`\ell`$ | width of a front at the exit between two levels $`\ell`$ of $`y`$ (not X2c's windows $`W_1`$, $`W_2`$) | 1 | Sec. 5.3 |
+| $`\nu`$ | a common factor on every $`\alpha_i`$ ($`f`$ is the spec's state variable) | 1 | Sec. 5.3 |
 | $`w`$ | $`\int\bar T\,\mathrm dm`$ along a profile, under D002 | 1 | Sec. 5.5 |
 
 Assumption labels are separate from symbols: EA1–EA7 (X2e) and CP1–CP5 (X2f), in addition to those of X2a–X2d.
