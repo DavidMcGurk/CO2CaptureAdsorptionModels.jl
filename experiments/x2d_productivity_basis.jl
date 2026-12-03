@@ -10,6 +10,10 @@
 using CO2CaptureAdsorptionModels
 using TOML: TOML
 
+# execution_settings and apply_execution (A2b W7), without experiments/common/haghpanah2013.jl
+# and Mocca. Base.include: the tests include this script into a bare Module(), which has no `include`.
+Base.include(@__MODULE__, joinpath(@__DIR__, "common", "execution.jl"))
+
 const CCAM = CO2CaptureAdsorptionModels
 
 """
@@ -19,12 +23,13 @@ The entries of each part of an x2d config: the top level, its tables and each `[
 table. Every entry is required and no other is accepted.
 """
 const X2D_KEYS = Dict(
-    "top level" => ["seed", "case", "rows", "bound", "numerics", "rounding", "departures"],
+    "top level" => ["seed", "case", "rows", "bound", "numerics", "rounding", "execution", "departures"],
     "[case]" => ["spec", "parameter_set", "reference_file"],
     "[[rows]]" => ["P_L", "reference_id"],
     "[bound]" => ["readings", "T_min_start", "T_min_stop", "T_min_step", "T_min_last", "delta", "s"],
     "[numerics]" => ["T_lo", "T_hi", "atol"],
     "[rounding]" => ["h_v_feed", "h_P_H"],
+    "[execution]" => ["julia_threads", "blas_threads"],
 )
 
 """
@@ -175,7 +180,9 @@ the `repository` root (an absolute path is kept):
 Every key is required and unknown keys are refused, naming them. `[case]` must name the
 spec `haghpanah2013`, the parameter set `table6` and an existing reference file;
 `[departures]` must be empty; rows are checked by `x2d_row`, must not repeat a P_L, and
-the Table 6 row of each must exist; readings must be `bed` or `solid`.
+the Table 6 row of each must exist; readings must be `bed` or `solid`; the thread counts
+of `[execution]` must be positive integers (`execution_settings`, A2b W7). Whether
+`julia_threads` matches the running process is checked by `apply_execution` in `main`.
 """
 function x2d_settings(config::AbstractDict, repository::AbstractString)
     x2d_check_keys(config, "top level")
@@ -241,6 +248,9 @@ function x2d_settings(config::AbstractDict, repository::AbstractString)
     rounding = x2d_table(config, "rounding")
     h_v_feed = x2d_number(rounding, "[rounding]", "h_v_feed", "m s⁻¹"; positive = true)
     h_P_H = x2d_number(rounding, "[rounding]", "h_P_H", "Pa"; positive = true)
+
+    x2d_table(config, "execution")
+    execution_settings(config)
 
     T_min = [collect(T_min_start:T_min_step:T_min_stop); T_min_last]
     return (;
@@ -345,13 +355,15 @@ end
     main(config_path::AbstractString) -> String
 
 Run X2d with the config at `config_path` in a new run directory: check the config
-(`x2d_settings`), compute the n_max grid and the summary, write `n_max_grid.csv` and
-`summary.toml`, and return the run directory. The config is checked and every result
-computed before the run directory is made, so an input error leaves none.
+(`x2d_settings`), apply its thread settings (`apply_execution`), compute the n_max grid
+and the summary, write `n_max_grid.csv` and `summary.toml`, and return the run
+directory. The config is checked, the thread settings applied and every result computed
+before the run directory is made, so an input error leaves none.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
     settings = x2d_settings(config, pkgdir(CO2CaptureAdsorptionModels))
+    apply_execution(config)
     grid = x2d_n_max_grid(settings)
     summary = x2d_summary(settings)
     # Nothing is random: the seed is recorded in the provenance and nothing draws from it.

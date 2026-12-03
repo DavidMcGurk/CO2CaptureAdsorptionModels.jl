@@ -65,6 +65,11 @@ atol = 1.0e-6
 h_v_feed = 0.005   # m s⁻¹
 h_P_H = 500.0      # Pa (0.005 bar)
 
+# Julia and BLAS threads (A2b W7): one each.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
 # Changes to the stated inputs (decision 9). Must stay empty: the corners of question 5 are
 # built from table6_operating(P_L) by the run, not as departures.
 [departures]

@@ -1,0 +1,16 @@
+# Batch 6 of 8 of the K1 matrix (A2b plan, Sec. 5): n = 3c = 15 K1 runs at concurrency
+# c = 5, so that the busy window spans at least two waves. The eight batches interleave the
+# levels in the order 1, 14, 5, 10, 10, 5, 14, 1, run in the order of their numbers.
+# Run: julia --project experiments/launch.jl experiments/configs/benchmark/batches/k1_matrix_6_c5.toml
+seed = 1   # recorded in the batch's provenance; nothing draws from it
+# Instantiate and precompile the repository before the first phase; the time is recorded
+# in batch.toml and counted in no run (A2b plan, Sec. 5, Procedure).
+prepare = true
+
+[[phases]]
+concurrency = 5
+
+[[phases.members]]
+script = "experiments/css_cost_probe.jl"
+config = "experiments/configs/benchmark/k1_css_probe_n30.toml"
+replicates = 15

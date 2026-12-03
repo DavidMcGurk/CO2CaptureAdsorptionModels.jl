@@ -1,0 +1,26 @@
+# Cost probe of Mocca's Newton route to the cyclic steady state (A2b W11), at the grid and
+# time steps of cycle.toml (N = 30, max_dt = 1 s), as benchmark K1 (A2b plan Sec. 5).
+# Writes only the cost of the solve; not a result.
+# Run: julia --project experiments/css_cost_probe.jl experiments/configs/css_cost_probe.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+# Grid and time steps of the cycle, as in cycle.toml. Newton's method itself runs at
+# Mocca's defaults: no solver setting is given (A2b W11).
+[discretisation]
+ncells = 30
+max_dt = 1.0   # s
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 and X3 (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Changes to the stated inputs (decision 9), as group.field = factor. Empty: the stated inputs.
+[departures]

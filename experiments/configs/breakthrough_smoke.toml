@@ -13,5 +13,13 @@ max_dt = 1.0       # s
 first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671)
 keep_step_pattern = false
 nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+# s; chunk_duration = duration keeps the single call (A2b W5).
+# breakthrough_chunked_smoke.toml runs the same smoke run in four chunks.
+chunk_duration = 200.0
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
 
 [departures]

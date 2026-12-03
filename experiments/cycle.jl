@@ -2,11 +2,14 @@
 # 8.5), at the stated inputs or with the departures of the config. Runs `cycles` cycles
 # one at a time, each after the first from the final state of the one before
 # (Mocca.restart_state), and writes per cycle the performance of Eqs. (60)-(72) with the
-# CO2 balance error of D001, and the bed profiles at the end of each step (V6).
+# CO2 balance error of D001, and the bed profiles at the end of each step (V6). Each
+# cycle's rows are appended as soon as it is simulated (A2b W4).
 #
 #     julia --project experiments/cycle.jl experiments/configs/cycle.toml
+const SCRIPT_START = time()
 # Base.include: the smoke tests include this script into a bare Module(), which has no `include`.
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "haghpanah2013.jl"))
+const LOADED = time()
 
 const CCAM = CO2CaptureAdsorptionModels
 
@@ -22,7 +25,7 @@ const PERFORMANCE_HEADER = [
 ]
 
 """
-    cycle_performance(result::Mocca.ProcessResult, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer) -> Vector{Float64}
+    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer) -> Vector{Float64}
 
 The performance of one simulated cycle `result` of `process`, with `ncells` cells, in
 the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed and all
@@ -35,7 +38,7 @@ adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of E
 from the first cell's pressure.
 """
 function cycle_performance(
-        result::Mocca.ProcessResult, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
     )
     c, o, e = p.column, p.operating, p.energy
     w = step_windows(o)
@@ -75,13 +78,13 @@ function cycle_performance(
 end
 
 """
-    step_end_states(result::Mocca.ProcessResult, o::OperatingParameters) -> Vector{Pair{String, Any}}
+    step_end_states(result::SimulationSteps, o::OperatingParameters) -> Vector{Pair{String, Any}}
 
 The bed states of `result`, one simulated cycle, at the end of each of its four steps
 (Table 4 durations, s), keyed by step name; each is the accepted step whose end time is
 closest to the step's end.
 """
-function step_end_states(result::Mocca.ProcessResult, o::OperatingParameters)
+function step_end_states(result::SimulationSteps, o::OperatingParameters)
     t = cumsum(result.timesteps)
     return [
         String(step) => result.states[argmin(abs.(t .- window[2]))][BED]
@@ -94,14 +97,19 @@ end
 
 Run the cycle set by the config at `config_path` (`seed`; `[case]`; `[numerics]`
 `ncells`, `cycles`, and the solver settings `max_dt`, `first_dt` in s,
-`keep_step_pattern`, `nonlinear_tolerance`; `[departures]`) in a new run directory, write
-`performance.csv` (one row per cycle) and `step_end_profiles.csv` there, each with a
-`cycle` column, and return the run directory.
+`keep_step_pattern`, `nonlinear_tolerance`; `[outputs]` `profile_every`; `[execution]`
+`julia_threads`, `blas_threads`; `[departures]`) in a new run directory and return it.
+After each cycle, its row of `performance.csv` and of `timing.csv` (the `@timed` cost of
+its `Mocca.simulate` call, A2b W3) are appended, and its rows of `step_end_profiles.csv`
+if the cycle number is a multiple of `profile_every` or the last cycle; the CSV files
+carry a `cycle` (or `index`) column. `load_timing.toml` holds the times at which the
+script started, had loaded its packages and had built the process.
 
-The process is built before the run directory is made, so an input error leaves no run
-directory. If the simulation of cycle k fails, the outputs of cycles 1 to k - 1 (none
-for k = 1) are written and the error is rethrown without `finish_run`: the missing
-`end_time` in `provenance.toml` marks the run incomplete.
+The config is checked, the thread settings applied (`apply_execution`) and the process
+built before the run directory is made, so an input error leaves no run directory. If
+the simulation of cycle k fails, the error is rethrown without `finish_run`: the outputs
+keep the rows of cycles 1 to k - 1, and the missing `end_time` in `provenance.toml`
+marks the run incomplete.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
@@ -109,38 +117,38 @@ function main(config_path::AbstractString)
     ncells = positive_integer(numerics, "ncells")
     cycles = positive_integer(numerics, "cycles")
     (; max_dt, first_dt, keep_step_pattern, nonlinear_tolerance) = solver_settings(numerics)
+    profile_every = positive_integer(config_table(config, "outputs"), "profile_every"; table_name = "outputs")
     p, departures = apply_departures(case_parameters(config), config_departures(config))
+    apply_execution(config)
     process = cycle_process(p; ncells, max_dt, first_dt, keep_step_pattern)
+    report_steps = length(Mocca.cycle_schedule(process)[2])
+    built = time()
 
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.
     run = start_run("cycle", config_path; departures)
-    performance = AbstractVector[Int[], (Float64[] for _ in PERFORMANCE_HEADER)...]
-    profiles = AbstractVector[Int[], String[], (Float64[] for _ in PROFILE_HEADER)...]
-    function write_outputs()
-        write_output(run, "performance.csv", csv_text(["cycle"; PERFORMANCE_HEADER], performance))
-        write_output(run, "step_end_profiles.csv", csv_text(["cycle"; "step"; PROFILE_HEADER], profiles))
-        return nothing
-    end
+    write_load_timing(run, SCRIPT_START, LOADED, built)
+    create_output(run, "performance.csv", csv_header(["cycle"; PERFORMANCE_HEADER]))
+    create_output(run, "step_end_profiles.csv", csv_header(["cycle"; "step"; PROFILE_HEADER]))
+    create_output(run, "timing.csv", csv_header(TIMING_HEADER))
     state0 = Mocca.initial_state(process)
     for cycle in 1:cycles
         # One cycle at a time, so that only the last cycle's states are held (plan A2b).
-        result = try
-            Mocca.simulate(process; state0, nonlinear_tolerance)
-        catch
-            cycle > 1 && write_outputs()
-            rethrow()
+        timed = @timed Mocca.simulate(process; state0, nonlinear_tolerance)
+        result = timed.value
+        performance = cycle_performance(result, process, p, ncells)
+        append_output(run, "performance.csv", csv_rows(AbstractVector[[cycle], ([value] for value in performance)...]))
+        if cycle % profile_every == 0 || cycle == cycles
+            profiles = AbstractVector[Int[], String[], (Float64[] for _ in PROFILE_HEADER)...]
+            for (step, bed) in step_end_states(result, p.operating)
+                append!(profiles[1], fill(cycle, ncells))
+                append!(profiles[2], fill(step, ncells))
+                foreach(append!, profiles[3:end], profile_columns(bed))
+            end
+            append_output(run, "step_end_profiles.csv", csv_rows(profiles))
         end
-        push!(performance[1], cycle)
-        foreach(push!, performance[2:end], cycle_performance(result, process, p, ncells))
-        for (step, bed) in step_end_states(result, p.operating)
-            columns = profile_columns(bed)
-            append!(profiles[1], fill(cycle, ncells))
-            append!(profiles[2], fill(step, ncells))
-            foreach(append!, profiles[3:end], columns)
-        end
+        append_output(run, "timing.csv", timing_row(cycle, timed, length(result.timesteps), report_steps))
         state0 = Mocca.restart_state(process.model, result.states[end])
     end
-    write_outputs()
     finish_run(run)
     return run.directory
 end

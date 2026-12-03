@@ -1,0 +1,20 @@
+# Batch K4 (A2b plan, Sec. 5): the two N = 800 breakthroughs of 1000 s, at max_dt = 1 s
+# and 1/2 s, one at a time, for the fit of peak resident memory against stored states.
+# Run: julia --project experiments/launch.jl experiments/configs/benchmark/batches/k4_memory.toml
+seed = 1   # recorded in the batch's provenance; nothing draws from it
+# Instantiate and precompile the repository before the first phase; the time is recorded
+# in batch.toml and counted in no run (A2b plan, Sec. 5, Procedure).
+prepare = true
+
+[[phases]]
+concurrency = 1
+
+[[phases.members]]
+script = "experiments/breakthrough.jl"
+config = "experiments/configs/benchmark/k4_breakthrough_n800_dt1.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/breakthrough.jl"
+config = "experiments/configs/benchmark/k4_breakthrough_n800_dt05.toml"
+replicates = 1

@@ -65,10 +65,46 @@ function DeviceRecord(
 end
 
 """
-    device_record(result::Mocca.ProcessResult, process::Mocca.Process, device::Symbol) -> DeviceRecord
+    SimulatedSteps{S <: AbstractVector, T <: AbstractVector{<:Real}}
+
+The states and lengths of the accepted solver steps of a Mocca simulation, or of a part
+of one, as this package's own type, so that no Mocca type is constructed outside Mocca:
+for example one chunk of a breakthrough from `Mocca.simulate_process`, or one cycle of a
+`Mocca.simulate` result of several cycles.
+
+# Fields
+- `states::S`: one Mocca flowsheet state per accepted step, at the end of the step.
+- `timesteps::T`: the length of each step, s.
+
+Constructed as `SimulatedSteps(states, timesteps)`. Both must have one entry per step,
+and every step length must be positive.
+"""
+struct SimulatedSteps{S <: AbstractVector, T <: AbstractVector{<:Real}}
+    states::S
+    timesteps::T
+    function SimulatedSteps(states::AbstractVector, timesteps::AbstractVector{<:Real})
+        length(states) == length(timesteps) ||
+            throw(ArgumentError("need one state per step, got $(length(states)) states and $(length(timesteps)) steps"))
+        all(>(0), timesteps) || throw(ArgumentError("step lengths must be positive, got $(minimum(timesteps)) s"))
+        return new{typeof(states), typeof(timesteps)}(states, timesteps)
+    end
+end
+
+"""
+    SimulationSteps
+
+The accepted solver steps of a simulation, as functions of this package take them:
+either a `SimulatedSteps` or the result `Mocca.simulate` returns, of which only the
+fields `states` and `timesteps` (s) are read.
+"""
+const SimulationSteps = Union{SimulatedSteps, Mocca.ProcessResult}
+
+"""
+    device_record(result::SimulationSteps, process::Mocca.Process, device::Symbol) -> DeviceRecord
 
 The record of `device` over every accepted solver step of `result`, a simulation of
-`process`: end times `cumsum(result.timesteps)` and step lengths in s, Mocca's
+`process` (`SimulationSteps`): end times `cumsum(result.timesteps)` and step lengths in
+s, Mocca's
 `:MolarFlow` in mol s⁻¹, and the composition, temperature (K) and molar concentration
 (mol m⁻³) of the upstream port (inlet if the flow is non-negative, outlet otherwise),
 with both port pressures in Pa. The concentration is Mocca's ideal-gas
@@ -77,7 +113,7 @@ constant (D005). The gas must have the two components (CO2, N2). The flows are M
 device flows at the bed ends, not the face values of SI Table 2 (D008); a backflow
 through an outlet valve carries the valve's boundary gas (D009).
 """
-function device_record(result::Mocca.ProcessResult, process::Mocca.Process, device::Symbol)
+function device_record(result::SimulationSteps, process::Mocca.Process, device::Symbol)
     states, Δt = result.states, result.timesteps
     isempty(states) && throw(ArgumentError("the result holds no states"))
     length(Δt) == length(states) ||

@@ -14,4 +14,13 @@ first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/in
 keep_step_pattern = false
 nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
 
+# Bed profiles kept every profile_every cycles (A2b W4): every cycle, as before.
+[outputs]
+profile_every = 1
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
 [departures]

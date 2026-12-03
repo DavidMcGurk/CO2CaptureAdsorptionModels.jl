@@ -1,20 +1,15 @@
 # Config reading and CSV writing shared by the haghpanah2013 experiment scripts. Included
-# by experiments/breakthrough.jl and experiments/cycle.jl; run directories and provenance
-# come from the package (start_run, finish_run, write_output), not from here.
+# by experiments/breakthrough.jl, cycle.jl, profile.jl, css_cost_probe.jl and
+# throughput_report.jl; run directories and provenance come from the package (start_run,
+# finish_run, write_output), not from here. The checks of single config entries are in
+# config_checks.jl, which the launcher shares, and `apply_execution` is in execution.jl,
+# which includes config_checks.jl and is shared with experiments/x2d_productivity_basis.jl.
 using CO2CaptureAdsorptionModels
 import Mocca
 using TOML: TOML
 
-"""
-    config_table(config::AbstractDict, name::AbstractString) -> AbstractDict
-
-The table `[name]` of the parsed `config`, or an `ArgumentError` naming it.
-"""
-function config_table(config::AbstractDict, name::AbstractString)
-    table = get(config, name, nothing)
-    table isa AbstractDict || throw(ArgumentError("the config needs a table [$name], got $(repr(table))"))
-    return table
-end
+# Base.include: the scripts are included into a bare Module() by the tests, which has no `include`.
+Base.include(@__MODULE__, joinpath(@__DIR__, "execution.jl"))
 
 """
     case_parameters(config::AbstractDict) -> Haghpanah2013Parameters
@@ -49,53 +44,32 @@ function case_parameters(config::AbstractDict)
 end
 
 """
-    positive_integer(table::AbstractDict, name::AbstractString) -> Int
+    time_stepping(numerics::AbstractDict; table_name::AbstractString = "numerics") -> NamedTuple
 
-The entry `name` of a config `table`, which must be a positive integer.
+The time-stepping settings of a config table `numerics`, named `table_name` in errors,
+each required: `max_dt` and `first_dt` (s) and `keep_step_pattern` (`true` or `false`),
+for `Mocca.TimeStepping`.
 """
-function positive_integer(table::AbstractDict, name::AbstractString)
-    value = get(table, name, nothing)
-    (value isa Integer && !(value isa Bool) && value >= 1) ||
-        throw(ArgumentError("[numerics] $name must be a positive integer, got $(repr(value))"))
-    return Int(value)
-end
-
-"""
-    positive_real(table::AbstractDict, name::AbstractString, unit::AbstractString) -> Float64
-
-The entry `name` of a config `table`, which must be a positive number in `unit`.
-"""
-function positive_real(table::AbstractDict, name::AbstractString, unit::AbstractString)
-    value = get(table, name, nothing)
-    (value isa Real && !(value isa Bool) && isfinite(value) && value > 0) ||
-        throw(ArgumentError("[numerics] $name must be a positive number in $unit, got $(repr(value))"))
-    return Float64(value)
-end
-
-"""
-    boolean_entry(table::AbstractDict, name::AbstractString) -> Bool
-
-The entry `name` of a config `table`, which must be `true` or `false`.
-"""
-function boolean_entry(table::AbstractDict, name::AbstractString)
-    value = get(table, name, nothing)
-    value isa Bool || throw(ArgumentError("[numerics] $name must be true or false, got $(repr(value))"))
-    return value
-end
-
-"""
-    solver_settings(numerics::AbstractDict) -> NamedTuple
-
-The solver settings of the config's `[numerics]` table, each required: `max_dt` and
-`first_dt` (s), `keep_step_pattern` (`true` or `false`), for `Mocca.TimeStepping`, and
-`nonlinear_tolerance` (1, Mocca's relative convergence criterion), for `Mocca.simulate`.
-"""
-function solver_settings(numerics::AbstractDict)
+function time_stepping(numerics::AbstractDict; table_name::AbstractString = "numerics")
     return (;
-        max_dt = positive_real(numerics, "max_dt", "s"),
-        first_dt = positive_real(numerics, "first_dt", "s"),
-        keep_step_pattern = boolean_entry(numerics, "keep_step_pattern"),
-        nonlinear_tolerance = positive_real(numerics, "nonlinear_tolerance", "1"),
+        max_dt = positive_real(numerics, "max_dt", "s"; table_name),
+        first_dt = positive_real(numerics, "first_dt", "s"; table_name),
+        keep_step_pattern = boolean_entry(numerics, "keep_step_pattern"; table_name),
+    )
+end
+
+"""
+    solver_settings(numerics::AbstractDict; table_name::AbstractString = "numerics") -> NamedTuple
+
+The solver settings of the config's `[numerics]` table (or of the table `table_name`),
+each required: `max_dt` and `first_dt` (s), `keep_step_pattern` (`true` or `false`), for
+`Mocca.TimeStepping` (`time_stepping`), and `nonlinear_tolerance` (1, Mocca's relative
+convergence criterion), for `Mocca.simulate`.
+"""
+function solver_settings(numerics::AbstractDict; table_name::AbstractString = "numerics")
+    return (;
+        time_stepping(numerics; table_name)...,
+        nonlinear_tolerance = positive_real(numerics, "nonlinear_tolerance", "1"; table_name),
     )
 end
 
@@ -124,6 +98,30 @@ function config_departures(config::AbstractDict)
 end
 
 """
+    csv_rows(columns::AbstractVector{<:AbstractVector}) -> String
+
+Comma-separated text with one line per row of the equally long `columns`, each ending in
+a newline. Numbers are written in full precision.
+"""
+function csv_rows(columns::AbstractVector{<:AbstractVector})
+    n = isempty(columns) ? 0 : length(first(columns))
+    all(column -> length(column) == n, columns) || throw(ArgumentError("columns must have equal lengths"))
+    io = IOBuffer()
+    for k in 1:n
+        println(io, join((string(column[k]) for column in columns), ','))
+    end
+    return String(take!(io))
+end
+
+"""
+    csv_header(header::AbstractVector{<:AbstractString}) -> String
+
+The header line of a comma-separated file with the column names `header`, ending in a
+newline.
+"""
+csv_header(header::AbstractVector{<:AbstractString}) = join(header, ',') * "\n"
+
+"""
     csv_text(header::AbstractVector{<:AbstractString}, columns::AbstractVector{<:AbstractVector}) -> String
 
 Comma-separated text with the `header` line and one line per row of the equally long
@@ -132,14 +130,94 @@ Comma-separated text with the `header` line and one line per row of the equally 
 function csv_text(header::AbstractVector{<:AbstractString}, columns::AbstractVector{<:AbstractVector})
     length(header) == length(columns) ||
         throw(ArgumentError("$(length(header)) column names for $(length(columns)) columns"))
-    n = isempty(columns) ? 0 : length(first(columns))
-    all(column -> length(column) == n, columns) || throw(ArgumentError("columns must have equal lengths"))
-    io = IOBuffer()
-    println(io, join(header, ','))
-    for k in 1:n
-        println(io, join((string(column[k]) for column in columns), ','))
+    return csv_header(header) * csv_rows(columns)
+end
+
+"""
+    chunk_ranges(dt::AbstractVector{<:Real}, chunk_duration::Real) -> Vector{UnitRange{Int}}
+
+The report steps `dt` (s) of a schedule cut into chunks (A2b W5): each chunk ends at the
+first report-step end at or after a multiple of `chunk_duration` (s), the last at the end
+of the schedule. A multiple whose first end is the end of the chunk before adds no chunk.
+"""
+function chunk_ranges(dt::AbstractVector{<:Real}, chunk_duration::Real)
+    isempty(dt) && throw(ArgumentError("the schedule has no report steps"))
+    (isfinite(chunk_duration) && chunk_duration > 0) ||
+        throw(ArgumentError("chunk_duration must be a positive number of s, got $(repr(chunk_duration))"))
+    t = cumsum(dt)
+    ends = Int[]
+    m = 1
+    while m * chunk_duration < t[end]
+        k = findfirst(>=(m * chunk_duration), t)
+        (isempty(ends) || k > ends[end]) && push!(ends, k)
+        m += 1
     end
-    return String(take!(io))
+    (isempty(ends) || ends[end] < length(t)) && push!(ends, length(t))
+    return [(j == 1 ? 1 : ends[j - 1] + 1):ends[j] for j in eachindex(ends)]
+end
+
+"""
+    TIMING_HEADER -> Vector{String}
+
+Columns of `timing.csv` (A2b W3), one row per `Mocca.simulate` call or chunk: its index;
+wall, compilation, recompilation and garbage-collection times (s) and bytes allocated,
+from `@timed`; the ministeps and report steps simulated; and the peak resident memory of
+the process after the call (bytes).
+"""
+const TIMING_HEADER = [
+    "index", "wall_s", "compile_s", "recompile_s", "gc_s", "bytes", "ministeps", "report_steps", "maxrss_bytes",
+]
+
+"""
+    timing_row(index::Integer, timed::NamedTuple, ministeps::Integer, report_steps::Integer) -> String
+
+The line of `timing.csv` for call or chunk `index`, from the result `timed` of `@timed`
+around it, with its counts of `ministeps` and `report_steps`, and `Sys.maxrss()` read
+now (bytes).
+"""
+function timing_row(index::Integer, timed::NamedTuple, ministeps::Integer, report_steps::Integer)
+    return csv_rows(
+        AbstractVector[
+            [index], [timed.time], [timed.compile_time], [timed.recompile_time], [timed.gctime], [timed.bytes],
+            [ministeps], [report_steps], [Int(Sys.maxrss())],
+        ],
+    )
+end
+
+"""
+    write_load_timing(run::Run, script_start::Real, loaded::Real, built::Real) -> String
+
+Write `load_timing.toml` into the run directory (A2b W3): `script_start`, `loaded` and
+`built`, each `time()` (s since the epoch) at the script's first line, after its
+packages were loaded and after the process was built. Return its path.
+"""
+function write_load_timing(run::CO2CaptureAdsorptionModels.Run, script_start::Real, loaded::Real, built::Real)
+    record = Dict{String, Any}("script_start" => script_start, "loaded" => loaded, "built" => built)
+    return write_output(run, "load_timing.toml", sprint(io -> TOML.print(io, record; sorted = true)))
+end
+
+# The tolerance in s that Mocca.cycle_window allows at each end of a cycle (Mocca 27b7e6d,
+# src/operation/metrics.jl:17-18).
+const CYCLE_WINDOW_TOLERANCE = 1.0e-9
+
+"""
+    kth_cycle(result::SimulationSteps, k::Integer, t_cycle::Real) -> SimulatedSteps
+
+Cycle `k` (from 1) of `result`, a simulation of whole cycles of length `t_cycle` (s; the
+caller passes `t_cycle(p.operating)`, spec U9), as the states and step lengths (s) of the
+steps `Mocca.cycle_window` assigns to cycle `k` (within `CYCLE_WINDOW_TOLERANCE` at each
+end), so that its times start at 0 and functions of one simulated cycle, such as
+`cycle_performance`, apply to it (A2b W6). Throws unless `k` ≥ 1 and cycle `k` ends
+within the simulated time, naming both in s.
+"""
+function kth_cycle(result::SimulationSteps, k::Integer, t_cycle::Real)
+    t_cycle > 0 || throw(ArgumentError("t_cycle must be positive, got $t_cycle s"))
+    simulated = sum(result.timesteps; init = zero(eltype(result.timesteps)))
+    (k >= 1 && k * t_cycle <= simulated + CYCLE_WINDOW_TOLERANCE) || throw(
+        ArgumentError("cycle k = $k, ending at $(k * t_cycle) s, is not within the $simulated s of the result"),
+    )
+    window = Mocca.cycle_window(result.timesteps, t_cycle, k)
+    return SimulatedSteps(result.states[window], result.timesteps[window])
 end
 
 """
