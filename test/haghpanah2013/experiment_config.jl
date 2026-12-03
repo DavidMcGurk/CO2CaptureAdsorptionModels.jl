@@ -1,7 +1,7 @@
 # Test S3 of docs/plans/haghpanah2013-reproduction-a2-tests.md: the [case] table of an
 # experiment config selects the base case or a Table 6 row. experiments/common is
-# included into a fresh module; nothing is simulated, and the only file written is PF17's
-# synthetic batch record under mktempdir(). PF3 and PF17 come from
+# included into a fresh module; nothing is simulated, and the only files written are PF17's
+# synthetic batch records under mktempdir(). PF3 and PF17 come from
 # docs/plans/haghpanah2013-reproduction-a2b-performance.md (W7, W12; decision 2).
 #
 # Interfaces these tests fix, where the plan names none: experiments/css_cost_probe.jl
@@ -215,27 +215,23 @@ end
         "css_cost_probe" in readers && @test in_script(probe, :probe_settings, config) isa NamedTuple
         if "throughput_report" in readers
             @test !isempty(in_script(report, :x1_run_settings, config))
-            # As committed, the report config lacks the batch run IDs and memory_fraction,
-            # and is refused for that (its header says so); with a synthetic batch and a
-            # fraction filled in, the rest of [report] passes the script's checks.
+            # The report config lists batch run IDs that exist only in the results root
+            # (amended 2026-12-03, question 7): in an empty root it is refused, naming the
+            # batch.toml it lacks; in a synthetic root with a batch.toml for each listed
+            # ID it passes the script's checks as committed, memory_fraction included.
             refused = try
                 in_script(report, :report_settings, config, mktempdir(), root)
                 nothing
             catch caught
                 caught isa ArgumentError ? sprint(showerror, caught) : rethrow()
             end
-            @test refused !== nothing && occursin("batches", refused)
+            @test refused !== nothing && occursin("batch.toml", refused) && occursin(first(config["report"]["batches"]), refused)
             batches_root = mktempdir()
-            mkpath(joinpath(batches_root, "batch_1"))
-            write(joinpath(batches_root, "batch_1", "batch.toml"), "")
-            filled = deepcopy(config)
-            merge!(
-                filled["report"], Dict{String, Any}(
-                    "batches" => ["batch_1"], "memory_batches" => ["batch_1"], "slowdown_batches" => ["batch_1"],
-                    "memory_fraction" => 0.5,
-                ),
-            )
-            @test in_script(report, :report_settings, filled, batches_root, root) isa NamedTuple
+            for id in config["report"]["batches"]
+                mkpath(joinpath(batches_root, id))
+                write(joinpath(batches_root, id, "batch.toml"), "")
+            end
+            @test in_script(report, :report_settings, config, batches_root, root) isa NamedTuple
         end
         if haskey(config, "numerics")
             numerics = config["numerics"]

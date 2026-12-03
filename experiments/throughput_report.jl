@@ -43,6 +43,9 @@ const MEMBERS_PER_SLOT = 3
 const X1_THREADS = (; julia_threads = 1, blas_threads = 1)
 # Which members the X1 projection rests on, as x1_projection.csv states it.
 const X1_BASELINE_TEXT = "completed members at concurrency 1 with julia_threads = 1 and blas_threads = 1"
+# The limit_basis of memory.csv when no completed member of memory_batches recorded the
+# machine's total memory (A2b plan, question 7).
+const NO_TOTAL_MEMORY_TEXT = "not measured: no total memory recorded by a completed member of memory_batches"
 
 """
     completions_per_hour(spawns::AbstractVector{<:Real}, exits::AbstractVector{<:Real}; completed::AbstractVector{Bool} = trues(length(exits))) -> Real
@@ -210,24 +213,48 @@ function list_schedule_makespan(durations::AbstractVector{<:Real}, c::Integer)
 end
 
 """
-    string_list(table::AbstractDict, name::AbstractString) -> Vector{String}
+    string_list(table::AbstractDict, name::AbstractString; allow_empty::Bool = false) -> Vector{String}
 
-The entry `name` of the config's `[report]` table, a non-empty array of strings.
+The entry `name` of the config's `[report]` table, an array of strings, non-empty unless
+`allow_empty`.
 """
-function string_list(table::AbstractDict, name::AbstractString)
+function string_list(table::AbstractDict, name::AbstractString; allow_empty::Bool = false)
     list = get(table, name, nothing)
-    (list isa AbstractVector && !isempty(list) && all(entry -> entry isa AbstractString, list)) ||
-        throw(ArgumentError("[report] $name must be a non-empty array of batch run IDs, got $(repr(list))"))
+    (list isa AbstractVector && (allow_empty || !isempty(list)) && all(entry -> entry isa AbstractString, list)) ||
+        throw(
+        ArgumentError(
+            "[report] $name must be $(allow_empty ? "an" : "a non-empty") array of batch run IDs, got $(repr(list))",
+        ),
+    )
     return String.(list)
+end
+
+"""
+    memory_fraction_setting(table::AbstractDict) -> Float64
+
+The entry `memory_fraction` of the config's `[report]` table: the fraction
+(dimensionless) of the machine's total memory that runs may use, a number in (0, 1]
+(A2b plan, question 7).
+"""
+function memory_fraction_setting(table::AbstractDict)
+    value = get(table, "memory_fraction", nothing)
+    (value isa Real && !(value isa Bool) && 0 < value <= 1) || throw(
+        ArgumentError(
+            "[report] memory_fraction must be a number in (0, 1], dimensionless (the fraction of the machine's " *
+                "total memory that runs may use), got $(repr(value))",
+        ),
+    )
+    return Float64(value)
 end
 
 """
     report_settings(config::AbstractDict, root::AbstractString, repository::AbstractString) -> NamedTuple
 
 The checked settings of a report config: from `[report]`, the batch run IDs in `root`
-(`batches`, each with a `batch.toml`), the subsets for the memory fit (`memory_batches`)
-and the slowdown against concurrency (`slowdown_batches`), the candidate `concurrency`
-levels, `memory_fraction` (1, in (0, 1]) and `limited_batch`, a batch config relative to
+(`batches`, each with a `batch.toml`), the subsets for the memory fit (`memory_batches`,
+which may be empty) and the slowdown against concurrency (`slowdown_batches`), the
+candidate `concurrency` levels, `memory_fraction` (dimensionless, in (0, 1],
+`memory_fraction_setting`) and `limited_batch`, a batch config relative to
 `repository`; and the `[[x1_runs]]`, each a `"cycle"` with `cycles`, a
 `"breakthrough"` with `duration` and `chunk_duration` (s), or a `"css"`, one solve of
 Mocca's Newton route at its defaults, each at `ncells`, `max_dt` and `first_dt` (s) and
@@ -243,7 +270,7 @@ function report_settings(config::AbstractDict, root::AbstractString, repository:
             throw(ArgumentError("[report] batch $(repr(id)) has no batch.toml in $(repr(root))"))
     end
     subsets = map(("memory_batches", "slowdown_batches")) do name
-        subset = string_list(report, name)
+        subset = string_list(report, name; allow_empty = name == "memory_batches")
         outside = setdiff(subset, batches)
         isempty(outside) || throw(ArgumentError("[report] $name lists $(join(outside, ", ")), which are not in batches"))
         subset
@@ -251,8 +278,7 @@ function report_settings(config::AbstractDict, root::AbstractString, repository:
     concurrency = get(report, "concurrency", nothing)
     (concurrency isa AbstractVector && !isempty(concurrency) && all(c -> c isa Integer && !(c isa Bool) && c >= 1, concurrency)) ||
         throw(ArgumentError("[report] concurrency must be a non-empty array of positive integers, got $(repr(concurrency))"))
-    memory_fraction = positive_real(report, "memory_fraction", "1"; table_name = "report")
-    memory_fraction <= 1 || throw(ArgumentError("[report] memory_fraction must be at most 1, got $memory_fraction"))
+    memory_fraction = memory_fraction_setting(report)
     limited = get(report, "limited_batch", nothing)
     (limited isa AbstractString && isfile(joinpath(repository, limited))) ||
         throw(ArgumentError("[report] limited_batch must name a batch config in $(repr(repository)), got $(repr(limited))"))
@@ -658,7 +684,7 @@ function warm_cost(run::NamedTuple, members::AbstractVector)
 end
 
 """
-    run_memory(run::NamedTuple, schedule::NamedTuple, fit::NamedTuple, members::AbstractVector) -> NamedTuple
+    run_memory(run::NamedTuple, schedule::NamedTuple, fit::Union{Missing, NamedTuple}, members::AbstractVector) -> NamedTuple
 
 The memory an X1 `run` of `schedule` (`x1_schedule`) needs (bytes) and how it was found.
 For a cycle or breakthrough, the line `fit` of `maxrss_fit` at its stored states per
@@ -668,9 +694,11 @@ state is kept; if no run measured the ratio, the report steps alone, a lower bou
 the states, so that the concurrency limit it gives is an upper bound. For a
 Newton-route run, whose memory does not follow the states of plain calls (one LU and one
 Jacobian per ministep), the maxrss of the cost probes by `grid_value`, `missing` if none
-was measured. Returns `need` (bytes), `states` (per call, or `missing`) and `basis`.
+was measured. Without a fit (`fit` is `missing`, the fit not measured), a cycle or
+breakthrough has no measured need: `need` is `missing` and `basis` starts "maxrss fit not
+measured". Returns `need` (bytes), `states` (per call, or `missing`) and `basis`.
 """
-function run_memory(run::NamedTuple, schedule::NamedTuple, fit::NamedTuple, members::AbstractVector)
+function run_memory(run::NamedTuple, schedule::NamedTuple, fit::Union{Missing, NamedTuple}, members::AbstractVector)
     if run.kind == "css"
         (; value, basis) = grid_value(run, members, m -> m.maxrss)
         return (; need = value, states = missing, basis = "maxrss of the cost probes, $basis")
@@ -679,7 +707,22 @@ function run_memory(run::NamedTuple, schedule::NamedTuple, fit::NamedTuple, memb
     states, basis = ratio.value === missing ?
         (schedule.report_steps, "report steps per call, a lower bound on states: the limit is an upper bound") :
         (schedule.report_steps * ratio.value, "report steps per call × ministeps per report step, $(ratio.basis)")
+    fit === missing && return (; need = missing, states, basis = "maxrss fit not measured; stored states from $basis")
     return (; need = fit.intercept + fit.slope * states, states, basis = "maxrss fit at $basis")
+end
+
+"""
+    fit_basis_text(memory_batches::Integer, distinct_states::Integer) -> String
+
+Whether the maxrss fit was made from `memory_batches` batches whose completed members
+stored `distinct_states` distinct numbers of states: "measured", or "not measured" with
+the reason, since the fit needs at least two distinct counts (A2b plan, question 7).
+"""
+function fit_basis_text(memory_batches::Integer, distinct_states::Integer)
+    memory_batches == 0 && return "not measured: memory_batches is empty"
+    distinct_states < 2 && return "not measured: distinct stored-state counts of the completed members of " *
+        "memory_batches: $distinct_states; the fit needs at least two"
+    return "measured"
 end
 
 """
@@ -792,7 +835,11 @@ new run directory, and return it. Outputs (times in s, memory in bytes):
   (`memory_limited_batch`), if c is at least 1. X1 runs whose memory no member measured
   are named in `x1_runs_memory_not_measured` and excluded from the limit, which
   `limit_basis` states (`limit_basis_text`), as does a comment line in
-  `limited_batch.toml`;
+  `limited_batch.toml`. With no memory batch, or fewer than two distinct stored-state
+  counts among their completed members, the fit is not made and `fit_basis` says "not
+  measured" with the reason (`fit_basis_text`): the cycle and breakthrough X1 runs then
+  have no measured need, and without a completed member in `memory_batches` the total
+  memory and so the limit are not measured either (`NO_TOTAL_MEMORY_TEXT`);
 - `output_sha256.csv`: `output_sha256_rows` over all members;
 - `x1_projection.csv` and `x1_makespan.csv`: each X1 run's time at concurrency 1 (the
   overhead of the measured members of its kind, the median over them, plus its warm
@@ -883,20 +930,24 @@ function main(
         ),
     )
 
-    memory_members = [
-        m for batch in batches if batch.id in settings.memory_batches for m in batch.members
-            if completed_member(m) && m.maxrss !== missing && m.stored_states !== missing
+    memory_completed = [
+        m for batch in batches if batch.id in settings.memory_batches for m in batch.members if completed_member(m)
     ]
-    fit = maxrss_fit([m.stored_states for m in memory_members], [m.maxrss for m in memory_members])
-    total_memory = unique(m.total_memory for m in memory_members)
-    length(total_memory) == 1 ||
+    # Cost probes complete without stored states: they count towards the total memory,
+    # not the fit. A completed member always has maxrss (`finish_run`).
+    memory_members = filter(m -> m.maxrss !== missing && m.stored_states !== missing, memory_completed)
+    states = [m.stored_states for m in memory_members]
+    fit_basis = fit_basis_text(length(settings.memory_batches), length(unique(states)))
+    fit = fit_basis == "measured" ? maxrss_fit(states, [m.maxrss for m in memory_members]) : missing
+    total_memory = unique(m.total_memory for m in memory_completed)
+    length(total_memory) <= 1 ||
         throw(ArgumentError("the members of memory_batches recorded different total memory $(repr(total_memory)) bytes"))
-    total_memory = only(total_memory)
+    total_memory = isempty(total_memory) ? missing : only(total_memory)
     all_members = [m for batch in batches for m in batch.members]
     completed = filter(completed_member, all_members)
     memories = [run_memory(x1, schedule, fit, completed) for (x1, schedule) in zip(settings.x1_runs, schedules)]
     run_limits = [
-        memory.need === missing ? missing :
+        (memory.need === missing || total_memory === missing) ? missing :
             memory_limited_concurrency((; intercept = memory.need, slope = 0.0), 0, settings.memory_fraction, total_memory)
             for memory in memories
     ]
@@ -905,20 +956,21 @@ function main(
     limit = limiting === missing ? missing : run_limits[limiting]
     # X1 runs whose memory need no member measured cannot set the limit; they are named,
     # never dropped silently.
-    memory_not_measured = findall(ismissing, run_limits)
-    limit_basis = limit_basis_text(length(run_limits), memory_not_measured)
+    memory_not_measured = findall(memory -> memory.need === missing, memories)
+    limit_basis = total_memory === missing ? NO_TOTAL_MEMORY_TEXT : limit_basis_text(length(run_limits), memory_not_measured)
     write_output(
         run, "memory.csv",
         csv_table(
             [
-                "fit_points", "fit_ncells", "intercept_bytes", "slope_bytes_per_state", "total_memory_bytes",
+                "fit_points", "fit_ncells", "intercept_bytes", "slope_bytes_per_state", "fit_basis", "total_memory_bytes",
                 "memory_fraction", "limiting_x1_run", "limiting_need_bytes", "memory_limited_concurrency",
                 "x1_runs_memory_not_measured", "limit_basis",
             ],
             [
                 (
-                    length(memory_members), join(sort!(unique(m.ncells for m in memory_members)), ' '), fit.intercept,
-                    fit.slope, total_memory, settings.memory_fraction, limiting,
+                    length(memory_members), join(sort!(unique(m.ncells for m in memory_members)), ' '),
+                    fit === missing ? missing : fit.intercept, fit === missing ? missing : fit.slope, fit_basis,
+                    total_memory, settings.memory_fraction, limiting,
                     limiting === missing ? missing : memories[limiting].need, limit, join(memory_not_measured, ' '),
                     limit_basis,
                 ),

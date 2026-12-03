@@ -2,8 +2,10 @@
 # of experiments/throughput_report.jl (W13) on synthetic batch records with integer-second
 # times and a synthetic run list, against closed forms written here. Every injected value
 # makes every result exactly representable, so the comparisons are exact. PF16 (c)-(f)
-# read synthetic member and batch run directories written under mktempdir(), and (f) runs
-# the report's `main` into such a directory; nothing is written in the repository.
+# read synthetic member and batch run directories written under mktempdir(), and (f) and
+# (i) run the report's `main` into such a directory; nothing is written in the repository.
+# PF16 (i) covers question 7 of the plan (decided 2026-12-03): `memory_fraction` required
+# in (0, 1], and the memory fit reported as not measured when it cannot be made.
 #
 # Interfaces this file fixes, where the plan names none (times in s from the batch start,
 # memory in bytes):
@@ -22,6 +24,8 @@
 #   their `replicates`, the first entries taking one more where 3c does not divide.
 # - `list_schedule_makespan(durations, c)`: the makespan of longest-first list scheduling
 #   on c slots.
+# - `run_memory(run, schedule, missing, members)`: the memory need without a maxrss fit,
+#   `missing` for a cycle or breakthrough, whose basis starts "maxrss fit not measured".
 using CO2CaptureAdsorptionModels
 using Dates: DateTime
 using LinearAlgebra: BLAS
@@ -380,6 +384,12 @@ end
     # Memory need: run 1 at 1e9 B + 1e6 B × (100 report steps × 1.5) = 1.15e9 B, 13 in
     # 0.5 × 32e9 B; run 2 the probe's 1.5e9 B, 10; run 3 not measured and excluded.
     memory = only(table("memory.csv"))
+    # Two distinct state counts, so the fit is measured: through (150, 1.15e9 B) and
+    # (300, 1.3e9 B), the probe storing none, 1e9 B + 1e6 B per state (PF16 (i)).
+    @test memory["fit_basis"] == "measured"
+    @test (memory["fit_points"], memory["fit_ncells"]) == ("2", "10 20")
+    @test (parse(Float64, memory["intercept_bytes"]), parse(Float64, memory["slope_bytes_per_state"])) == (1.0e9, 1.0e6)
+    @test memory["total_memory_bytes"] == "32000000000"
     @test (memory["limiting_x1_run"], memory["memory_limited_concurrency"]) == ("2", "10")
     @test memory["x1_runs_memory_not_measured"] == "3"
     @test occursin("excludes X1 runs 3", memory["limit_basis"]) && occursin("not measured", memory["limit_basis"])
@@ -529,4 +539,158 @@ end
     ]
     # The members left out are those excluded_member_rows names, with their reasons.
     @test split(rows[1][11]) == [row[2] for row in call_sandbox(sandbox, :excluded_member_rows, [batch])]
+end
+
+"""
+    report_tables(sandbox::Module, root::AbstractString, report::AbstractDict) -> NamedTuple
+
+Run the report's `main` of `sandbox` on the batches in `root` with PF16 (f)'s execution
+settings and three X1 runs, and the `[report]` table `report`. Returns the run
+directory and a function that reads one of its CSV files as one Dict per row, by
+header name (for files whose cells hold no commas).
+"""
+function report_tables(sandbox::Module, root::AbstractString, report::AbstractDict)
+    config = Dict{String, Any}(
+        "seed" => 1,
+        "execution" => Dict("julia_threads" => Threads.nthreads(), "blas_threads" => BLAS.get_num_threads()),
+        "report" => report,
+        # Run 1 is measured by cycle_a, run 2 by the probe; no member measured max_dt 0.5 s.
+        "x1_runs" => [
+            Dict{String, Any}("kind" => "cycle", "ncells" => 10, "max_dt" => 1.0, "first_dt" => 1.0, "keep_step_pattern" => false, "cycles" => 2),
+            Dict{String, Any}("kind" => "css", "ncells" => 60, "max_dt" => 1.0, "first_dt" => 1.0, "keep_step_pattern" => false),
+            Dict{String, Any}("kind" => "css", "ncells" => 60, "max_dt" => 0.5, "first_dt" => 0.5, "keep_step_pattern" => false),
+        ],
+    )
+    config_path = joinpath(mktempdir(), "report.toml")
+    open(io -> TOML.print(io, config), config_path, "w")
+    directory = Base.invokelatest(
+        sandbox_global(sandbox, :main), config_path; root, repository = pkgdir(CO2CaptureAdsorptionModels),
+    )
+    table = (file::AbstractString) -> begin
+        lines = readlines(joinpath(directory, file))
+        header = split(first(lines), ',')
+        [Dict(zip(header, split(line, ','))) for line in lines[2:end]]
+    end
+    return (; directory, table)
+end
+
+@testset "PF16 (i): memory_fraction required in (0, 1]; a memory fit without memory batches or with one distinct state count is reported as not measured [A2b W13, question 7 (decided 2026-12-03); closed form]" begin
+    sandbox = report_sandbox()
+    call = (name, args...) -> call_sandbox(sandbox, name, args...)
+
+    # memory_fraction: required, a number in (0, 1]; each refusal names the entry, the
+    # value and its unit. An empty memory_batches is accepted.
+    root, repository = mktempdir(), mktempdir()
+    mkpath(joinpath(root, "batch_1"))
+    write(joinpath(root, "batch_1", "batch.toml"), "")
+    write(joinpath(repository, "limited.toml"), "")
+    x1 = Dict{String, Any}("kind" => "css", "ncells" => 30, "max_dt" => 1.0, "first_dt" => 0.05, "keep_step_pattern" => false)
+    report_of = (entries::Pair...) -> Dict{String, Any}(
+        "report" => merge(
+            Dict{String, Any}(
+                "batches" => ["batch_1"], "memory_batches" => ["batch_1"], "slowdown_batches" => ["batch_1"],
+                "concurrency" => [1, 2], "limited_batch" => "limited.toml",
+            ),
+            Dict{String, Any}(entries...),
+        ),
+        "x1_runs" => [x1],
+    )
+    @test call(:report_settings, report_of("memory_fraction" => 0.75), root, repository).memory_fraction == 0.75
+    @test call(:report_settings, report_of("memory_fraction" => 1), root, repository).memory_fraction == 1
+    settings = call(:report_settings, report_of("memory_fraction" => 0.75, "memory_batches" => []), root, repository)
+    @test isempty(settings.memory_batches) && settings.batches == ["batch_1"]
+    refusal = (config::AbstractDict) -> try
+        call(:report_settings, config, root, repository)
+        nothing
+    catch caught
+        caught isa ArgumentError ? sprint(showerror, caught) : rethrow()
+    end
+    absent = report_of()
+    delete!(absent["report"], "memory_fraction")
+    @testset "memory_fraction = $(repr(value))" for (value, config) in [
+            (nothing, absent); [(v, report_of("memory_fraction" => v)) for v in (0, 0.0, -0.25, 1.5, Inf, NaN, true, "0.75")]
+        ]
+        message = refusal(config)
+        @test message !== nothing && occursin("memory_fraction", message) && occursin("got $(repr(value))", message) &&
+            occursin("dimensionless", message)
+    end
+
+    # Without a fit, a cycle run has no memory need; a Newton-route run still has the
+    # probes' maxrss, 2e9 B halfway between 1e9 and 3e9 B (as in PF16 (d)).
+    schedule = (; report_steps = 100, calls = 2, total_report_steps = 200)
+    cycles = [(; kind = "cycle", ncells = 10, max_dt = 1.0, step_ratio = 1.5, maxrss = missing, per_step = missing, per_solve = missing)]
+    memory = call(:run_memory, (; kind = "cycle", ncells = 10, max_dt = 1.0), schedule, missing, cycles)
+    @test memory.need === missing && memory.states == 150.0 && startswith(memory.basis, "maxrss fit not measured")
+    probe = (ncells::Integer, maxrss::Real) -> (; kind = "css_cost_probe", ncells, max_dt = 1.0, per_solve = 1.0, maxrss, per_step = missing, step_ratio = missing)
+    memory = call(:run_memory, (; kind = "css", ncells = 60, max_dt = 1.0), schedule, missing, [probe(30, 1.0e9), probe(90, 3.0e9)])
+    @test memory.need == 2.0e9 && memory.states === missing
+
+    # The report on PF16 (f)'s batch with no memory batch: no fit and no total memory, so
+    # no limit; run 2 keeps its measured need, runs 1 and 3 are named as not measured.
+    report = Dict{String, Any}(
+        "batches" => ["batch_1"], "memory_batches" => [], "slowdown_batches" => ["batch_1"], "concurrency" => [1, 2],
+        "memory_fraction" => 0.5, "limited_batch" => "experiments/configs/benchmark/batches/k2_single.toml",
+    )
+    root = mktempdir()
+    (; members) = synthetic_batch(root)
+    (; directory, table) = report_tables(sandbox, root, report)
+    no_total_memory = "not measured: no total memory recorded by a completed member of memory_batches"
+    memory = only(table("memory.csv"))
+    @test memory["fit_basis"] == "not measured: memory_batches is empty"
+    @test (memory["fit_points"], memory["fit_ncells"], memory["intercept_bytes"], memory["slope_bytes_per_state"]) == ("0", "", "", "")
+    @test (memory["total_memory_bytes"], memory["memory_fraction"]) == ("", "0.5")
+    @test (memory["limiting_x1_run"], memory["limiting_need_bytes"], memory["memory_limited_concurrency"]) == ("", "", "")
+    @test memory["x1_runs_memory_not_measured"] == "1 3"
+    @test memory["limit_basis"] == no_total_memory
+    @test !isfile(joinpath(directory, "limited_batch.toml"))
+    @test all(row -> row["within_memory_limit"] == "" && row["memory_limit_basis"] == no_total_memory, table("x1_makespan.csv"))
+    projection_lines = readlines(joinpath(directory, "x1_projection.csv"))
+    @test occursin("maxrss fit not measured", projection_lines[2]) && !occursin("maxrss fit not measured", projection_lines[3])
+    # The report ran to its end.
+    @test haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time")
+
+    # A memory batch of two completed members that both stored cycle_a's 150 states: one
+    # distinct count, no fit. The total memory is theirs, 32e9 B, so run 2's 1.5e9 B
+    # sets the limit, 0.5 × 32e9 / 1.5e9 = 10.67, of which 10 fit; runs 1 and 3 excluded.
+    twins = map(("cycle_a-r2", "cycle_a-r3")) do label
+        merge(deepcopy(members[1]), Dict{String, Any}("label" => label))
+    end
+    synthetic_member(root, "batch_2", Dict("batch.toml" => Dict("failed" => false, "members" => collect(twins))))
+    merge!(report, Dict{String, Any}("batches" => ["batch_1", "batch_2"], "memory_batches" => ["batch_2"]))
+    (; directory, table) = report_tables(sandbox, root, report)
+    memory = only(table("memory.csv"))
+    @test memory["fit_basis"] ==
+        "not measured: distinct stored-state counts of the completed members of memory_batches: 1; the fit needs at least two"
+    @test (memory["fit_points"], memory["fit_ncells"], memory["intercept_bytes"], memory["slope_bytes_per_state"]) == ("2", "10", "", "")
+    @test memory["total_memory_bytes"] == "32000000000"
+    @test (memory["limiting_x1_run"], parse(Float64, memory["limiting_need_bytes"]), memory["memory_limited_concurrency"]) == ("2", 1.5e9, "10")
+    @test memory["x1_runs_memory_not_measured"] == "1 3"
+    @test memory["limit_basis"] == "excludes X1 runs 1 3: memory not measured"
+    @test startswith(
+        read(joinpath(directory, "limited_batch.toml"), String),
+        "# Memory-limited concurrency 10 (memory.csv): excludes X1 runs 1 3: memory not measured\n",
+    )
+
+    # A memory batch of two completed cost probes, which store no states (they write
+    # cost.csv, not timing.csv): no state count, no fit. Their total memory, 32e9 B, is
+    # still recorded (plan Sec. 5: the limit is empty only without a completed member),
+    # so run 2's 1.5e9 B sets the limit, 10 as above; runs 1 and 3 excluded.
+    probes = map(("probe-r2", "probe-r3")) do label
+        merge(deepcopy(members[3]), Dict{String, Any}("label" => label))
+    end
+    synthetic_member(root, "batch_3", Dict("batch.toml" => Dict("failed" => false, "members" => collect(probes))))
+    merge!(report, Dict{String, Any}("batches" => ["batch_1", "batch_3"], "memory_batches" => ["batch_3"]))
+    (; directory, table) = report_tables(sandbox, root, report)
+    memory = only(table("memory.csv"))
+    @test memory["fit_basis"] ==
+        "not measured: distinct stored-state counts of the completed members of memory_batches: 0; the fit needs at least two"
+    @test (memory["fit_points"], memory["fit_ncells"], memory["intercept_bytes"], memory["slope_bytes_per_state"]) == ("0", "", "", "")
+    @test memory["total_memory_bytes"] == "32000000000"
+    @test (memory["limiting_x1_run"], parse(Float64, memory["limiting_need_bytes"]), memory["memory_limited_concurrency"]) == ("2", 1.5e9, "10")
+    @test memory["x1_runs_memory_not_measured"] == "1 3"
+    @test memory["limit_basis"] == "excludes X1 runs 1 3: memory not measured"
+    @test startswith(
+        read(joinpath(directory, "limited_batch.toml"), String),
+        "# Memory-limited concurrency 10 (memory.csv): excludes X1 runs 1 3: memory not measured\n",
+    )
 end
