@@ -17,13 +17,13 @@ function fixture_gas_constant(process::Mocca.Process, P::Real, T::Real)
 end
 
 """
-    fixture_balance_bound(process::Mocca.Process, result::Mocca.ProcessResult, R_M::Real) -> Real
+    fixture_balance_bound(process::Mocca.Process, result::SimulationSteps, R_M::Real) -> Real
 
 The bound B of plan Sec. 6 in mol: Mocca's nonlinear tolerance times the gas moles
 `P V_f / (R_M T)` of every cell of the bed, summed over the cells and the accepted steps
 of `result`. `R_M` is the gas constant in J mol⁻¹ K⁻¹.
 """
-function fixture_balance_bound(process::Mocca.Process, result::Mocca.ProcessResult, R_M::Real)
+function fixture_balance_bound(process::Mocca.Process, result::SimulationSteps, R_M::Real)
     V_f = process.parameters[BED][:FluidVolume]
     N_gas = sum(state -> sum(state[BED][:Pressure] .* V_f ./ (R_M .* state[BED][:Temperature])), result.states)
     # Mocca's DEFAULT_NONLINEAR_TOLERANCE: each step's gas balance converges to
@@ -32,7 +32,7 @@ function fixture_balance_bound(process::Mocca.Process, result::Mocca.ProcessResu
 end
 
 """
-    fixture_balance_errors(process::Mocca.Process, result::Mocca.ProcessResult, inflows::Tuple{Vararg{Symbol}}, outflows::Tuple{Vararg{Symbol}}) -> Vector
+    fixture_balance_errors(process::Mocca.Process, result::SimulationSteps, inflows::Tuple{Vararg{Symbol}}, outflows::Tuple{Vararg{Symbol}}) -> Vector
 
 Per component (CO2, N2), in mol: the change of the bed's inventory over `result`, from
 Mocca's `component_inventory`, minus the moles that entered through the devices
@@ -40,7 +40,7 @@ Mocca's `component_inventory`, minus the moles that entered through the devices
 Eqs. (62)-(64) over the device's whole record.
 """
 function fixture_balance_errors(
-        process::Mocca.Process, result::Mocca.ProcessResult,
+        process::Mocca.Process, result::SimulationSteps,
         inflows::Tuple{Vararg{Symbol}}, outflows::Tuple{Vararg{Symbol}},
     )
     bed, parameters = process.flowsheet[BED], process.parameters[BED]

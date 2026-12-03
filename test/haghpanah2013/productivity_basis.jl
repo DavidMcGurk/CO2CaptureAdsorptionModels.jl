@@ -10,8 +10,9 @@ using CO2CaptureAdsorptionModels
 using Test
 using TOML
 
-# smoke_run, smoke_run_checks and smoke_repository_files (tests S1-S2).
+# smoke_run, smoke_run_checks, smoke_repository_files (tests S1-S2) and smoke_session_config.
 @isdefined(smoke_run) || include("smoke.jl")
+@isdefined(call_sandbox) || include("../sandbox.jl")
 
 const CCAM = CO2CaptureAdsorptionModels
 
@@ -453,9 +454,9 @@ end
     end
 end
 
-@testset "PB17: the x2d config is refused for a missing, unknown or invalid key, row or reference entry, naming it [experiments rule; decision 9; x2d test list Sec. 7, questions 2 and 3]" begin
+@testset "PB17: the x2d config is refused for a missing, unknown or invalid key, row or reference entry, naming it [experiments rule; decision 9; x2d test list Sec. 7, questions 2 and 3; A2b W7]" begin
     sandbox = pb_script_sandbox()
-    settings(config::AbstractDict) = Base.invokelatest(getfield(sandbox, :x2d_settings), config, ROOT)
+    settings(config::AbstractDict) = call_sandbox(sandbox, :x2d_settings, config, ROOT)
 
     # A copy of the reference file under mktempdir() with synthetic entries added; the
     # real file is only read.
@@ -491,7 +492,7 @@ end
         pb_test_refused(() -> settings(config), [key])
     end
     tables = sort!([key for (key, value) in base if value isa AbstractDict && !isempty(value)])
-    @test tables == ["bound", "case", "numerics", "rounding"]
+    @test tables == ["bound", "case", "execution", "numerics", "rounding"]
     @testset "missing key [$table] $key" for table in tables, key in sort!(collect(keys(base[table])))
         config = deepcopy(base)
         delete!(config[table], key)
@@ -548,12 +549,36 @@ end
         pb_test_refused(() -> settings(duplicated), ["2000.0"])
         pb_test_refused(() -> settings(changed("bound", "readings", ["bed", "particle"])), ["particle"])
     end
+
+    # A missing [execution] table or key, and an unknown key in it, are covered by the
+    # loops above; here its thread counts (A2b W7).
+    @testset "invalid [execution]" begin
+        pb_test_refused(() -> settings(merge(base, Dict{String, Any}("execution" => 1))), ["execution"])
+        pb_test_refused(() -> settings(changed("execution", "julia_threads", 0)), ["julia_threads", "0"])
+        pb_test_refused(() -> settings(changed("execution", "julia_threads", 2.0)), ["julia_threads", "2.0"])
+        pb_test_refused(() -> settings(changed("execution", "blas_threads", -1)), ["blas_threads", "-1"])
+        pb_test_refused(() -> settings(changed("execution", "blas_threads", true)), ["blas_threads", "true"])
+    end
+
+    @testset "julia_threads other than this process's is refused by main, naming both, before any run directory [A2b W7]" begin
+        n = Threads.nthreads()
+        config = TOML.parsefile(PB_SMOKE_CONFIG)
+        config["execution"]["julia_threads"] = n + 1
+        path = joinpath(mktempdir(), basename(PB_SMOKE_CONFIG))
+        open(io -> TOML.print(io, config), path, "w")
+        root = mktempdir()
+        run_main(config_path::AbstractString) = withenv("RESULTS_ROOT" => root) do
+            call_sandbox(sandbox, :main, config_path)
+        end
+        pb_test_refused(() -> run_main(path), [string(n + 1), string(n)])
+        @test isempty(readdir(root))
+    end
 end
 
 @testset "PB18: the full x2d config passes every check, with the five rows and the T_min grid of questions 2 and 4 [x2d test list Sec. 7]" begin
     sandbox = pb_script_sandbox()
     config = TOML.parsefile(PB_CONFIG)
-    settings = Base.invokelatest(getfield(sandbox, :x2d_settings), config, ROOT)
+    settings = call_sandbox(sandbox, :x2d_settings, config, ROOT)
     @test config["case"]["reference_file"] == "test/reference/haghpanah2013.toml"
     # 0.02, 0.03, 0.05, 0.07 and 0.1 bar, in Pa.
     @test [row.P_L for row in settings.rows] == [2.0e3, 3.0e3, 5.0e3, 7.0e3, 1.0e4]
@@ -569,10 +594,12 @@ end
 end
 
 @testset "PB19-PB21: x2d experiment smoke run and the interval of T* [experiments rule; derivation Secs. 4.6, 5; x2d test list question 5]" begin
-    config = TOML.parsefile(PB_SMOKE_CONFIG)
+    # A copy of the smoke config with this session's julia_threads (smoke.jl).
+    session_config = smoke_session_config(PB_SMOKE_CONFIG)
+    config = TOML.parsefile(session_config)
     root = mktempdir()
     before = smoke_repository_files(ROOT)
-    directory = smoke_run(PB_SCRIPT, PB_SMOKE_CONFIG, root)
+    directory = smoke_run(PB_SCRIPT, session_config, root)
 
     entries = Dict(entry.id => entry for entry in load_reference(joinpath(ROOT, config["case"]["reference_file"])))
     bound, numerics, rounding = config["bound"], config["numerics"], config["rounding"]
@@ -588,7 +615,7 @@ end
     )
 
     @testset "PB19: run directory, n_max grid and summary match the reference entries and direct calls [experiments rule; smoke]" begin
-        smoke_run_checks(directory, root, PB_SMOKE_CONFIG)
+        smoke_run_checks(directory, root, session_config)
         @test smoke_repository_files(ROOT) == before
         @test isfile(joinpath(directory, "n_max_grid.csv"))
         @test isfile(summary_path)
