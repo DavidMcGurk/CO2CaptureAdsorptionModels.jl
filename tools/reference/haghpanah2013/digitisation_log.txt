@@ -68,9 +68,44 @@ Figure 4c, UDS curve: 38 dots clear of the bundle, 16.1 px apart; each dot lies 
    Figure 4c, UDS, tau = 4000: y = 0.14793 +/- 0.00020; the N = 2000 reference reads 0.14924
    Figure 4c, UDS, tau = 4200: y = 0.14920 +/- 0.00017; the N = 2000 reference reads 0.14987
 Figure 8a, T/T0: 0.00124 in Z per px, 0.000124 per px; intermediate ticks within 0.40 px
+   Figure 8a, pressurisation, Z = 0.01: not read, hidden or partly hidden behind the evacuation curve, near the feed end
+   Figure 8a, pressurisation, Z = 0.025: read; column centres within 0.36 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.44 and 0.45 px/px (limit on the difference 0.25)
+   Figure 8a, pressurisation, Z = 0.10: read from the covering evacuation curve, 0.99672 +/- 0.00104 (line widths 3.5 px and 5.0 px)
+   Figure 8a, pressurisation, Z = 0.40: read from the covering blowdown curve, 1.00594 +/- 0.00103 (line widths 5.0 px and 5.0 px)
+   Figure 8a, pressurisation, Z = 0.80: read from the covering adsorption curve, 1.00664 +/- 0.00094 (line widths 4.0 px and 5.0 px)
+   Figure 8a, pressurisation, Z = 0.98: read from the covering adsorption curve, 1.00604 +/- 0.00094 (line widths 4.0 px and 5.0 px)
+   Figure 8a, adsorption, Z = 0.01: not read; column centres within 0.85 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 3.47 and 2.96 px/px (limit on the difference 0.25)
+   Figure 8a, adsorption, Z = 0.025: read; column centres within 0.23 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.80 and 0.74 px/px (limit on the difference 0.25)
+   Figure 8a, blowdown, Z = 0.01: read; column centres within 0.55 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 2.49 and 2.37 px/px (limit on the difference 0.25)
+   Figure 8a, blowdown, Z = 0.025: read; column centres within 0.20 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.81 and 0.86 px/px (limit on the difference 0.25)
+   Figure 8a, evacuation, Z = 0.01: not read; column centres within 0.73 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 2.30 and 1.90 px/px (limit on the difference 0.25)
+   Figure 8a, evacuation, Z = 0.025: read; column centres within 0.31 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.94 and 0.92 px/px (limit on the difference 0.25)
 Figure 8b, q_CO2/q_s,0: 0.00124 in Z per px, 0.000124 per px; intermediate ticks within 0.40 px
+   Figure 8b, pressurisation, Z = 0.01: not read; column centres within 0.85 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 3.47 and 2.97 px/px (limit on the difference 0.25)
+   Figure 8b, pressurisation, Z = 0.025: read; column centres within 0.36 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 2.56 and 2.69 px/px (limit on the difference 0.25)
+   Figure 8b, pressurisation, Z = 0.20: read from the covering evacuation curve, 0.53868 +/- 0.00117 (line widths 5.5 px and 5.0 px)
+   Figure 8b, pressurisation, Z = 0.60: read from the covering blowdown curve, 0.52977 +/- 0.00104 (line widths 5.0 px and 5.0 px)
+   Figure 8b, pressurisation, Z = 0.80: read from the covering adsorption curve, 0.52931 +/- 0.00095 (line widths 4.0 px and 5.0 px)
+   Figure 8b, pressurisation, Z = 0.98: read from the covering adsorption curve, 0.52926 +/- 0.00101 (line widths 5.0 px and 5.0 px)
+   Figure 8b, adsorption, Z = 0.01: not read; column centres within 1.79 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 3.89 and 3.78 px/px (limit on the difference 0.25)
+   Figure 8b, adsorption, Z = 0.025: read; column centres within 0.24 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 2.07 and 1.90 px/px (limit on the difference 0.25)
+   Figure 8b, blowdown, Z = 0.01: not read; column centres within 1.11 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 4.73 and 4.09 px/px (limit on the difference 0.25)
+   Figure 8b, blowdown, Z = 0.025: read; column centres within 0.40 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 1.70 and 1.65 px/px (limit on the difference 0.25)
+   Figure 8b, evacuation, Z = 0.01: not read; column centres within 1.02 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 3.94 and 3.24 px/px (limit on the difference 0.25)
+   Figure 8b, evacuation, Z = 0.025: read; column centres within 0.42 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 1.67 and 1.56 px/px (limit on the difference 0.25)
    check, q_CO2/q_s,0 at the feed end after adsorption: read 0.5860 at Z = 0.004; Eq. (37) at the feed state (1 bar, y = 0.15, T0) gives 0.5880
 Figure 8c, y_CO2: 0.00124 in Z per px, 0.001550 per px; intermediate ticks within 0.70 px
+   Figure 8c, pressurisation, Z = 0.01: read; column centres within 0.40 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.30 and 0.25 px/px (limit on the difference 0.25)
+   Figure 8c, pressurisation, Z = 0.025: read; column centres within 0.34 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.19 and 0.15 px/px (limit on the difference 0.25)
+   Figure 8c, pressurisation, Z = 0.60: read from the covering adsorption curve, 0.09845 +/- 0.01253 (line widths 5.0 px and 5.0 px)
+   Figure 8c, pressurisation, Z = 0.80: read from the covering adsorption curve, 0.09612 +/- 0.01172 (line widths 4.0 px and 5.0 px)
+   Figure 8c, pressurisation, Z = 0.98: read from the covering adsorption curve, 0.09457 +/- 0.01163 (line widths 4.0 px and 5.0 px)
+   Figure 8c, adsorption, Z = 0.01: read; column centres within 0.00 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.00 and 0.00 px/px (limit on the difference 0.25)
+   Figure 8c, adsorption, Z = 0.025: read; column centres within 0.00 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.00 and 0.00 px/px (limit on the difference 0.25)
+   Figure 8c, blowdown, Z = 0.01: read; column centres within 0.00 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.00 and 0.06 px/px (limit on the difference 0.25)
+   Figure 8c, blowdown, Z = 0.025: read; column centres within 0.23 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.20 and 0.13 px/px (limit on the difference 0.25)
+   Figure 8c, evacuation, Z = 0.01: read; column centres within 0.00 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.00 and 0.00 px/px (limit on the difference 0.25)
+   Figure 8c, evacuation, Z = 0.025: read; column centres within 0.24 px of the line fitted within 3 px (limit 1.0), slopes within 3 and 8 px 0.07 and 0.04 px/px (limit on the difference 0.25)
    check, y_CO2 at the feed end after adsorption (expected the feed value 0.15): read 0.1496 at Z = 0.004
 Figure 9a: left frame at col 133.553 (recovery) / 133.553 (purity), right frame at col 978.783 / 978.783
    recovery: 38 frame line at row 16.867, 32 tick marks at row 254.452; purity: 89.0 tick marks at row 307.287, 87.0 frame line at row 545.017
@@ -153,4 +188,4 @@ Figure 12, leftmost marker of each series:
       footprint 78 px: 0 px of another colour, 0 px of the VSA dots
       productivity 0.4947 +/- 0.0108 mol/(m3 s); check, energy read 148.21 kWh/t, Table 6 148.96: -0.75 kWh/t = -0.71 px
       check, productivity against V8's printed 0.49: +0.0047 mol/(m3 s) = +0.86 px = +0.43 tolerances
-182 readings; 11 sample points of Figure 8 hidden behind another curve; 3 markers of Figure 9a covered by another series
+212 readings; 12 sample points of Figure 8 hidden behind another curve, 11 of them read from the covering curve; 3 markers of Figure 9a covered by another series

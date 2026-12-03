@@ -13,7 +13,9 @@ original, and a log. build_reference_draft.py turns the readings into the refere
 Each axis is calibrated from the two frame lines whose values the tick labels give; the
 other tick marks are then read back as a check. A reading is the centre of the drawn line.
 Its tolerance is two pixels in the value plus the local slope times two pixels in the
-abscissa, fixed before any comparison with a model.
+abscissa, fixed before any comparison with a model. A sample point of Figure 8 that another
+curve hides is read as the value of the covering curve, with the half widths of both lines
+added to its tolerance; near the feed end it is not read.
 """
 
 import csv
@@ -243,8 +245,10 @@ def figure4(image: Image.Image, out_dir: Path, report: Report) -> None:
     level_at("T/T0", 6000.0, "after the heat front, expected 1", check=True)
     level_at("y_CO2", 1500.0, "plateau between the two fronts")
     level_at("y_CO2", 2500.0, "plateau between the two fronts")
+    level_at("y_CO2", 6000.0, "after the heat front")
     level_at("T/T0", 1500.0, "plateau between the two fronts")
     level_at("T/T0", 2500.0, "plateau between the two fronts")
+    level_at("T/T0", 6000.0, "after the heat front")
     level_at("v/v0", 250.0, "before the CO2 front")
     level_at("v/v0", 1500.0, "plateau between the two fronts")
     level_at("v/v0", 2500.0, "plateau between the two fronts")
@@ -387,6 +391,16 @@ def figure4(image: Image.Image, out_dir: Path, report: Report) -> None:
 
 STEPS = {"red": "pressurisation", "blue": "adsorption", "green": "blowdown", "black": "evacuation"}
 Z_SAMPLES = (0.05, 0.10, 0.20, 0.30, 0.40, 0.60, 0.80, 0.98)
+# Near the feed end the profiles are steep and bend sharply. There a point is read only
+# where the curve is straight within the 3 px reading window and the slope fitted within
+# 8 px, which sets the tolerance, is the local one; a hidden point there is not read.
+Z_NEAR_INLET = (0.01, 0.025)
+STRAIGHT_PX = 1.0  # largest distance of a column centre from the line fitted within 3 px
+SLOPE_AGREEMENT = 0.25  # px/px, between the slopes fitted within 3 px and within 8 px
+
+
+def z_label(z: float) -> str:
+    return f"{z:.2f}" if round(z, 2) == z else f"{z:.3f}"
 
 
 def figure8(image: Image.Image, out_dir: Path, report: Report) -> list[dict[str, str]]:
@@ -428,9 +442,22 @@ def figure8(image: Image.Image, out_dir: Path, report: Report) -> list[dict[str,
             cols, centre, extent = column_centres(components(cand, 25))
             curves[colour] = (cols, centre, extent, float(np.median(extent)))
 
+        def line_at(cols: np.ndarray, centre: np.ndarray, c: float) -> tuple[np.ndarray, float, float]:
+            """The line fitted within 3 px of column c, its row at c, and the slope within 8 px in value per Z."""
+            fit = np.polyfit(cols[np.abs(cols - c) <= 3], centre[np.abs(cols - c) <= 3], 1)
+            wide = np.abs(cols - c) <= 8
+            return fit, float(np.polyval(fit, c)), abs(np.polyfit(ax.x(cols[wide].astype(float)), ax.y(centre[wide]), 1)[0])
+
+        def v6_reading(step: str, z: float, value: float, atol: float, basis: str, note: str = "") -> None:
+            report.readings.append(Reading(
+                id=f"v6-{panel}-{step[:5]}-z{z_label(z)}", target="V6", source=f"Figure 8{panel}, p. 4258",
+                quantity=f"{quantity} at the end of the {step} step",
+                conditions=f"base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = {z_label(z)}",
+                value=value, unit="1", atol=atol, basis=basis, note=note))
+
         for colour, step in STEPS.items():
             cols, centre, extent, thickness = curves[colour]
-            for z in Z_SAMPLES:
+            for z in sorted(Z_SAMPLES + Z_NEAR_INLET):
                 c = ax.col(z)
                 near = np.abs(cols - c) <= 3
                 whole = near & (extent >= 0.75 * thickness)
@@ -440,21 +467,43 @@ def figure8(image: Image.Image, out_dir: Path, report: Report) -> list[dict[str,
                     last = float(centre[seen][np.argmin(np.abs(cols[seen] - c))])
                     cover_rows = {other: float(np.interp(c, curves[other][0], curves[other][1])) for other in STEPS if other != colour}
                     nearest = min(cover_rows, key=lambda o: abs(cover_rows[o] - last))
-                    hidden_rows.append({"panel": f"8{panel}", "quantity": quantity, "step": step, "Z": f"{z:.2f}",
+                    hidden_rows.append({"panel": f"8{panel}", "quantity": quantity, "step": step, "Z": z_label(z),
                                         "status": "hidden or partly hidden", "behind": STEPS[nearest],
                                         "value_of_covering_curve": f"{ax.y(cover_rows[nearest]):.4f}"})
+                    cover_cols, cover_centre, cover_extent, cover_thickness = curves[nearest]
+                    cover_near = np.abs(cover_cols - c) <= 3
+                    if z in Z_NEAR_INLET or (cover_near & (cover_extent >= 0.75 * cover_thickness)).sum() < 5:
+                        report.say(f"   Figure 8{panel}, {step}, Z = {z_label(z)}: not read, hidden or partly hidden behind the {STEPS[nearest]} curve"
+                                   + (", near the feed end" if z in Z_NEAR_INLET else ", which is not seen whole there either"))
+                        continue
+                    # The hidden line can lie anywhere under the covering one or show at its edge,
+                    # so its centre is within half the sum of the two widths of the covering centre;
+                    # 1 px more for the blended edge pixels that the colour masks leave out.
+                    _, row, slope = line_at(cover_cols, cover_centre, c)
+                    widths = float(np.median(cover_extent[cover_near])) + thickness
+                    half_widths = widths / 2 + 1
+                    atol = 2 * ax.y_per_px + slope * 2 * ax.x_per_px + half_widths * ax.y_per_px
+                    v6_reading(step, z, float(ax.y(row)), atol,
+                               f"digitisation: 2 px in the value ({2 * ax.y_per_px:.5f}) plus slope times 2 px in Z, on the {STEPS[nearest]} curve, "
+                               f"plus half the two line widths and 1 px for their blended edges ({half_widths:.1f} px, {half_widths * ax.y_per_px:.5f})",
+                               f"read from the covering curve: the {step} curve is hidden or partly hidden behind the {STEPS[nearest]} curve here, "
+                               f"so the value is that of the {STEPS[nearest]} curve and the tolerance adds the half widths of both lines")
+                    report.say(f"   Figure 8{panel}, {step}, Z = {z_label(z)}: read from the covering {STEPS[nearest]} curve, {ax.y(row):.5f} +/- {atol:.5f} "
+                               f"(line widths {widths - thickness:.1f} px and {thickness:.1f} px)")
+                    mark(draw, c, row, 6, (255, 140, 0))
                     continue
-                fit = np.polyfit(cols[near], centre[near], 1)
-                row = float(np.polyval(fit, c))
-                wide = np.abs(cols - c) <= 8
-                slope = abs(np.polyfit(ax.x(cols[wide].astype(float)), ax.y(centre[wide]), 1)[0])
+                fit, row, slope = line_at(cols, centre, c)
+                if z in Z_NEAR_INLET:
+                    straight = float(np.abs(centre[near] - np.polyval(fit, cols[near])).max())
+                    slope_near, slope_wide = abs(fit[0]), slope * ax.x_per_px / ax.y_per_px
+                    resolved = straight <= STRAIGHT_PX and abs(slope_near - slope_wide) <= SLOPE_AGREEMENT
+                    report.say(f"   Figure 8{panel}, {step}, Z = {z_label(z)}: {'read' if resolved else 'not read'}; column centres within {straight:.2f} px "
+                               f"of the line fitted within 3 px (limit {STRAIGHT_PX}), slopes within 3 and 8 px {slope_near:.2f} and {slope_wide:.2f} px/px "
+                               f"(limit on the difference {SLOPE_AGREEMENT})")
+                    if not resolved:
+                        continue
                 atol = 2 * ax.y_per_px + slope * 2 * ax.x_per_px
-                report.readings.append(Reading(
-                    id=f"v6-{panel}-{step[:5]}-z{z:.2f}", target="V6", source=f"Figure 8{panel}, p. 4258",
-                    quantity=f"{quantity} at the end of the {step} step",
-                    conditions=f"base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = {z:.2f}",
-                    value=float(ax.y(row)), unit="1", atol=atol,
-                    basis=f"digitisation: 2 px in the value ({2 * ax.y_per_px:.5f}) plus slope times 2 px in Z"))
+                v6_reading(step, z, float(ax.y(row)), atol, f"digitisation: 2 px in the value ({2 * ax.y_per_px:.5f}) plus slope times 2 px in Z")
                 mark(draw, c, row, 6, magenta)
 
         if panel == "c":
@@ -511,7 +560,8 @@ def main(pdf: str, out: str) -> None:
         hidden_12 = figure12(images["figure12"], out_dir, report)
     if hidden_12:
         raise SystemExit(f"Figure 12: a minimum-energy marker is covered by another series: {hidden_12}")
-    report.say(f"{len(report.readings)} readings; {len(hidden)} sample points of Figure 8 hidden behind another curve; "
+    covering = sum(x.note.startswith("read from the covering curve") for x in report.readings)
+    report.say(f"{len(report.readings)} readings; {len(hidden)} sample points of Figure 8 hidden behind another curve, {covering} of them read from the covering curve; "
                f"{len(hidden_9a)} markers of Figure 9a covered by another series")
     write_outputs(report, hidden, hidden_9a, out_dir)
 
