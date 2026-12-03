@@ -9,7 +9,7 @@
 #      for printed values, reading error for digitised ones. None allows for a model
 #      whose discretisation and time integration differ from the source (deviations
 #      D003, D004).
-#   2. 26 of the 38 V2 entries come from the close-ups in Figure 4b and 4c, where the
+#   2. 26 of the 40 V2 entries come from the close-ups in Figure 4b and 4c, where the
 #      N = 2000 curve is read from a bundle of curves. The 15 V9 entries are the UDS curve
 #      (N = 200) of the same panels, the paper's result for the scheme of deviation D003.
 #   3. The 14 V7 purity and recovery entries are lower bounds, marked bound = "lower"
@@ -18,8 +18,12 @@
 #      the v2-tau-y entries give the same fronts at fixed levels.
 #   5. All targets except V1 depend on the heat of adsorption (M1). V8 also needs M5 to M7;
 #      V11 needs M6 (the adsorbent volume in Eq. 71).
-#   6. 11 points of the pressurisation curves in Figure 8 are hidden behind other curves
-#      and have no entry. The UDS curve has no entry where the other curves cover it.
+#   6. 12 points of the pressurisation curves in Figure 8 are hidden behind other curves.
+#      11 are read from the covering curve, with the half widths of both lines and 1 px
+#      for blended edges added to the tolerance (each says so in its note). Hidden points without
+#      an entry: 1. Near the feed end (Z = 0.01, 0.025) a curve is read only where
+#      the image resolves it; the points not read, and why, are in digitisation_log.txt.
+#      The UDS curve has no entry where the other curves cover it.
 #   7. V2 and V9 times are the figure's dimensionless time (unit 1); V3 and V4 are in
 #      seconds. The two are numerically equal for this case (spec A3).
 #   8. The 29 V10 entries are the UDS and WENO markers of Figure 9a, for the V5 base case
@@ -183,6 +187,18 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in y_CO2 (0.0016)"
 
 [[reference]]
+id = "v2-y-tau6000"
+quantity = "y_CO2 at the column exit, after the heat front"
+conditions = "V2: breakthrough, WENO, N = 2000; tau = 6000"
+value = 0.1497
+unit = "1"
+rtol = 0.0
+atol = 0.0016
+source = "Figure 4a, p. 4256"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in y_CO2 (0.0016)"
+
+[[reference]]
 id = "v2-T-tau1500"
 quantity = "T/T0 at the column exit, plateau between the two fronts"
 conditions = "V2: breakthrough, WENO, N = 2000; tau = 1500"
@@ -199,6 +215,18 @@ id = "v2-T-tau2500"
 quantity = "T/T0 at the column exit, plateau between the two fronts"
 conditions = "V2: breakthrough, WENO, N = 2000; tau = 2500"
 value = 1.2044
+unit = "1"
+rtol = 0.0
+atol = 0.0059
+source = "Figure 4a, p. 4256"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in T/T0 (0.0059)"
+
+[[reference]]
+id = "v2-T-tau6000"
+quantity = "T/T0 at the column exit, after the heat front"
+conditions = "V2: breakthrough, WENO, N = 2000; tau = 6000"
+value = 1.0
 unit = "1"
 rtol = 0.0
 atol = 0.0059
@@ -703,6 +731,18 @@ tolerance_basis = "rounding of the printed value: half the last printed digit"
 # ---- V6 ----------------------------------------------------------------------
 
 [[reference]]
+id = "v6-a-press-z0.025"
+quantity = "T/T0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.99063
+unit = "1"
+rtol = 0.0
+atol = 0.00036
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-a-press-z0.05"
 quantity = "T/T0 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -713,6 +753,19 @@ atol = 0.00045
 source = "Figure 8a, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-a-press-z0.10"
+quantity = "T/T0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.10"
+value = 0.9967
+unit = "1"
+rtol = 0.0
+atol = 0.001
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the evacuation curve, plus half the two line widths and 1 px for their blended edges (5.2 px, 0.00065)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the evacuation curve here, so the value is that of the evacuation curve and the tolerance adds the half widths of both lines
 
 [[reference]]
 id = "v6-a-press-z0.20"
@@ -739,6 +792,19 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-a-press-z0.40"
+quantity = "T/T0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.40"
+value = 1.0059
+unit = "1"
+rtol = 0.0
+atol = 0.001
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the blowdown curve, plus half the two line widths and 1 px for their blended edges (6.0 px, 0.00074)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the blowdown curve here, so the value is that of the blowdown curve and the tolerance adds the half widths of both lines
+
+[[reference]]
 id = "v6-a-press-z0.60"
 quantity = "T/T0 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.60"
@@ -746,6 +812,44 @@ value = 1.00633
 unit = "1"
 rtol = 0.0
 atol = 0.00025
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-a-press-z0.80"
+quantity = "T/T0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.80"
+value = 1.00664
+unit = "1"
+rtol = 0.0
+atol = 0.00094
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (5.5 px, 0.00068)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-a-press-z0.98"
+quantity = "T/T0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.98"
+value = 1.00604
+unit = "1"
+rtol = 0.0
+atol = 0.00094
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (5.5 px, 0.00068)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-a-adsor-z0.025"
+quantity = "T/T0 at the end of the adsorption step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 1.00644
+unit = "1"
+rtol = 0.0
+atol = 0.00043
 source = "Figure 8a, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
@@ -847,6 +951,30 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-a-blowd-z0.01"
+quantity = "T/T0 at the end of the blowdown step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.01"
+value = 1.00161
+unit = "1"
+rtol = 0.0
+atol = 0.00084
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-a-blowd-z0.025"
+quantity = "T/T0 at the end of the blowdown step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 1.00342
+unit = "1"
+rtol = 0.0
+atol = 0.00046
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-a-blowd-z0.05"
 quantity = "T/T0 at the end of the blowdown step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -938,6 +1066,18 @@ value = 1.00335
 unit = "1"
 rtol = 0.0
 atol = 0.00026
+source = "Figure 8a, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-a-evacu-z0.025"
+quantity = "T/T0 at the end of the evacuation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.99136
+unit = "1"
+rtol = 0.0
+atol = 0.00048
 source = "Figure 8a, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
@@ -1039,6 +1179,18 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-b-press-z0.025"
+quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.55248
+unit = "1"
+rtol = 0.0
+atol = 0.00092
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-b-press-z0.05"
 quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -1063,6 +1215,19 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-b-press-z0.20"
+quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.20"
+value = 0.5387
+unit = "1"
+rtol = 0.0
+atol = 0.0012
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the evacuation curve, plus half the two line widths and 1 px for their blended edges (6.2 px, 0.00078)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the evacuation curve here, so the value is that of the evacuation curve and the tolerance adds the half widths of both lines
+
+[[reference]]
 id = "v6-b-press-z0.30"
 quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.30"
@@ -1082,6 +1247,57 @@ value = 0.53314
 unit = "1"
 rtol = 0.0
 atol = 0.0003
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-b-press-z0.60"
+quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.60"
+value = 0.5298
+unit = "1"
+rtol = 0.0
+atol = 0.001
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the blowdown curve, plus half the two line widths and 1 px for their blended edges (6.0 px, 0.00074)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the blowdown curve here, so the value is that of the blowdown curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-b-press-z0.80"
+quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.80"
+value = 0.52931
+unit = "1"
+rtol = 0.0
+atol = 0.00095
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (5.5 px, 0.00068)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-b-press-z0.98"
+quantity = "q_CO2/q_s,0 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.98"
+value = 0.5293
+unit = "1"
+rtol = 0.0
+atol = 0.001
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (6.0 px, 0.00074)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-b-adsor-z0.025"
+quantity = "q_CO2/q_s,0 at the end of the adsorption step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.57941
+unit = "1"
+rtol = 0.0
+atol = 0.00072
 source = "Figure 8b, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
@@ -1183,6 +1399,18 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-b-blowd-z0.025"
+quantity = "q_CO2/q_s,0 at the end of the blowdown step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.5761
+unit = "1"
+rtol = 0.0
+atol = 0.00066
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-b-blowd-z0.05"
 quantity = "q_CO2/q_s,0 at the end of the blowdown step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -1274,6 +1502,18 @@ value = 0.52745
 unit = "1"
 rtol = 0.0
 atol = 0.00025
+source = "Figure 8b, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-b-evacu-z0.025"
+quantity = "q_CO2/q_s,0 at the end of the evacuation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.55596
+unit = "1"
+rtol = 0.0
+atol = 0.00064
 source = "Figure 8b, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
@@ -1375,6 +1615,30 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00025) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-c-press-z0.01"
+quantity = "y_CO2 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.01"
+value = 0.0975
+unit = "1"
+rtol = 0.0
+atol = 0.0039
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-press-z0.025"
+quantity = "y_CO2 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.0935
+unit = "1"
+rtol = 0.0
+atol = 0.0036
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-c-press-z0.05"
 quantity = "y_CO2 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -1427,6 +1691,69 @@ id = "v6-c-press-z0.40"
 quantity = "y_CO2 at the end of the pressurisation step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.40"
 value = 0.0984
+unit = "1"
+rtol = 0.0
+atol = 0.0031
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-press-z0.60"
+quantity = "y_CO2 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.60"
+value = 0.098
+unit = "1"
+rtol = 0.0
+atol = 0.013
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (6.0 px, 0.00930)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-c-press-z0.80"
+quantity = "y_CO2 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.80"
+value = 0.096
+unit = "1"
+rtol = 0.0
+atol = 0.012
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (5.5 px, 0.00853)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-c-press-z0.98"
+quantity = "y_CO2 at the end of the pressurisation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.98"
+value = 0.095
+unit = "1"
+rtol = 0.0
+atol = 0.012
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z, on the adsorption curve, plus half the two line widths and 1 px for their blended edges (5.5 px, 0.00853)"
+# read from the covering curve: the pressurisation curve is hidden or partly hidden behind the adsorption curve here, so the value is that of the adsorption curve and the tolerance adds the half widths of both lines
+
+[[reference]]
+id = "v6-c-adsor-z0.01"
+quantity = "y_CO2 at the end of the adsorption step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.01"
+value = 0.1496
+unit = "1"
+rtol = 0.0
+atol = 0.0031
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-adsor-z0.025"
+quantity = "y_CO2 at the end of the adsorption step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.1496
 unit = "1"
 rtol = 0.0
 atol = 0.0031
@@ -1531,6 +1858,30 @@ obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
 
 [[reference]]
+id = "v6-c-blowd-z0.01"
+quantity = "y_CO2 at the end of the blowdown step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.01"
+value = 0.6899
+unit = "1"
+rtol = 0.0
+atol = 0.0033
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-blowd-z0.025"
+quantity = "y_CO2 at the end of the blowdown step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.6882
+unit = "1"
+rtol = 0.0
+atol = 0.0035
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
 id = "v6-c-blowd-z0.05"
 quantity = "y_CO2 at the end of the blowdown step"
 conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.05"
@@ -1622,6 +1973,30 @@ value = 0.4349
 unit = "1"
 rtol = 0.0
 atol = 0.0031
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-evacu-z0.01"
+quantity = "y_CO2 at the end of the evacuation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.01"
+value = 0.945
+unit = "1"
+rtol = 0.0
+atol = 0.0031
+source = "Figure 8c, p. 4258"
+obtained = "digitised"
+tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
+
+[[reference]]
+id = "v6-c-evacu-z0.025"
+quantity = "y_CO2 at the end of the evacuation step"
+conditions = "V6: base case at cyclic steady state (n_cycle = 500), WENO, N = 1000; Z = 0.025"
+value = 0.9444
+unit = "1"
+rtol = 0.0
+atol = 0.0032
 source = "Figure 8c, p. 4258"
 obtained = "digitised"
 tolerance_basis = "digitisation: 2 px in the value (0.00310) plus slope times 2 px in Z"
