@@ -1,6 +1,6 @@
 """Draft test/reference/<bibkey>.toml from a spec's validation targets.
 
-    python build_reference_draft.py <docs/specs/<bibkey>.md> <readings.csv> <hidden.csv>... <output.toml>
+    python build_reference_draft.py [--new-only <reference.toml>] <docs/specs/<bibkey>.md> <readings.csv> <hidden.csv>... <output.toml>
 
 The bibkey is the spec's file name: haghpanah2013 or ward2022. Printed targets
 (haghpanah2013 V3, V4, V5, V7, V8) are entered here and each printed number is checked to
@@ -9,6 +9,9 @@ targets come from readings.csv, written by digitise_<bibkey>.py; each hidden.csv
 the points of one figure that another curve covers, and is only counted. Entries this
 project cannot test carry `excluded` with the reason (test/reference/README.md). Values
 are converted to SI with exact decimal arithmetic.
+
+With --new-only, only the entries whose id is not in the given reference file are written,
+under a short header, for the maintainer to review and add to that file.
 """
 
 import csv
@@ -107,8 +110,12 @@ HEADER = """\
 #      the v2-tau-y entries give the same fronts at fixed levels.
 #   5. All targets except V1 depend on the heat of adsorption (M1). V8 also needs M5 to M7;
 #      V11 needs M6 (the adsorbent volume in Eq. 71).
-#   6. {n_hidden} points of the pressurisation curves in Figure 8 are hidden behind other curves
-#      and have no entry. The UDS curve has no entry where the other curves cover it.
+#   6. {n_hidden} points of the pressurisation curves in Figure 8 are hidden behind other curves.
+#      {n_covering} are read from the covering curve, with the half widths of both lines and 1 px
+#      for blended edges added to the tolerance (each says so in its note). Hidden points without
+#      an entry: {n_hidden_unread}. Near the feed end (Z = 0.01, 0.025) a curve is read only where
+#      the image resolves it; the points not read, and why, are in digitisation_log.txt.
+#      The UDS curve has no entry where the other curves cover it.
 #   7. V2 and V9 times are the figure's dimensionless time (unit 1); V3 and V4 are in
 #      seconds. The two are numerically equal for this case (spec A3).
 #   8. The {n_v10} V10 entries are the UDS and WENO markers of Figure 9a, for the V5 base case
@@ -165,8 +172,9 @@ def number(value: Decimal) -> Decimal:
     return value.quantize(Decimal("0.1")) if value == value.to_integral() else Decimal(format(value, "f"))
 
 
-def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: str) -> None:
+def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: str, known_path: str = "") -> None:
     bibkey = Path(spec_path).stem
+    known = {e["id"] for e in tomllib.loads(Path(known_path).read_text(encoding="utf-8"))["reference"]} if known_path else set()
     if bibkey not in EXCLUDED:
         raise SystemExit(f"unknown bibkey {bibkey!r}: expected one of {', '.join(EXCLUDED)}")
     excluded = EXCLUDED[bibkey]
@@ -174,6 +182,7 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
     spec_lines = Path(spec_path).read_text(encoding="utf-8").splitlines()
     by_target: dict[str, list[list[str]]] = {}
     sources: list[tuple[str, str]] = []
+    n_covering = 0
 
     for p in printed:
         rows = [line for line in spec_lines if line.startswith(p.spec_row) and "DM " in line]
@@ -187,7 +196,8 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
         }
         if not p.bound:
             del fields["bound"]
-        by_target.setdefault(p.target, []).append(entry(fields, p.note, excluded.get(p.id, "")))
+        if p.id not in known:
+            by_target.setdefault(p.target, []).append(entry(fields, p.note, excluded.get(p.id, "")))
 
     with open(readings_path, newline="", encoding="utf-8") as fh:
         for r in csv.DictReader(fh):
@@ -197,8 +207,10 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
                 "atol": number(Decimal(r["atol"])), "source": r["source"], "obtained": "digitised",
                 "tolerance_basis": r["tolerance_basis"],
             }
-            by_target.setdefault(r["target"], []).append(entry(fields, r["note"], excluded.get(r["id"], "")))
+            if r["id"] not in known:
+                by_target.setdefault(r["target"], []).append(entry(fields, r["note"], excluded.get(r["id"], "")))
             sources.append((r["target"], r["source"]))
+            n_covering += r["note"].startswith("read from the covering curve")
 
     n_hidden = {}
     for hidden_path in hidden_paths:
@@ -212,9 +224,13 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
             raise SystemExit(f"the spec does not have exactly one row for {target}")
         if "DM " not in rows[0] or (bibkey == "haghpanah2013" and target == "V2" and "| Figure 4a–c |" not in rows[0]):
             open_rows.append(target)
-    if bibkey == "haghpanah2013":
+    if known_path:
+        header = (f"# Draft entries for docs/specs/{bibkey}.md that are not in {Path(known_path).name}.\n#\n"
+                  "# Generated by build_reference_draft.py --new-only, for the maintainer to review and add.\n")
+    elif bibkey == "haghpanah2013":
         header = HEADER.format(n_v2=len(v2), n_4bc=sum(not source.startswith("Figure 4a") for source in v2),
-                               n_hidden=n_hidden["figure8_hidden"], n_hidden_9a=n_hidden.get("figure9a_hidden", 0),
+                               n_hidden=n_hidden["figure8_hidden"], n_covering=n_covering,
+                               n_hidden_unread=n_hidden["figure8_hidden"] - n_covering, n_hidden_9a=n_hidden.get("figure9a_hidden", 0),
                                n_v9=sum(target == "V9" for target, _ in sources),
                                n_v10=sum(target == "V10" for target, _ in sources),
                                n_v11=sum(target == "V11" for target, _ in sources),
@@ -232,7 +248,7 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
     ids = [e["id"] for e in parsed]
     if len(set(ids)) != len(ids):
         raise SystemExit("duplicate ids")
-    missing = set(excluded) - set(ids)
+    missing = set() if known_path else set(excluded) - set(ids)
     if missing:
         raise SystemExit(f"excluded ids with no entry: {sorted(missing)}")
     counts = {t: len(by_target[t]) for t in sorted(by_target, key=target_order)}
@@ -242,6 +258,9 @@ def main(spec_path: str, readings_path: str, hidden_paths: list[str], out_path: 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 5:
+    args, known_path = sys.argv[1:], ""
+    if args[:1] == ["--new-only"]:
+        known_path, args = args[1], args[2:]
+    if len(args) < 4:
         raise SystemExit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3:-1], sys.argv[-1])
+    main(args[0], args[1], args[2:-1], args[-1], known_path)

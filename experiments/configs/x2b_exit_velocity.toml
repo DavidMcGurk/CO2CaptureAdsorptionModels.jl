@@ -26,10 +26,10 @@ reference_id = "v2-v-tau6000"
 # Readings at the column exit at tau = 6000 that test SS1, recorded next to the result
 # with whether each agrees with SS1 within its tolerance (question 3, decided (b)): ids of
 # T/T0 readings, which SS1 takes as 1 (derivation Sec. 3.5), and of y_CO2 readings, which
-# it takes as y_feed (Sec. 3.4). They do not enter the closed form. Empty until the
-# entries for tau = 6000 are in the reference file.
-exit_T_ids = []
-exit_y_ids = []
+# it takes as y_feed (Sec. 3.4). They do not enter the closed form. The entries for
+# tau = 6000 are in the reference file since 2026-12-03.
+exit_T_ids = ["v2-T-tau6000"]
+exit_y_ids = ["v2-y-tau6000"]
 
 [rounding]
 # Half the last printed digit of the Table 3 inputs the closed form carries at the two

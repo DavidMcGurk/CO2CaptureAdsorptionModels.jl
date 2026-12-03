@@ -1,4 +1,5 @@
 panel,quantity,step,Z,status,behind,value_of_covering_curve
+8a,T/T0,pressurisation,0.01,hidden or partly hidden,evacuation,0.9897
 8a,T/T0,pressurisation,0.10,hidden or partly hidden,evacuation,0.9967
 8a,T/T0,pressurisation,0.40,hidden or partly hidden,blowdown,1.0060
 8a,T/T0,pressurisation,0.80,hidden or partly hidden,adsorption,1.0066
