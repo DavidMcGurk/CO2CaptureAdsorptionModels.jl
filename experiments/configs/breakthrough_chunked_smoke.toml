@@ -1,0 +1,26 @@
+# Chunked smoke configuration of experiments/breakthrough.jl (tests PF5, PF9 (d)): the
+# settings of breakthrough_smoke.toml (N = 10, 200 s) in four chunks. Runs in seconds
+# once compiled; not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+duration = 200.0   # s
+max_dt = 1.0       # s
+first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671)
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+# s; four chunks of the 200 s run, each cut at the first report-step end at or after a
+# multiple of 50 s (A2b W5), so that the smoke run exercises the restart between chunks.
+chunk_duration = 50.0
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

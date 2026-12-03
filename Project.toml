@@ -7,6 +7,7 @@ projects = ["test"]
 
 [deps]
 Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Mocca = "eb14e3ba-90c8-11ed-0ecf-1dd2ea0d109c"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 StableRNGs = "860ef19b-820b-49d6-a774-d7a799459cd3"
@@ -17,6 +18,7 @@ Mocca = {rev = "27b7e6df45fb3065d2167f729e676b55a1d7b6c3", url = "https://github
 
 [compat]
 Dates = "1"
+LinearAlgebra = "1"
 Mocca = "0.2"
 SHA = "1"
 StableRNGs = "1"

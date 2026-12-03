@@ -26,6 +26,17 @@ keep_step_pattern = false
 # (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
 nonlinear_tolerance = 1e-6
 
+# Bed profiles kept every profile_every cycles, and for the last cycle (A2b W4): every
+# cycle, as before.
+[outputs]
+profile_every = 1
+
+# Julia and BLAS threads (A2b W7): one each, until K6 shows that the results do not
+# depend on them at the largest sizes (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
 # Changes to the stated inputs (decision 9), as group.field = factor, e.g. ldf.D_m = 2.0
 # (quote a non-ASCII field name: column."μ" = 1.1).
 # Empty: the stated inputs.

@@ -1,0 +1,15 @@
+# Batch K3N (A2b plan, Sec. 5): the Newton route on the finest X1 cycle grid at c = 1,
+# asked for after K3 with its estimate recomputed from K3's cost per cycle.
+# Run: julia --project experiments/launch.jl experiments/configs/benchmark/batches/k3n_single.toml
+seed = 1   # recorded in the batch's provenance; nothing draws from it
+# Instantiate and precompile the repository before the first phase; the time is recorded
+# in batch.toml and counted in no run (A2b plan, Sec. 5, Procedure).
+prepare = true
+
+[[phases]]
+concurrency = 1
+
+[[phases.members]]
+script = "experiments/css_cost_probe.jl"
+config = "experiments/configs/benchmark/k3n_css_probe_n240.toml"
+replicates = 1

@@ -34,4 +34,8 @@ atol = 1.0e-6  # K
 h_v_feed = 0.005   # m s⁻¹
 h_P_H = 500.0      # Pa
 
+[execution]
+julia_threads = 1
+blas_threads = 1
+
 [departures]

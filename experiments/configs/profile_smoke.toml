@@ -1,0 +1,31 @@
+# Smoke configuration of experiments/profile.jl (test PF11): one N = 10 cycle and a 20 s
+# N = 10 breakthrough, each with and without the ministep states (A2b W10, Sec. 4
+# budget). Runs in seconds once compiled; not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[cycle]
+ncells = 10
+cycles = 1
+max_dt = 1.0       # s
+first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671)
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+
+[breakthrough]
+ncells = 10
+duration = 20.0    # s
+max_dt = 1.0       # s
+first_dt = 0.05    # s; Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671)
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6   # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

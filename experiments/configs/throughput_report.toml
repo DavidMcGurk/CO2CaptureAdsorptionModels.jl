@@ -1,0 +1,180 @@
+# Throughput report of the A2b benchmark batches (A2b W13; plan Sec. 5, Reporting).
+# Run: julia --project experiments/throughput_report.jl experiments/configs/throughput_report.toml
+#
+# Not runnable as committed: the batch run IDs exist only once the batches have run, and
+# memory_fraction is still to be decided. The report refuses the config until both are
+# filled in.
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report builds the X1 schedules and simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[report]
+# Batch run directory names in the results root (batch_<config stem>_<stamp>_<commit>),
+# from batches made with experiments/launch.jl from a worktree at a commit on origin/main.
+batches = []
+# The K4 batch: the members whose maxrss is fitted against their stored states.
+memory_batches = []
+# The K1 matrix batches: one workload at several concurrencies, for the slowdown at c.
+slowdown_batches = []
+# Candidate concurrency levels for the X1 projection: those of the K1 matrix.
+concurrency = [1, 5, 10, 14]
+# memory_fraction = ...   # required: the fraction of the machine's memory runs may use
+# The batch config written at the memory-limited concurrency c (K2 at that concurrency,
+# n = 3c members).
+limited_batch = "experiments/configs/benchmark/batches/k2_single.toml"
+
+# Provisional X1 run list from plan A3, replaced in A3: the breakthrough at
+# N = 100, 200, 400, 800; the cycle at max_dt = 1, 1/2, 1/4, 1/8 s on the finest grid
+# (N = 240) and at N = 30, 60, 120 on the finest step (1/8 s), 500 cycles each (spec 9.6).
+# max_dt of the breakthrough is the provisional 1 s of breakthrough.toml, and so is its
+# chunk_duration, one call of the whole run (A2b W5; A3 sets the value X1 uses); first_dt
+# is Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+# The cycle settings are listed again as kind = "css", Mocca's Newton route at its
+# defaults (decision 2), with ncells, max_dt, first_dt and keep_step_pattern; its cost
+# per solve and memory come from the cost probes (K1, K3N) of the same max_dt, at its
+# ncells or between two probed grids. The others are labelled "not measured" in
+# x1_projection.csv, memory.csv and x1_makespan.csv, and memory.csv names those the
+# memory-limited concurrency excludes.
+[[x1_runs]]
+kind = "breakthrough"
+ncells = 100
+duration = 8000.0         # s
+chunk_duration = 8000.0   # s
+max_dt = 1.0              # s
+first_dt = 0.05           # s
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "breakthrough"
+ncells = 200
+duration = 8000.0
+chunk_duration = 8000.0
+max_dt = 1.0
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "breakthrough"
+ncells = 400
+duration = 8000.0
+chunk_duration = 8000.0
+max_dt = 1.0
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "breakthrough"
+ncells = 800
+duration = 8000.0
+chunk_duration = 8000.0
+max_dt = 1.0
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 240
+cycles = 500
+max_dt = 1.0        # s
+first_dt = 0.05     # s
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 240
+cycles = 500
+max_dt = 0.5
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 240
+cycles = 500
+max_dt = 0.25
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 240
+cycles = 500
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 30
+cycles = 500
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 60
+cycles = 500
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "cycle"
+ncells = 120
+cycles = 500
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 240
+max_dt = 1.0        # s
+first_dt = 0.05     # s
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 240
+max_dt = 0.5
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 240
+max_dt = 0.25
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 240
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 30
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 60
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false
+
+[[x1_runs]]
+kind = "css"
+ncells = 120
+max_dt = 0.125
+first_dt = 0.05
+keep_step_pattern = false

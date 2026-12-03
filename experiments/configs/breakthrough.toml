@@ -24,6 +24,14 @@ keep_step_pattern = false
 # Relative convergence criterion of Mocca's nonlinear solver: Mocca's default 1e-6
 # (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
 nonlinear_tolerance = 1e-6
+# s; chunk_duration = duration keeps the single call (A2b W5).
+chunk_duration = 8000.0
+
+# Julia and BLAS threads (A2b W7): one each, until K6 shows that the results do not
+# depend on them at the largest sizes (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
 
 # Changes to the stated inputs (decision 9), as group.field = factor, e.g. ldf.D_m = 2.0
 # (quote a non-ASCII field name: column."μ" = 1.1).

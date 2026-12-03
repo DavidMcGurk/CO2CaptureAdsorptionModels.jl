@@ -1,7 +1,10 @@
 # Tests R1-R18 of docs/plans/haghpanah2013-reproduction-a1-tests.md: run directories and
 # provenance (.claude/rules/experiments.md). Everything is written under mktempdir();
 # tests that need git build a throwaway repository there. The `departures` field of R7 and
-# test R19 come from docs/plans/haghpanah2013-reproduction-a2-tests.md (decision 9).
+# test R19 come from docs/plans/haghpanah2013-reproduction-a2-tests.md (decision 9). The
+# millisecond stamp of R3 and the hardware and thread fields of R7 and R11 come from
+# docs/plans/haghpanah2013-reproduction-a2b-performance.md (W1, W2; decision 1 (a)), and
+# R6 (b) and R20 from its additions in answer to the review of PR #14 (Sec. 4).
 using Dates
 using SHA
 using StableRNGs
@@ -31,18 +34,24 @@ function test_git(repository::AbstractString, args::AbstractVector{<:AbstractStr
 end
 
 """
-    test_start_run(name::AbstractString, config::AbstractString; root, repository, start_time, departures) -> Run
+    test_start_run(name::AbstractString, config::AbstractString; root, repository, start_time, departures, clock) -> Run
 
 `start_run` with the same isolated git environment as `test_git`. Keywords:
-`root::AbstractString`, `repository::AbstractString`, `start_time::DateTime = now(UTC)`,
-`departures::AbstractVector = Departure[]`, passed through to `start_run`.
+`root::AbstractString`, `repository::AbstractString`, `start_time::Union{DateTime,
+Nothing} = nothing`, `departures::AbstractVector = Departure[]` and
+`clock::Union{Function, Nothing} = nothing`. `start_time` and `clock` are passed to
+`start_run` only when given, so that its own defaults apply otherwise.
 """
 function test_start_run(
         name::AbstractString, config::AbstractString;
-        root::AbstractString, repository::AbstractString, start_time::DateTime = now(UTC),
-        departures::AbstractVector = Departure[],
+        root::AbstractString, repository::AbstractString, start_time::Union{DateTime, Nothing} = nothing,
+        departures::AbstractVector = Departure[], clock::Union{Function, Nothing} = nothing,
     )
-    return withenv(() -> start_run(name, config; root, repository, start_time, departures), TEST_GIT_ENV...)
+    injected = merge(
+        start_time === nothing ? NamedTuple() : (; start_time),
+        clock === nothing ? NamedTuple() : (; clock),
+    )
+    return withenv(() -> start_run(name, config; root, repository, departures, injected...), TEST_GIT_ENV...)
 end
 
 """
@@ -132,10 +141,10 @@ end
     end
 end
 
-@testset "R3: run directory is <name>_<UTC timestamp>_<short commit> [experiments rule]" begin
+@testset "R3: run directory is <name>_<UTC timestamp to the millisecond>_<short commit> [experiments rule; A2b W1]" begin
     (; repository, root, run) = fresh_run()
     short = test_git(repository, ["rev-parse", "--short", "HEAD"])
-    expected = joinpath(root, "x1_breakthrough_20261201T093000Z_" * short)
+    expected = joinpath(root, "x1_breakthrough_20261201T093000.000Z_" * short)
     @test run.directory == expected
     @test isdir(expected)
 end
@@ -163,12 +172,30 @@ end
     @test read(joinpath(run.directory, "config.toml")) == read(config)
 end
 
+@testset "R6 (b): a config given as a symbolic link is copied as its bytes, a regular file [experiments rule; PR #14 review]" begin
+    repository = test_repository(mktempdir())
+    directory = mktempdir()
+    config = test_config(directory)
+    # A relative link, which a copied link would leave dangling in the run directory.
+    link = joinpath(directory, "linked.toml")
+    symlink("config.toml", link)
+    @test islink(link)
+    run = test_start_run("x1_breakthrough", link; root = mktempdir(), repository, start_time = T0)
+    copied = joinpath(run.directory, "config.toml")
+    @test !islink(copied) && isfile(copied)
+    @test read(copied) == read(config)
+end
+
+# The hardware and thread fields of A2b W2 that do not come from an environment variable;
+# those that do are absent when the variable is unset (PF2).
 const PROVENANCE_FIELDS = (
     "commit", "dirty", "on_origin_main", "manifest_sha256", "julia_version", "threads",
     "hostname", "seed", "start_time", "end_time", "departures",
+    "cpu_model", "cpu_name", "cpu_threads", "effective_cpu_threads", "total_memory_bytes", "machine",
+    "interactive_threads", "gc_threads", "blas_threads", "blas_config", "maxrss_bytes",
 )
 
-@testset "R7: every provenance field is present and non-empty [experiments rule]" begin
+@testset "R7: every provenance field is present and non-empty [experiments rule; A2b W2]" begin
     (; run) = fresh_run()
     finish_run(run)
     record = TOML.parsefile(joinpath(run.directory, "provenance.toml"))
@@ -216,11 +243,13 @@ end
     @test record["commit"] == test_git(repository, ["rev-parse", "HEAD"])
 end
 
-@testset "R11: Julia version and thread count of the running process [closed form]" begin
+@testset "R11: Julia version and thread counts of the running process [closed form; A2b W2]" begin
     (; run) = fresh_run()
     record = TOML.parsefile(joinpath(run.directory, "provenance.toml"))
     @test record["julia_version"] == string(VERSION)
     @test record["threads"] == Threads.nthreads()
+    @test get(record, "interactive_threads", nothing) == Threads.nthreads(:interactive)
+    @test get(record, "gc_threads", nothing) == Threads.ngcthreads()
     @test record["hostname"] == gethostname()
 end
 
@@ -334,4 +363,25 @@ end
     # Without departures the field is an empty array.
     (; run) = fresh_run()
     @test TOML.parsefile(joinpath(run.directory, "provenance.toml"))["departures"] == []
+end
+
+@testset "R20: provenance.toml is replaced whole through a temporary file, which is never left behind [experiments rule; PR #14 review]" begin
+    (; run) = fresh_run()
+    path = joinpath(run.directory, "provenance.toml")
+    started = TOML.parsefile(path)
+    files = sort(readdir(run.directory))
+    inode = stat(path).inode
+    finish_run(run)
+    # A new file renamed over the record, not the record rewritten in place.
+    @test stat(path).inode != inode
+    @test sort(readdir(run.directory)) == files
+    finished = TOML.parsefile(path)
+    @test all(key -> finished[key] == started[key], keys(started))
+    @test sort!(collect(setdiff(keys(finished), keys(started)))) == ["end_time", "maxrss_bytes"]
+    # A write that fails partway (a value TOML cannot print, after one it can) leaves the
+    # record as it was and no temporary file.
+    before = read(path)
+    @test_throws ErrorException CO2CaptureAdsorptionModels.write_provenance(path, Dict{String, Any}("a" => 1, "z" => sin))
+    @test read(path) == before
+    @test sort(readdir(run.directory)) == files
 end

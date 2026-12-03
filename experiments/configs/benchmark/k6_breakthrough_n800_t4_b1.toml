@@ -1,0 +1,29 @@
+# Benchmark K6 (A2b plan, Sec. 5): thread invariance at the largest breakthrough size,
+# 100 s of the N = 800, max_dt = 1 s breakthrough at (julia_threads, blas_threads) =
+# (4, 1); outputs compared by SHA-256 with the other two settings, wall time reported.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 800
+duration = 100.0   # s
+max_dt = 1.0   # s, the K4 step
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+# s; chunk_duration = duration: one call, holding every state of the run (A2b W5).
+chunk_duration = 100.0
+
+# Julia and BLAS threads (A2b W7): (4, 1), one of the three settings K6 compares.
+[execution]
+julia_threads = 4
+blas_threads = 1
+
+# The stated inputs: no departures (A2b plan, Sec. 5).
+[departures]

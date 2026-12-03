@@ -35,12 +35,19 @@ else
 end
 
 if TIER in ("fast", "all")
-    @testset "Fast tier" begin
+    # verbose: the summary lists every nested testset with its time, also when all pass,
+    # so CI logs show where the time goes.
+    @testset "Fast tier" verbose = true begin
         include("quality.jl")
         include("style.jl")
         include("project.jl")
         include("mocca.jl")
         include("runs.jl")
+        # A2b: parallel-safe run directories, provenance, appended outputs (PF1, PF2, PF4),
+        # the launcher (PF13-PF15) and the throughput report (PF16).
+        include("runs_parallel.jl")
+        include("launcher.jl")
+        include("throughput_report.jl")
         include("reference_loader.jl")
         # The haghpanah2013 case (A2). fixtures.jl builds and simulates one breakthrough and
         # one cycle once; every Mocca-backed file below reuses them.
@@ -54,13 +61,19 @@ if TIER in ("fast", "all")
         include("haghpanah2013/extractors.jl")
         include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
+        # A2b: restart equivalence and the cycle window (PF7, PF8), the breakthrough in
+        # chunks (PF9, which reuses the S1 smoke run), profiling and the cost probe
+        # (PF10-PF12).
+        include("haghpanah2013/restart.jl")
+        include("haghpanah2013/chunks.jl")
+        include("haghpanah2013/profiling.jl")
         # X2d, the productivity basis (M5); uses the smoke-run helpers of smoke.jl.
         include("haghpanah2013/productivity_basis.jl")
     end
 end
 
 if TIER in ("validation", "all")
-    @testset "Validation tier" begin
+    @testset "Validation tier" verbose = true begin
         dir = joinpath(@__DIR__, "validation")
         files = isdir(dir) ? sort!(filter(endswith(".jl"), readdir(dir; join = true))) : String[]
         isempty(files) && @warn "No validation tests: test/validation/ holds no .jl files."

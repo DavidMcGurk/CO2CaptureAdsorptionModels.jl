@@ -1,0 +1,16 @@
+# Batch K2 (A2b plan, Sec. 5): one run of the coarsest X1 breakthrough at c = 1. The
+# batch at the memory-limited concurrency c, with 3c replicates, is written from this one
+# by experiments/throughput_report.jl.
+# Run: julia --project experiments/launch.jl experiments/configs/benchmark/batches/k2_single.toml
+seed = 1   # recorded in the batch's provenance; nothing draws from it
+# Instantiate and precompile the repository before the first phase; the time is recorded
+# in batch.toml and counted in no run (A2b plan, Sec. 5, Procedure).
+prepare = true
+
+[[phases]]
+concurrency = 1
+
+[[phases.members]]
+script = "experiments/breakthrough.jl"
+config = "experiments/configs/benchmark/k2_breakthrough_n100.toml"
+replicates = 1

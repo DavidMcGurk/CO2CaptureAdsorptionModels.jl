@@ -1,0 +1,28 @@
+# Benchmark K2 (A2b plan, Sec. 5): the coarsest X1 breakthrough, the settings of
+# ../breakthrough.toml (N = 100, max_dt = 1 s, 8000 s, one call).
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 100
+duration = 8000.0   # s
+max_dt = 1.0   # s, as breakthrough.toml
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+# s; chunk_duration = duration: one call, holding every state of the run (A2b W5).
+chunk_duration = 8000.0
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 and X3 (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures (A2b plan, Sec. 5).
+[departures]

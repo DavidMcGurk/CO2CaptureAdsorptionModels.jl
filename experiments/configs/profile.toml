@@ -1,0 +1,41 @@
+# Profile of the haghpanah2013 cycle and breakthrough (A2b W10), at the grids of
+# cycle.toml and breakthrough.toml: four N = 30 cycles and the first 1000 s of the
+# N = 100 breakthrough, each after one unrecorded warm-up call (so every recorded call is
+# warm) and each with and without the ministep states, as benchmark K5 (A2b plan Sec. 5)
+# profiles them. Writes no model result.
+# Run: julia --project experiments/profile.jl experiments/configs/profile.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+# The cycle: the settings of cycle.toml, four cycles, one per call.
+[cycle]
+ncells = 30
+cycles = 4
+max_dt = 1.0   # s
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+
+# The breakthrough: the settings of breakthrough.toml, 1000 s in one call.
+[breakthrough]
+ncells = 100
+duration = 1000.0   # s
+max_dt = 1.0        # s
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 and X3 (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Changes to the stated inputs (decision 9), as group.field = factor. Empty: the stated inputs.
+[departures]

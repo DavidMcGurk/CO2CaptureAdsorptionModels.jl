@@ -1,0 +1,31 @@
+# Benchmark K6 (A2b plan, Sec. 5): thread invariance at the largest cycle size, one
+# N = 240, max_dt = 1/8 s cycle at (julia_threads, blas_threads) = (4, 1); outputs
+# compared by SHA-256 with the other two settings, wall time reported.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 240
+cycles = 1
+max_dt = 0.125   # s, the finest X1 cycle step (plan A3)
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE).
+nonlinear_tolerance = 1e-6
+
+# Bed profiles kept every cycle (A2b W4).
+[outputs]
+profile_every = 1
+
+# Julia and BLAS threads (A2b W7): (4, 1), one of the three settings K6 compares.
+[execution]
+julia_threads = 4
+blas_threads = 1
+
+# The stated inputs: no departures (A2b plan, Sec. 5).
+[departures]

@@ -1,0 +1,24 @@
+# Benchmark K3N, the finest X1 cycle on the screening route (decision 2) (A2b plan, Sec. 5): Mocca's Newton route to the cyclic steady state at
+# its defaults, on the cycle grid N = 240, max_dt = 1/8 s. Writes only the cost of the solve; not a result.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+# Grid and time steps only: Newton's method runs at Mocca's defaults (A2b W11).
+[discretisation]
+ncells = 240
+max_dt = 0.125   # s
+# s, Mocca's default min(0.05, max_dt) (Mocca 27b7e6d, src/interface/steps.jl:671).
+first_dt = 0.05
+keep_step_pattern = false
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 and X3 (A2b decision 2).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures (A2b plan, Sec. 5).
+[departures]
