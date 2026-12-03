@@ -36,23 +36,24 @@ end
 """
     require_open_unit_interval(name::Symbol, value::Real) -> Real
 
-`value`, or an `ArgumentError` naming `name` and the value if it lies outside (0, 1).
+`value`, or an `ArgumentError` naming `name` and the value (dimensionless) if it lies
+outside (0, 1).
 """
 function require_open_unit_interval(name::Symbol, value::Real)
-    0 < value < 1 || throw(ArgumentError("$name must lie in the open interval (0, 1), got $value"))
+    0 < value < 1 || throw(ArgumentError("$name must lie in the open interval (0, 1), got $value (dimensionless)"))
     return value
 end
 
 """
     require_fraction(name::Symbol, value::Real; closed_low::Bool) -> Real
 
-`value`, or an `ArgumentError` naming `name` and the value if it lies outside [0, 1]
-(`closed_low = true`) or (0, 1] (`closed_low = false`).
+`value`, or an `ArgumentError` naming `name` and the value (dimensionless) if it lies
+outside [0, 1] (`closed_low = true`) or (0, 1] (`closed_low = false`).
 """
 function require_fraction(name::Symbol, value::Real; closed_low::Bool)
     inside = (closed_low ? value >= 0 : value > 0) && value <= 1
     interval = closed_low ? "[0, 1]" : "(0, 1]"
-    inside || throw(ArgumentError("$name must lie in $interval, got $value"))
+    inside || throw(ArgumentError("$name must lie in $interval, got $value (dimensionless)"))
     return value
 end
 

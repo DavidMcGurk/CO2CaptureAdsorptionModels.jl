@@ -25,6 +25,7 @@ include("haghpanah2013/records.jl")
 include("haghpanah2013/metrics.jl")
 include("haghpanah2013/extractors.jl")
 include("haghpanah2013/productivity_basis.jl")
+include("haghpanah2013/exit_velocity.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -45,5 +46,8 @@ export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
 export adsorbent_volume, implied_CO2_per_cycle, implied_CO2_per_cycle_E3_printed, bound_pressure
 export adsorption_CO2_bound, N2_solid_bound, N2_inventory_bound, recovered_CO2_bound
 export break_even_temperature, break_even_summary
+# Analysis X2b, the steady-state exit velocity and the Darcy group (H3).
+export darcy_group, steady_pressure_profile, steady_exit_velocity, darcy_group_from_exit_velocity
+export exit_velocity_summary, excluded_by_reading, rounding_corners
 
 end
