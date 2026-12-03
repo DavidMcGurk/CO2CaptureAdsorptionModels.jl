@@ -1,0 +1,50 @@
+# X2b: steady-state exit velocity of the breakthrough, (X2b-1), against the Figure 4a exit
+# velocity after the heat front, and the interval of the Darcy group beta the reading
+# admits, (X2b-2). Stated inputs, no departure. Derivation:
+# docs/derivations/haghpanah2013-x2b-exit-velocity.md (verified 2026-12-03); test list and
+# decisions: docs/plans/haghpanah2013-reproduction-x2b-tests.md (questions 1-3 and
+# defaults D1-D5, decided 2026-12-03). Every result is conditional on SS1 and SS2
+# (derivation Sec. 5); the reading is seen data, so agreement is a calibration fit.
+# Run: julia --project experiments/x2b_exit_velocity.jl experiments/configs/x2b_exit_velocity.toml
+# Required by start_run; nothing in the analysis is random.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+# haghpanah2013_parameters(): the Table 3 column group, and the operating group of Table 4,
+# whose P_H = 1 bar and v_feed = 1 m/s are those of Table 3 and of the breakthrough
+# (spec 7.1, p. 4254).
+parameter_set = "base"
+# The reading and its tolerance are read from this file by reference id; the run only
+# reads it.
+reference_file = "test/reference/haghpanah2013.toml"
+
+[comparison]
+# v/v0 at the column exit after the heat front, Figure 4a at tau = 6000 (question 2,
+# decided (a)): the only exit velocity at the full steady state (derivation Sec. 6).
+reference_id = "v2-v-tau6000"
+# Readings at the column exit at tau = 6000 that test SS1, recorded next to the result
+# with whether each agrees with SS1 within its tolerance (question 3, decided (b)): ids of
+# T/T0 readings, which SS1 takes as 1 (derivation Sec. 3.5), and of y_CO2 readings, which
+# it takes as y_feed (Sec. 3.4). They do not enter the closed form. Empty until the
+# entries for tau = 6000 are in the reference file.
+exit_T_ids = []
+exit_y_ids = []
+
+[rounding]
+# Half the last printed digit of the Table 3 inputs the closed form carries at the two
+# corners of rounding_corners (test list Sec. 2, rounding rule shared by X2a-X2c; default
+# D2). They become the arguments h_r_p, h_ε and h_μ of rounding_corners; the keys are ASCII
+# because a TOML bare key may hold only ASCII letters, digits, _ and -.
+h_r_p = 5.0e-5   # m; r_p printed as 1.0e-3 m
+h_eps = 0.005    # 1; ε printed as 0.37
+h_mu = 5.0e-8    # Pa s; μ printed as 1.72e-5 kg m⁻¹ s⁻¹
+
+# Julia and BLAS threads (A2b W7): one each.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Changes to the stated inputs (decision 9): none. The rounding corners are not
+# departures; the run builds them with rounding_corners.
+[departures]
