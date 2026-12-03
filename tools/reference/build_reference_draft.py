@@ -111,8 +111,10 @@ HEADER = """\
 #   5. All targets except V1 depend on the heat of adsorption (M1). V8 also needs M5 to M7;
 #      V11 needs M6 (the adsorbent volume in Eq. 71).
 #   6. {n_hidden} points of the pressurisation curves in Figure 8 are hidden behind other curves.
-#      {n_covering} are read from the covering curve, with the half widths of both lines added to
-#      the tolerance (each says so in its note); there is no entry for the other {n_hidden_unread}.
+#      {n_covering} are read from the covering curve, with the half widths of both lines and 1 px
+#      for blended edges added to the tolerance (each says so in its note). Hidden points without
+#      an entry: {n_hidden_unread}. Near the feed end (Z = 0.01, 0.025) a curve is read only where
+#      the image resolves it; the points not read, and why, are in digitisation_log.txt.
 #      The UDS curve has no entry where the other curves cover it.
 #   7. V2 and V9 times are the figure's dimensionless time (unit 1); V3 and V4 are in
 #      seconds. The two are numerically equal for this case (spec A3).
