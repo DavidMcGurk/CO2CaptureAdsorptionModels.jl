@@ -150,6 +150,18 @@ end
     # [numerics] are not those of the simulation scripts.
     x2d = Module(gensym(:x2d))
     Base.include(x2d, joinpath(root, "experiments", "x2d_productivity_basis.jl"))
+    # The X2b configs likewise, by their script's x2b_settings: their [case] holds a
+    # reference_file, which case_parameters refuses. A missing script fails the x2b
+    # configs only, not the others.
+    x2b = Module(gensym(:x2b))
+    x2b_loaded = try
+        Base.include(x2b, joinpath(root, "experiments", "x2b_exit_velocity.jl"))
+        true
+    catch caught
+        caught isa SystemError || rethrow()
+        false
+    end
+    @test x2b_loaded
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -161,6 +173,7 @@ end
     profile, probe, report = script_sandbox.(("profile", "css_cost_probe", "throughput_report"))
     in_script = (sandbox::Module, name::Symbol, args...) -> call_sandbox(sandbox, name, args...)
     x2d_configs = String[]
+    x2b_configs = String[]
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
@@ -178,6 +191,11 @@ end
         if startswith(basename(file), "x2d_productivity_basis")
             push!(x2d_configs, relpath(file, root))
             @test call_sandbox(x2d, :x2d_settings, config, root) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "x2b_exit_velocity")
+            push!(x2b_configs, relpath(file, root))
+            @test x2b_loaded && call_sandbox(x2b, :x2b_settings, config, root) isa NamedTuple
             continue
         end
         haskey(config, "case") && @test call(:case_parameters, config) isa Haghpanah2013Parameters
@@ -229,4 +247,7 @@ end
         end
     end
     @test x2d_configs == joinpath.("experiments", "configs", ["x2d_productivity_basis.toml", "x2d_productivity_basis_smoke.toml"])
+    @test x2b_configs == joinpath.(
+        "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
+    )
 end

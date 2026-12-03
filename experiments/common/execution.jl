@@ -1,8 +1,8 @@
 # The `[execution]` thread settings of an experiment config (A2b W7), checked against the
 # running process and applied. Included by experiments/common/haghpanah2013.jl and by
-# experiments/x2d_productivity_basis.jl, which loads neither Mocca nor haghpanah2013.jl;
-# the checks of single config entries come from config_checks.jl, which the launcher
-# shares without this file.
+# experiments/x2d_productivity_basis.jl and experiments/x2b_exit_velocity.jl, which load
+# neither Mocca nor haghpanah2013.jl; the checks of single config entries come from
+# config_checks.jl, which the launcher shares without this file.
 using LinearAlgebra: BLAS
 
 # Base.include: the scripts are included into a bare Module() by the tests, which has no `include`.

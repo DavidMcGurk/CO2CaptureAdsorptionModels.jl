@@ -1,5 +1,7 @@
-# Config checks shared by the experiment scripts and the launcher (experiments/launch.jl).
-# Loads no package, so that the launcher can check member configs without loading Mocca.
+# Config checks shared by the experiment scripts and the launcher (experiments/launch.jl),
+# and the reading of `[departures]` (`config_departures`), which the scripts without Mocca
+# share. Loads no package, so that the launcher can check member configs without loading
+# Mocca.
 
 """
     config_table(config::AbstractDict, name::AbstractString) -> AbstractDict
@@ -78,4 +80,28 @@ function check_known_entries(table::AbstractDict, known::Tuple{Vararg{AbstractSt
     isempty(unknown) ||
         throw(ArgumentError("[$table_name] has unknown entries $(join(unknown, ", ")); the entries are $(join(known, ", "))"))
     return nothing
+end
+
+"""
+    config_departures(config::AbstractDict) -> Vector{Pair{Tuple{Symbol, Symbol}, Float64}}
+
+The changes to the stated inputs listed in the config's `[departures]` table, written as
+`group.field = factor` (for example `ldf.D_m = 2.0`), in the form `apply_departures`
+takes, sorted by group and field. An empty table gives no changes.
+"""
+function config_departures(config::AbstractDict)
+    table = config_table(config, "departures")
+    changes = Pair{Tuple{Symbol, Symbol}, Float64}[]
+    for group in sort!(collect(keys(table)))
+        fields = table[group]
+        fields isa AbstractDict ||
+            throw(ArgumentError("[departures] $group must be written group.field = factor (e.g. ldf.D_m = 2.0), got $group = $(repr(fields))"))
+        for field in sort!(collect(keys(fields)))
+            factor = fields[field]
+            (factor isa Real && !(factor isa Bool)) ||
+                throw(ArgumentError("[departures] $group.$field must be a number (the factor), got $(repr(factor))"))
+            push!(changes, (Symbol(group), Symbol(field)) => Float64(factor))
+        end
+    end
+    return changes
 end

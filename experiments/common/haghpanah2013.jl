@@ -1,9 +1,10 @@
 # Config reading and CSV writing shared by the haghpanah2013 experiment scripts. Included
 # by experiments/breakthrough.jl, cycle.jl, profile.jl, css_cost_probe.jl and
 # throughput_report.jl; run directories and provenance come from the package (start_run,
-# finish_run, write_output), not from here. The checks of single config entries are in
-# config_checks.jl, which the launcher shares, and `apply_execution` is in execution.jl,
-# which includes config_checks.jl and is shared with experiments/x2d_productivity_basis.jl.
+# finish_run, write_output), not from here. The checks of single config entries and
+# `config_departures` are in config_checks.jl, which the launcher shares, and
+# `apply_execution` is in execution.jl, which includes config_checks.jl and is shared with
+# experiments/x2d_productivity_basis.jl and experiments/x2b_exit_velocity.jl.
 using CO2CaptureAdsorptionModels
 import Mocca
 using TOML: TOML
@@ -71,30 +72,6 @@ function solver_settings(numerics::AbstractDict; table_name::AbstractString = "n
         time_stepping(numerics; table_name)...,
         nonlinear_tolerance = positive_real(numerics, "nonlinear_tolerance", "1"; table_name),
     )
-end
-
-"""
-    config_departures(config::AbstractDict) -> Vector{Pair{Tuple{Symbol, Symbol}, Float64}}
-
-The changes to the stated inputs listed in the config's `[departures]` table, written as
-`group.field = factor` (for example `ldf.D_m = 2.0`), in the form `apply_departures`
-takes, sorted by group and field. An empty table gives no changes.
-"""
-function config_departures(config::AbstractDict)
-    table = config_table(config, "departures")
-    changes = Pair{Tuple{Symbol, Symbol}, Float64}[]
-    for group in sort!(collect(keys(table)))
-        fields = table[group]
-        fields isa AbstractDict ||
-            throw(ArgumentError("[departures] $group must be written group.field = factor (e.g. ldf.D_m = 2.0), got $group = $(repr(fields))"))
-        for field in sort!(collect(keys(fields)))
-            factor = fields[field]
-            (factor isa Real && !(factor isa Bool)) ||
-                throw(ArgumentError("[departures] $group.$field must be a number (the factor), got $(repr(factor))"))
-            push!(changes, (Symbol(group), Symbol(field)) => Float64(factor))
-        end
-    end
-    return changes
 end
 
 """
