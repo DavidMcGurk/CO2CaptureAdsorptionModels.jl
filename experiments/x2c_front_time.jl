@@ -248,7 +248,7 @@ function x2c_entry(entry::ReferenceEntry, role::AbstractString, y_feed::Real)
     entry.excluded === nothing || refuse("the entry is excluded ($(entry.excluded))")
     entry.bound === nothing || refuse("the entry is a one-sided bound ($(entry.bound)); X2c needs two-sided intervals (derivation Sec. 5.3)")
     entry.unit == "1" || refuse("the unit is $(repr(entry.unit)), not \"1\"")
-    entry.rtol == 0 || refuse("rtol = $(entry.rtol), not 0; the bounds use the interval value ± atol (derivation Sec. 5.3)")
+    entry.rtol == 0 || refuse("rtol = $(entry.rtol) (dimensionless), not 0; the bounds use the interval value ± atol (derivation Sec. 5.3)")
     entry.obtained == "digitised" || refuse("the entry was obtained $(repr(entry.obtained)), not \"digitised\"")
     startswith(entry.conditions, "V2:") || refuse("its conditions $(repr(entry.conditions)) do not start with \"V2:\"")
     form, quantity = x2c_kind(entry)
@@ -258,7 +258,7 @@ function x2c_entry(entry::ReferenceEntry, role::AbstractString, y_feed::Real)
     )
     parsed = x2c_parsed(entry, form)
     (role == "y_crossings" && !(0 < parsed < y_feed)) &&
-        refuse("its level $parsed lies outside (0, y_feed) = (0, $y_feed)")
+        refuse("its level $parsed (dimensionless) lies outside (0, y_feed) = (0, $y_feed) (dimensionless)")
     return (; id = entry.id, role = String(role), entry, form, quantity, parsed)
 end
 
@@ -362,24 +362,30 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
     W1_start = minimum(c.entry.value - c.entry.atol for c in checked["W1_crossings"])
     W1_start <= W1_end || throw(
         ArgumentError(
-            "the window W1 runs from $W1_start (the lowest tau - atol of W1_crossings, default D3) to W1_end = $W1_end: its ends are out of order",
+            "the window W1 runs from $W1_start (dimensionless; the lowest tau - atol of W1_crossings, default D3) to W1_end = $W1_end (dimensionless): its ends are out of order",
         ),
     )
-    W1_end <= W2_start || throw(ArgumentError("the window W1 ends at W1_end = $W1_end, after W2 starts at W2_start = $W2_start"))
-    W2_start <= W2_end || throw(ArgumentError("the window W2 runs from W2_start = $W2_start to W2_end = $W2_end: its ends are out of order"))
+    W1_end <= W2_start || throw(
+        ArgumentError("the window W1 ends at W1_end = $W1_end (dimensionless), after W2 starts at W2_start = $W2_start (dimensionless)"),
+    )
+    W2_start <= W2_end || throw(
+        ArgumentError(
+            "the window W2 runs from W2_start = $W2_start (dimensionless) to W2_end = $W2_end (dimensionless): its ends are out of order",
+        ),
+    )
     W_1, W_2 = (W1_start, W1_end), (W2_start, W2_end)
 
     # The entries against their regions (J4).
     before = only(checked["v_before"])
     before.parsed < W1_start || throw(
         ArgumentError(
-            "reference entry $(repr(before.id)) (v_before) at tau = $(before.parsed) lies outside its region, before the start of W1 = $W1_start",
+            "reference entry $(repr(before.id)) (v_before) at tau = $(before.parsed) (dimensionless) lies outside its region, before the start of W1 = $W1_start (dimensionless)",
         ),
     )
     for role in ("v_plateau", "T_plateau"), c in checked[role]
         W1_end < c.parsed < W2_start || throw(
             ArgumentError(
-                "reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) lies outside its region, after the end of W1 = $W1_end and before the start of W2 = $W2_start",
+                "reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) (dimensionless) lies outside its region, after the end of W1 = $W1_end (dimensionless) and before the start of W2 = $W2_start (dimensionless)",
             ),
         )
     end
@@ -390,7 +396,7 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
         for c in checked[role]
             haskey(by_tau[role], c.parsed) && throw(
                 ArgumentError(
-                    "reference entries $(repr(by_tau[role][c.parsed])) and $(repr(c.id)) ($role) are both at tau = $(c.parsed); a plateau pair needs one of each at its tau",
+                    "reference entries $(repr(by_tau[role][c.parsed])) and $(repr(c.id)) ($role) are both at tau = $(c.parsed) (dimensionless); a plateau pair needs one of each at its tau",
                 ),
             )
             by_tau[role][c.parsed] = c.id
@@ -398,7 +404,7 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
     end
     for (role, other) in (("v_plateau", "T_plateau"), ("T_plateau", "v_plateau")), c in checked[role]
         haskey(by_tau[other], c.parsed) || throw(
-            ArgumentError("reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) has no $other entry at the same tau to pair with (J4)"),
+            ArgumentError("reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) (dimensionless) has no $other entry at the same tau to pair with (J4)"),
         )
     end
     # The crossings inside their windows.
@@ -406,7 +412,7 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
         lo, hi = c.entry.value - c.entry.atol, c.entry.value + c.entry.atol
         window[1] <= lo && hi <= window[2] || throw(
             ArgumentError(
-                "reference entry $(repr(c.id)) ($role): its interval [$lo, $hi] (tau ± atol) is not inside the window $name = [$(window[1]), $(window[2])]",
+                "reference entry $(repr(c.id)) ($role): its interval [$lo, $hi] (dimensionless; tau ± atol) is not inside the window $name = [$(window[1]), $(window[2])] (dimensionless)",
             ),
         )
     end
@@ -417,19 +423,19 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
         if c.form === :fixed
             c.parsed <= τ_e || throw(
                 ArgumentError(
-                    "reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) lies after tau_e = $τ_e, the tau of v_final $(repr(final.id))",
+                    "reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) (dimensionless) lies after tau_e = $τ_e (dimensionless), the tau of v_final $(repr(final.id))",
                 ),
             )
         else
             reach = c.entry.value + c.entry.atol
             reach <= τ_e || throw(
                 ArgumentError(
-                    "reference entry $(repr(c.id)) ($role): tau + atol = $reach lies after tau_e = $τ_e, the tau of v_final $(repr(final.id))",
+                    "reference entry $(repr(c.id)) ($role): tau + atol = $reach (dimensionless) lies after tau_e = $τ_e (dimensionless), the tau of v_final $(repr(final.id))",
                 ),
             )
         end
     end
-    W2_end <= τ_e || throw(ArgumentError("the window W2 ends at W2_end = $W2_end, after tau_e = $τ_e, the tau of v_final $(repr(final.id))"))
+    W2_end <= τ_e || throw(ArgumentError("the window W2 ends at W2_end = $W2_end (dimensionless), after tau_e = $τ_e (dimensionless), the tau of v_final $(repr(final.id))"))
 
     y_fixed = [(c.parsed, c.entry.value, c.entry.atol) for c in checked["y_fixed"]]
     y_crossings = [(c.entry.value, c.parsed, c.entry.atol) for c in checked["y_crossings"]]

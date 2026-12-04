@@ -56,7 +56,10 @@ T_feed (K), R (Pa m³ mol⁻¹ K⁻¹) and ε (1) those of `c`. Ideal gas (Eq. (
 final state of the breakthrough: y = y_feed and T = T_feed everywhere, q = q* (derivation
 Sec. 4). q_s,0 cancels (derivation Sec. 3.4) and is not an argument. Refuses P ≤ 0,
 y_feed = 0, and an isotherm whose R differs from the column's: the stoichiometric time
-and Eq. (38) use the one R of Table 3 (decision 3).
+and Eq. (38) use the one R of Table 3 (decision 3). `iso` must be built with the column's
+ρ_s (`haghpanah2013_isotherm` of the same parameters), so that q* is ρ_s q̂* of E1 (a)
+and the `:no_density` reading gives the loading per kg; `Haghpanah2013Isotherm` does not
+store ρ_s, so this cannot be checked here.
 Ref: [haghpanah2013, Eqs. (A.2), (1), (37)-(39), (54); SI Table 1; Sec. 6.4; Tables 2, 3;
 E1; Sec. 7.1 feed rows; Sec. 8.4]; derivation (X2c-5)
 """
