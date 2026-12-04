@@ -26,6 +26,7 @@ include("haghpanah2013/metrics.jl")
 include("haghpanah2013/extractors.jl")
 include("haghpanah2013/productivity_basis.jl")
 include("haghpanah2013/exit_velocity.jl")
+include("haghpanah2013/front_time.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -49,5 +50,8 @@ export break_even_temperature, break_even_summary
 # Analysis X2b, the steady-state exit velocity and the Darcy group (H3).
 export darcy_group, steady_pressure_profile, steady_exit_velocity, darcy_group_from_exit_velocity
 export exit_velocity_summary, excluded_by_reading, rounding_corners
+# Analysis X2c, the stoichiometric time of the breakthrough and the capacity basis (E1).
+export capacity_basis_factor, stoichiometric_time, final_inventory_bounds, flow_ratio_bounds, interval_hull
+export exit_y_envelopes, exit_flow_ratio_bands, retained_time_bounds, retained_time_interval, excess_inflow_bounds
 
 end
