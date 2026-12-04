@@ -72,6 +72,9 @@ if TIER in ("fast", "all")
         # X2b, the steady-state exit velocity and the Darcy group (H3); uses the smoke-run
         # helpers of smoke.jl.
         include("haghpanah2013/exit_velocity.jl")
+        # X2c, the stoichiometric time of the breakthrough and the capacity basis (H1, E1);
+        # uses the smoke-run helpers of smoke.jl and X2b's rounding_corners.
+        include("haghpanah2013/front_time.jl")
     end
 end
 
