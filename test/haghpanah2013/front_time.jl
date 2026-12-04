@@ -1,12 +1,12 @@
-# Tests FT1-FT24 of docs/plans/haghpanah2013-reproduction-x2c-tests.md: the stoichiometric
+# Tests FT1-FT25 of docs/plans/haghpanah2013-reproduction-x2c-tests.md: the stoichiometric
 # time of the breakthrough and the capacity basis (E1) of
 # docs/derivations/haghpanah2013-x2c-front-time.md (analysis X2c, hypothesis H1), and the
 # experiment experiments/x2c_front_time.jl with its configs. Expected values are closed
 # forms written here from the spec's equations and the derivation, step functions worked by
 # hand on dyadic data, values read from test/reference/ with load_reference, or the decided
-# values of the test list (Sec. 2; defaults D1, D3, D5, D8). Nothing is written in the
-# repository: the smoke run, the config copies and the synthetic reference files go under
-# mktempdir(). Symbols are those of the X2b derivation, Sec. 8.
+# values of the test list (Sec. 2; defaults D1, D3, D5, D8; question 4). Nothing is written
+# in the repository: the smoke run, the config copies and the synthetic reference files go
+# under mktempdir(). Symbols are those of the X2b derivation, Sec. 8.
 #
 # Interfaces these tests fix, where the list names none:
 # - `exit_y_envelopes` returns `(; breakpoints, y_lo, y_hi)`: `breakpoints` sorted and
@@ -26,14 +26,18 @@
 #   kept) and returns a NamedTuple with `stated` (`haghpanah2013_parameters()`), `y_feed`,
 #   `y_fixed` ((τ, y, atol) per entry, config order), `y_crossings` ((τ, level, atol), config
 #   order), `g_0`, `plateau_pairs` ((v id, T id) sorted by τ), `g_p`, `r_f`, `τ_e`, `W_1`,
-#   `W_2` (each a 2-tuple), `readings` and `check_readings` (vectors of Symbols) and `h_ε`;
+#   `W_2` (each a 2-tuple), `readings` and `check_readings` (vectors of Symbols), `h_ε`,
+#   `references` (one table per id used, in role order) and `final_readings` (the `T_final`
+#   reading, then the `y_final` reading, each `(; entry, quantity, tau, assumed)`);
+#   the script's `x2c_results(settings)` returns the summary (a `Dict`) and the text of
+#   `envelope.csv`;
 #   `main(config_path)` also refuses a `julia_threads` other than the running process's,
 #   before any run directory;
-# - the config holds `seed`, `[case]`, `[entries]` (`v_before` and `v_final` one id each,
-#   every other role a list), `[reconstruction]` (`W1_end`, `W2_start`, `W2_end`),
-#   `[readings]`, `[rounding]` (`h_eps`), `[execution]` and an empty `[departures]`; an id
-#   may appear once in all of `[entries]`, and one listed twice or in two roles is refused
-#   naming it and, for two roles, both roles;
+# - the config holds `seed`, `[case]`, `[entries]` (`v_before`, `v_final`, `T_final` and
+#   `y_final` one id each, every other role a list), `[reconstruction]` (`W1_end`,
+#   `W2_start`, `W2_end`), `[readings]`, `[rounding]` (`h_eps`), `[execution]` and an empty
+#   `[departures]`; an id may appear once in all of `[entries]`, and one listed twice or in
+#   two roles is refused naming it and, for two roles, both roles;
 # - where one change breaks several checks, the refusal is the first of: the keys and value
 #   types of the tables; the ids of `[entries]` (unknown, listed twice, in two roles); each
 #   entry alone (excluded, bound, unit, rtol, obtained, conditions, kind, parsed τ or
@@ -49,8 +53,10 @@
 #   and the tables `r_f_lo`, `r_f_hi` (`Theta_P` = Θ_P(r P_H), `Theta_f`, `E_star`);
 #   `[check_readings.<reading>]` with `label` (naming D1) and the tables `eps_hi`, `eps_lo`
 #   (`Theta_P_H`); and `references`, one table per id used (`id`, `role`, `value`, `atol`
-#   and `tau` for a fixed-time entry or `level` for a crossing entry). No key names beta or
-#   v_exit;
+#   and `tau` for a fixed-time entry or `level` for a crossing entry); and `final_readings`,
+#   the check of J1 (question 4), the `T_final` table then the `y_final` table
+#   (`reference_id`, `quantity`, `value`, `atol`, `rtol`, `obtained`, `tau`, `assumed`,
+#   `agrees`). No key names beta or v_exit;
 # - `envelope.csv` has the header
 #   `tau_start,tau_end,y_lo,y_hi,g_lo_r_f_lo,g_hi_r_f_lo,g_lo_r_f_hi,g_hi_r_f_hi`, one row
 #   per interval of the merged breakpoints, contiguous from 0 to τ_e, numbers at full
@@ -74,9 +80,11 @@ const FT_X2B_CONFIG = joinpath(ROOT, "experiments", "configs", "x2b_exit_velocit
 # The readings of default D1: the three compared, then the check.
 const FT_BASES = (:particle, :double_voidage, :bulk_density, :no_density)
 # The roles of [entries] (test list Sec. 2), in this order in the config.
-const FT_ROLES = ("y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "W1_crossings", "W2_crossings")
+const FT_ROLES = (
+    "y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "T_final", "y_final", "W1_crossings", "W2_crossings",
+)
 # Roles holding one id; every other role holds a list.
-const FT_SINGLE_ROLES = ("v_before", "v_final")
+const FT_SINGLE_ROLES = ("v_before", "v_final", "T_final", "y_final")
 # Data of FT14, dyadic: fixed and crossing entries meeting at τ_1 = 64 and τ_2 = 256.
 const FT14_FIXED = [(64.0, 0.0, 0.0), (256.0, 0.5, 0.0)]
 const FT14_CROSSINGS = [(64.0, 0.25, 0.0), (256.0, 0.25, 0.0)]
@@ -727,6 +735,8 @@ end
         ft_synthetic_entry("ft20-tau-y0.050", "tau at which y_CO2 at the column exit crosses 0.050", "", 518.0, 0.3),
         ft_synthetic_entry("ft20-T-tau2000", "T/T0 at the column exit", "; tau = 2000", 1.2044, 0.0059),
         ft_synthetic_entry("ft20-v-tau2000", "v/v0 at the column exit", "; tau = 2000", 1.215, 0.0059),
+        ft_synthetic_entry("ft20-v-tau1500", "v/v0 at the column exit", "; tau = 1500", 1.215, 0.0059),
+        ft_synthetic_entry("ft20-tau-v1.100", "tau at which v/v0 at the column exit crosses 1.100", "", 3100.0, 10.0),
     ]
     with_reference(alters::AbstractDict) = ft_changed(base, "case", "reference_file" => ft_reference_file(directory, alters, extra))
     base = TOML.parsefile(FT_CONFIG)
@@ -770,6 +780,11 @@ end
         ft_test_refused(() -> settings(entries("y_fixed" => "v2-y-tau495")), ["y_fixed"])
         ft_test_refused(() -> settings(entries("y_crossings" => [1])), ["y_crossings"])
         ft_test_refused(() -> settings(entries("v_before" => ["v2-v-tau250"])), ["v_before"])
+        # T_final and y_final are one reference id each, a string, as v_final (question 4).
+        ft_test_refused(() -> settings(entries("T_final" => ["v2-T-tau6000"])), ["T_final", "one reference id"])
+        ft_test_refused(() -> settings(entries("y_final" => ["v2-y-tau6000"])), ["y_final", "one reference id"])
+        ft_test_refused(() -> settings(entries("T_final" => 1)), ["T_final", "one reference id"])
+        ft_test_refused(() -> settings(entries("y_final" => 6000.0)), ["y_final", "one reference id"])
     end
 
     @testset "ids of [entries]" begin
@@ -778,13 +793,14 @@ end
         ft_test_refused(
             () -> settings(appended("W1_crossings", "v2-tau-T1.100-second")), ["v2-tau-T1.100-second", "W1_crossings", "W2_crossings"],
         )
+        ft_test_refused(() -> settings(entries("T_final" => "v2-T-tau1500")), ["v2-T-tau1500", "T_plateau", "T_final"])
     end
 
     @testset "an entry alone: $label" for (label, (id, alter, named)) in (
             "excluded" => ("v2-y-tau1500", Dict{String, Any}("excluded" => "synthetic reason of test FT20"), "excluded"),
             "one-sided bound" => ("v2-y-tau1500", Dict{String, Any}("bound" => "lower"), "bound"),
             "unit other than 1" => ("v2-v-tau250", Dict{String, Any}("unit" => "m/s"), "m/s"),
-            "rtol other than 0" => ("v2-v-tau6000", Dict{String, Any}("rtol" => 0.01), "0.01"),
+            "rtol other than 0" => ("v2-v-tau6000", Dict{String, Any}("rtol" => 0.01), ft_d(0.01)),
             "obtained other than digitised" => ("v2-tau-y0.020", Dict{String, Any}("obtained" => "printed"), "printed"),
             "conditions not starting with V2:" => (
                 "v2-T-tau1500", Dict{String, Any}("conditions" => "V9: breakthrough, UDS, N = 200; tau = 1500"), "V2:",
@@ -802,69 +818,119 @@ end
     @testset "y_crossings level outside (0, y_feed): $level" for level in ("0.155", "0.150", "-0.010")
         quantity = "tau at which y_CO2 at the column exit crosses $level, heat front"
         config = with_reference(Dict{String, Any}("v2-tau-y0.145" => Dict{String, Any}("quantity" => quantity)))
-        ft_test_refused(() -> settings(config), ["v2-tau-y0.145", string(parse(Float64, level))])
+        y_feed = haghpanah2013_parameters().operating.y_feed
+        ft_test_refused(() -> settings(config), ["v2-tau-y0.145", ft_d(parse(Float64, level)), "(0, $y_feed) (dimensionless)"])
     end
 
-    @testset "an entry of the wrong kind for its role: $role" for (role, id, fragments) in (
-            ("y_fixed", "ft20-T-tau400", ["T/T0"]),
-            ("y_crossings", "ft20-y-tau400", String[]),
-            ("T_plateau", "ft20-v-tau2000", ["v/v0"]),
-            ("W1_crossings", "ft20-tau-y0.050", ["y_CO2"]),
+    # The kind is the form and the quantity; the role's own kinds are named after it, so
+    # each fragment below names the entry's kind and differs from the role's.
+    @testset "an entry of the wrong kind for its role: $role" for (role, id, kind) in (
+            ("y_fixed", "ft20-T-tau400", "fixed-time T/T0"),
+            ("y_crossings", "ft20-y-tau400", "fixed-time y_CO2"),
+            ("v_plateau", "ft20-T-tau2000", "fixed-time T/T0"),
+            ("T_plateau", "ft20-v-tau2000", "fixed-time v/v0"),
+            ("W1_crossings", "ft20-tau-y0.050", "crossing y_CO2"),
+            ("W2_crossings", "ft20-v-tau2000", "fixed-time v/v0"),
         )
-        ft_test_refused(() -> settings(appended(role, id)), [id, role, fragments...])
+        ft_test_refused(() -> settings(appended(role, id)), [id, role, kind])
     end
-    @testset "an entry of the wrong kind for its role: v_before" begin
-        ft_test_refused(() -> settings(entries("v_before" => "ft20-T-tau400")), ["ft20-T-tau400", "T/T0", "v_before"])
+    @testset "an entry of the wrong kind for its role: $role" for (role, id, kind) in (
+            ("v_before", "ft20-T-tau400", "fixed-time T/T0"),
+            ("v_final", "ft20-tau-v1.100", "crossing v/v0"),
+            ("T_final", "ft20-y-tau400", "fixed-time y_CO2"),
+            ("T_final", "ft20-tau-v1.100", "crossing v/v0"),
+            ("y_final", "ft20-T-tau400", "fixed-time T/T0"),
+            ("y_final", "ft20-tau-y0.050", "crossing y_CO2"),
+        )
+        ft_test_refused(() -> settings(entries(role => id)), [id, role, kind])
+    end
+
+    # The J1 check at τ_e (question 4): T_final and y_final are two-sided intervals with
+    # rtol 0, as every V2 entry of X2c.
+    @testset "a J1 check entry alone: $label" for (label, (id, role, alter, named)) in (
+            "T_final one-sided bound" => ("v2-T-tau6000", "T_final", Dict{String, Any}("bound" => "lower"), ["bound", "lower"]),
+            "y_final rtol other than 0" => ("v2-y-tau6000", "y_final", Dict{String, Any}("rtol" => 0.01), ["rtol", ft_d(0.01)]),
+        )
+        ft_test_refused(() -> settings(with_reference(Dict{String, Any}(id => alter))), [id, role, named...])
     end
 
     @testset "the order of the windows" begin
         # W1 starts at 480, the lowest τ - atol of the W1 crossings.
-        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W1_end" => 470.0)), ["470.0", "480.0"])
-        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W1_end" => 3020.0)), ["3020.0", "3010.0"])
+        # Each names its config keys, which the later checks of regions, crossings and τ_e,
+        # refusing the same values, do not.
+        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W1_end" => 470.0)), ["W1_end = $(ft_d(470.0))", "480.0 (dimensionless"])
         ft_test_refused(
-            () -> settings(ft_changed(base, "reconstruction", "W2_start" => 5000.0, "W2_end" => 4500.0)), ["5000.0", "4500.0"],
+            () -> settings(ft_changed(base, "reconstruction", "W1_end" => 3020.0)), ["W1_end = $(ft_d(3020.0))", "W2_start = $(ft_d(3010.0))"],
+        )
+        ft_test_refused(
+            () -> settings(ft_changed(base, "reconstruction", "W2_start" => 5000.0, "W2_end" => 4500.0)),
+            ["W2_start = $(ft_d(5000.0))", "W2_end = $(ft_d(4500.0))"],
         )
         ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W1_end" => "560")), ["W1_end"])
     end
 
     @testset "an entry outside its region" begin
         at(τ::AbstractString) = Dict{String, Any}("conditions" => "V2: breakthrough, WENO, N = 2000; tau = $τ")
-        ft_test_refused(() -> settings(with_reference(Dict{String, Any}("v2-v-tau250" => at("600")))), ["v2-v-tau250", "600.0", "W1"])
+        ft_test_refused(
+            () -> settings(with_reference(Dict{String, Any}("v2-v-tau250" => at("600")))), ["v2-v-tau250", ft_d(600.0), "W1", ft_d(480.0)],
+        )
         plateau = ["v2-v-tau1500", "v2-T-tau1500"]
         ft_test_refused(
-            () -> settings(with_reference(Dict{String, Any}(id => at("550") for id in plateau))), ["550.0", "W1"]; any_of = plateau,
+            () -> settings(with_reference(Dict{String, Any}(id => at("550") for id in plateau))),
+            [ft_d(550.0), "W1", ft_d(560.0), ft_d(3010.0)]; any_of = plateau,
         )
         plateau = ["v2-v-tau2500", "v2-T-tau2500"]
         ft_test_refused(
-            () -> settings(with_reference(Dict{String, Any}(id => at("3500") for id in plateau))), ["3500.0", "W2"]; any_of = plateau,
+            () -> settings(with_reference(Dict{String, Any}(id => at("3500") for id in plateau))),
+            [ft_d(3500.0), "W2", ft_d(560.0), ft_d(3010.0)]; any_of = plateau,
         )
+        # T_final and y_final, one at a time, at τ = 5000: before τ_e = 6000 and after every
+        # other entry, so that only their own region check can refuse them (question 4).
+        @testset "$id not at τ_e" for (id, role) in (("v2-T-tau6000", "T_final"), ("v2-y-tau6000", "y_final"))
+            ft_test_refused(
+                () -> settings(with_reference(Dict{String, Any}(id => at("5000")))),
+                [id, "($role)", "tau = $(ft_d(5000.0))", "tau_e = $(ft_d(6000.0))"],
+            )
+        end
     end
 
     @testset "an unpaired plateau entry" begin
-        ft_test_refused(() -> settings(appended("T_plateau", "ft20-T-tau2000")), ["ft20-T-tau2000", "2000.0"])
-        ft_test_refused(() -> settings(appended("v_plateau", "ft20-v-tau2000")), ["ft20-v-tau2000", "2000.0"])
+        ft_test_refused(() -> settings(appended("T_plateau", "ft20-T-tau2000")), ["ft20-T-tau2000", ft_d(2000.0)])
+        ft_test_refused(() -> settings(appended("v_plateau", "ft20-v-tau2000")), ["ft20-v-tau2000", ft_d(2000.0)])
+        # Two v_plateau entries at one τ: neither can be the pair's one v/v0 entry.
+        ft_test_refused(() -> settings(appended("v_plateau", "ft20-v-tau1500")), ["v2-v-tau1500", "ft20-v-tau1500", ft_d(1500.0)])
     end
 
     @testset "a crossing interval not inside its window" begin
         W1 = ["v2-tau-T1.100-first", "v2-tau-v1.060-first"]
         W2 = ["v2-tau-T1.100-second", "v2-tau-v1.125-second"]
         # Upper end of W1: the crossings end at 552.
-        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W1_end" => 540.0)), ["552.0", "480.0", "540.0"]; any_of = W1)
+        ft_test_refused(
+            () -> settings(ft_changed(base, "reconstruction", "W1_end" => 540.0)),
+            ["552.0] (dimensionless; tau ± atol)", "[480.0, 540.0] (dimensionless)"]; any_of = W1,
+        )
         # Lower end of W2: [2958, 3042] begins before 3010.
         moved = with_reference(Dict{String, Any}("v2-tau-T1.100-second" => Dict{String, Any}("value" => 3000.0)))
-        ft_test_refused(() -> settings(moved), ["v2-tau-T1.100-second", "2958.0", "3042.0", "3010.0", "6000.0"])
+        ft_test_refused(
+            () -> settings(moved), ["v2-tau-T1.100-second", "[2958.0, 3042.0] (dimensionless; tau ± atol)", "[3010.0, 6000.0] (dimensionless)"],
+        )
         # Upper end of W2: the crossings end at 3624 and 3612.
-        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W2_end" => 3600.0)), ["3600.0", "3010.0"]; any_of = W2)
+        ft_test_refused(
+            () -> settings(ft_changed(base, "reconstruction", "W2_end" => 3600.0)), ["[3010.0, 3600.0] (dimensionless)"]; any_of = W2,
+        )
     end
 
     @testset "τ_e before an entry, and W2 ending after τ_e" begin
         final = Dict{String, Any}("conditions" => "V2: breakthrough, WENO, N = 2000; tau = 4100")
-        early = ft_changed(with_reference(Dict{String, Any}("v2-v-tau6000" => final)), "reconstruction", "W2_end" => 4100.0)
-        ft_test_refused(() -> settings(early), ["v2-y-tau4200", "4200.0", "4100.0"])
+        # T_final and y_final move with v_final, so that they stay at τ_e (question 4).
+        moved = Dict{String, Any}(id => final for id in ("v2-v-tau6000", "v2-T-tau6000", "v2-y-tau6000"))
+        early = ft_changed(with_reference(moved), "reconstruction", "W2_end" => 4100.0)
+        ft_test_refused(() -> settings(early), ["v2-y-tau4200", ft_d(4200.0), ft_d(4100.0)])
         # τ + atol = 3711.5 + 2300 = 6011.5, after τ_e = 6000.
         wide = with_reference(Dict{String, Any}("v2-tau-y0.145" => Dict{String, Any}("atol" => 2300.0)))
-        ft_test_refused(() -> settings(wide), ["v2-tau-y0.145", "6011.5", "6000.0"])
-        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W2_end" => 6500.0)), ["6500.0", "6000.0"])
+        ft_test_refused(() -> settings(wide), ["v2-tau-y0.145", ft_d(6011.5), ft_d(6000.0)])
+        # Named by its key: retained_time_bounds refuses the same values in other words.
+        ft_test_refused(() -> settings(ft_changed(base, "reconstruction", "W2_end" => 6500.0)), ["W2_end = $(ft_d(6500.0))", ft_d(6000.0)])
     end
 
     @testset "invalid [readings]" begin
@@ -909,7 +975,7 @@ end
     end
 end
 
-@testset "FT21: the committed x2c configs hold the entries, windows, readings and half-digit of the test list and pass the checks [test list Sec. 2; defaults D1, D3, D5, D8]" begin
+@testset "FT21: the committed x2c configs hold the entries, windows, readings and half-digit of the test list and pass the checks [test list Sec. 2; defaults D1, D3, D5, D8; question 4]" begin
     config, smoke = TOML.parsefile.((FT_CONFIG, FT_SMOKE_CONFIG))
     @test config["case"] == Dict{String, Any}(
         "spec" => "haghpanah2013", "parameter_set" => "base", "reference_file" => "test/reference/haghpanah2013.toml",
@@ -926,7 +992,7 @@ end
     used = first.(ft_role_ids(config))
     @test allunique(used)
     @test sort(used) == sort!([e.id for e in load_reference(FT_REFERENCE) if startswith(e.id, "v2-")])
-    @test length(used) == 38
+    @test length(used) == 40
 
     @test length(roles["y_fixed"]) == 18
     @test all(id -> kind(id) == (:fixed, "y_CO2"), roles["y_fixed"])
@@ -946,6 +1012,13 @@ end
     @test roles["v_final"] == "v2-v-tau6000"
     @test inputs.τ_e == 6000
     @test inputs.plateau_pairs == [("v2-v-tau1500", "v2-T-tau1500"), ("v2-v-tau2500", "v2-T-tau2500")]
+    # The check of J1 at τ_e (question 4): one fixed-time T/T0 and one y_CO2 entry.
+    @test roles["T_final"] == "v2-T-tau6000"
+    @test roles["y_final"] == "v2-y-tau6000"
+    @test kind(roles["T_final"]) == (:fixed, "T/T0")
+    @test kind(roles["y_final"]) == (:fixed, "y_CO2")
+    @test ft_tau(entries[roles["T_final"]]) == inputs.τ_e
+    @test ft_tau(entries[roles["y_final"]]) == inputs.τ_e
 
     # Windows (defaults D3, D8): W1 starts at the lowest τ - atol of the W1 crossings,
     # W2 ends at τ_e, and each crossing interval lies inside its window at both ends.
@@ -1003,13 +1076,47 @@ end
 end
 
 """
+    ft_agrees(entry::ReferenceEntry, assumed::Real) -> Bool
+
+Whether the value J1 assumes lies within the entry's tolerance, by the two-sided rule of
+`test/reference/README.md`: |assumed − value| ≤ atol + rtol |value|, written here.
+"""
+ft_agrees(entry::ReferenceEntry, assumed::Real) = abs(assumed - entry.value) <= entry.atol + entry.rtol * abs(entry.value)
+
+"""
+    ft_expected_final_readings(config::AbstractDict) -> Vector{Dict{String, Any}}
+
+The `final_readings` tables a run of the parsed `config` must write (question 4; test list
+Sec. 2): the `T_final` table, then the `y_final` table, each from the entry read here with
+`load_reference` (the reference file relative to the repository, or absolute), with its
+parsed τ, the value J1 assumes at τ_e (T/T0 = 1; y_CO2 = y_feed of
+`haghpanah2013_parameters()`) and `ft_agrees`.
+"""
+function ft_expected_final_readings(config::AbstractDict)
+    entries = Dict(e.id => e for e in load_reference(joinpath(ROOT, config["case"]["reference_file"])))
+    y_feed = haghpanah2013_parameters().operating.y_feed
+    listed = (
+        (config["entries"]["T_final"], "T/T0", 1.0),
+        (config["entries"]["y_final"], "y_CO2", y_feed),
+    )
+    return [
+        Dict{String, Any}(
+            "reference_id" => id, "quantity" => quantity, "value" => entries[id].value, "atol" => entries[id].atol,
+            "rtol" => entries[id].rtol, "obtained" => entries[id].obtained, "tau" => ft_tau(entries[id]),
+            "assumed" => assumed, "agrees" => ft_agrees(entries[id], assumed),
+        ) for (id, quantity, assumed) in listed
+    ]
+end
+
+"""
     ft_summary_checks(summary::AbstractDict, config::AbstractDict) -> Nothing
 
 The results of FT22 in a parsed `summary` of a run of the parsed `config`: every Θ_P,
 Θ_f, Θ_V2 and E* equals the function called directly on the inputs rebuilt here
 (`ft_inputs`) and on the corners of `rounding_corners`; the bands, pairs and windows equal
 those rebuilt here; every reference used is recorded with the value, atol and parsed τ or
-level read here with `load_reference`.
+level read here with `load_reference`; `final_readings` equals
+`ft_expected_final_readings` as an ordered list.
 """
 function ft_summary_checks(summary::AbstractDict, config::AbstractDict)
     inputs = ft_inputs(config, ROOT)
@@ -1088,6 +1195,9 @@ function ft_summary_checks(summary::AbstractDict, config::AbstractDict)
     @test length(recorded) == length(expected)
     @test Dict(r["id"] => r for r in recorded) == expected
 
+    # The check of J1 at τ_e (question 4), as an ordered list: T_final, then y_final.
+    @test get(summary, "final_readings", nothing) == ft_expected_final_readings(config)
+
     # No value of (X2b-1): X2c reports neither β nor the steady exit velocity.
     @test !any(key -> occursin("beta", key) || occursin("v_exit", key), ft_keys(summary))
     return nothing
@@ -1128,7 +1238,7 @@ function ft_envelope_checks(path::AbstractString, summary::AbstractDict, y_feed:
     return nothing
 end
 
-@testset "FT22: x2c experiment smoke run, every recorded value equal to the functions called directly [experiments rule; tests rule; derivation Sec. 7]" begin
+@testset "FT22: x2c experiment smoke run, every recorded value equal to the functions called directly, and the J1 check readings [experiments rule; tests rule; derivation Sec. 7; question 4]" begin
     # A copy with this session's julia_threads (smoke.jl).
     session_config = smoke_session_config(FT_SMOKE_CONFIG)
     config = TOML.parsefile(session_config)
@@ -1184,5 +1294,69 @@ end
         s = call_sandbox(ft_script_sandbox(), :x2c_settings, config, ROOT)
         @test s.plateau_pairs == pairs
         @test s.g_p == (min(g[1][1], g[2][1]), max(g[1][2], g[2][2]))
+    end
+end
+
+@testset "FT25: J1 check readings that disagree are recorded, not refused, and enter no bound [question 4; derivation J1; test/reference/README.md (two-sided rule)]" begin
+    sandbox = ft_script_sandbox()
+    results(config::AbstractDict) = call_sandbox(sandbox, :x2c_results, call_sandbox(sandbox, :x2c_settings, config, ROOT))
+    committed = TOML.parsefile(FT_CONFIG)
+    real_summary, real_envelope = results(committed)
+    @test committed["entries"]["T_final"] == "v2-T-tau6000"
+    @test committed["entries"]["y_final"] == "v2-y-tau6000"
+    final_ids = ("v2-T-tau6000", "v2-y-tau6000")
+    # The summary without the two J1 entries' records, which alone may differ.
+    others(s::AbstractDict) = Dict{String, Any}(k => v for (k, v) in s if !(k in ("final_readings", "references")))
+    kept(s::AbstractDict) = [r for r in s["references"] if !(r["id"] in final_ids)]
+
+    y_feed = haghpanah2013_parameters().operating.y_feed
+    a = 2.0^-7
+    directory = mktempdir()
+    # (T/T0, y_CO2) of the two replaced entries and whether J1 agrees with each.
+    cases = (
+        "(i) T/T0 on the boundary, y_CO2 outside" => ((1 + 2.0^-7, y_feed - 2.0^-6), (true, false)),
+        "(ii) T/T0 outside, y_CO2 at y_feed" => ((1 + 2.0^-6, y_feed), (false, true)),
+    )
+    @testset "$label" for (label, ((V_T, V_y), agrees)) in cases
+        alters = Dict{String, Any}(
+            "v2-T-tau6000" => ft_synthetic_entry("v2-T-tau6000", "T/T0 at the column exit", "; tau = 6000", V_T, a),
+            "v2-y-tau6000" => ft_synthetic_entry("v2-y-tau6000", "y_CO2 at the column exit", "; tau = 6000", V_y, a),
+        )
+        config = deepcopy(committed)
+        config["case"]["reference_file"] = ft_reference_file(directory, alters, Dict{String, Any}[])
+        @test isabspath(config["case"]["reference_file"])
+        entries = Dict(e.id => e for e in load_reference(config["case"]["reference_file"]))
+        # The premise: the entries read back as written, and the distances and tolerances
+        # are exact, so that the boundary case is on the boundary.
+        @test (entries["v2-T-tau6000"].value, entries["v2-y-tau6000"].value) == (V_T, V_y)
+        @test abs(1.0 - V_T) in (2.0^-7, 2.0^-6)
+        @test abs(y_feed - V_y) in (2.0^-6, 0.0)
+        @test all(entries[id].atol + entries[id].rtol * abs(entries[id].value) == a for id in final_ids)
+        @test [ft_agrees(entries["v2-T-tau6000"], 1.0), ft_agrees(entries["v2-y-tau6000"], y_feed)] == collect(agrees)
+
+        # A disagreement is recorded, not refused.
+        outcome = try
+            results(config)
+        catch err
+            err
+        end
+        @test !(outcome isa Exception)
+        if !(outcome isa Exception)
+            summary, envelope = outcome
+            @test [r["agrees"] for r in get(summary, "final_readings", [])] == collect(agrees)
+            @test get(summary, "final_readings", nothing) == ft_expected_final_readings(config)
+            recorded = Dict(r["id"] => r for r in summary["references"])
+            for id in final_ids
+                @test (recorded[id]["value"], recorded[id]["atol"], recorded[id]["tau"]) == (entries[id].value, a, 6000.0)
+            end
+
+            # The readings enter no bound: every other field of the summary, and the envelope
+            # output, as on the real file (exact).
+            @test sort!(collect(keys(summary))) == sort!(collect(keys(real_summary)))
+            @test others(summary) == others(real_summary)
+            @test kept(summary) == kept(real_summary)
+            @test length(summary["references"]) == length(real_summary["references"])
+            @test envelope == real_envelope
+        end
     end
 end

@@ -4,8 +4,9 @@
 # E* = Theta_f - Theta_V2 of derivation Sec. 7. Stated inputs, no departure. Derivation:
 # docs/derivations/haghpanah2013-x2c-front-time.md (verified 2026-12-03); test list and
 # decisions: docs/plans/haghpanah2013-reproduction-x2c-tests.md (questions 1-3 and
-# defaults D1-D12, decided 2026-12-03). Every result is conditional on J1-J5 (derivation
-# Sec. 6). The final exit velocity r_f is read from v2-v-tau6000 (question 3 (a)).
+# defaults D1-D12, decided 2026-12-03; question 4, decided 2026-12-04). Every result is
+# conditional on J1-J5 (derivation Sec. 6). The final exit velocity r_f is read from
+# v2-v-tau6000 (question 3 (a)); v2-T-tau6000 and v2-y-tau6000 check J1 (question 4 (a)).
 # Run: julia --project experiments/x2c_front_time.jl experiments/configs/x2c_front_time.toml
 # Required by start_run; nothing in the analysis is random.
 seed = 1
@@ -19,7 +20,7 @@ parameter_set = "base"
 # Every V2 entry is read from this file by reference id; the run only reads it.
 reference_file = "test/reference/haghpanah2013.toml"
 
-# The V2 entries by role (test list Sec. 2). All 38 V2 entries are used, each in one role.
+# The V2 entries by role (test list Sec. 2), each id in one role; all 40 V2 entries are used.
 [entries]
 # Fixed-time y_CO2 at the column exit; tau is parsed from `tau = <x>` in the conditions.
 y_fixed = [
@@ -42,6 +43,10 @@ T_plateau = ["v2-T-tau1500", "v2-T-tau2500"]
 # v/v0 after the heat front: the final exit velocity r_f, (X2c-7) under J1 (question 3
 # (a)); its tau is tau_e.
 v_final = "v2-v-tau6000"
+# T/T0 and y_CO2 at tau_e: the check of J1 (T/T0 = 1, y_CO2 = y_feed at tau_e; question 4
+# (a)), recorded as final_readings. They enter no bound.
+T_final = "v2-T-tau6000"
+y_final = "v2-y-tau6000"
 # T/T0 and v/v0 crossings of each front: W1 starts at the lowest lower end (tau - atol) of
 # W1_crossings (default D3), and each window must contain its crossings' intervals.
 W1_crossings = ["v2-tau-T1.100-first", "v2-tau-v1.060-first"]

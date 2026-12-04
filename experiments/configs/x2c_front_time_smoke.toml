@@ -23,6 +23,9 @@ v_before = "v2-v-tau250"
 v_plateau = ["v2-v-tau1500", "v2-v-tau2500"]
 T_plateau = ["v2-T-tau1500", "v2-T-tau2500"]
 v_final = "v2-v-tau6000"
+# The check of J1 at tau_e (question 4 (a)); they enter no bound.
+T_final = "v2-T-tau6000"
+y_final = "v2-y-tau6000"
 W1_crossings = ["v2-tau-T1.100-first", "v2-tau-v1.060-first"]
 W2_crossings = ["v2-tau-T1.100-second", "v2-tau-v1.125-second"]
 
