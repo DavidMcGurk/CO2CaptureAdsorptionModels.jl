@@ -1,0 +1,48 @@
+# Smoke configuration of experiments/x2c_front_time.jl (tests FT21, FT22): the full entries
+# and windows of x2c_front_time.toml, with the readings particle and double_voidage and the
+# check reading no_density (test list FT22). Not a result; the comments of
+# x2c_front_time.toml give the sources.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+reference_file = "test/reference/haghpanah2013.toml"
+
+[entries]
+y_fixed = [
+    "v2-y-tau495", "v2-y-tau500", "v2-y-tau505", "v2-y-tau510", "v2-y-tau535", "v2-y-tau540",
+    "v2-y-tau545", "v2-y-tau549", "v2-y-tau1500", "v2-y-tau2500", "v2-y-tau3010", "v2-y-tau3100",
+    "v2-y-tau3200", "v2-y-tau3300", "v2-y-tau3800", "v2-y-tau3900", "v2-y-tau4000", "v2-y-tau4200",
+]
+y_crossings = [
+    "v2-tau-y0.020", "v2-tau-y0.040", "v2-tau-y0.060", "v2-tau-y0.080", "v2-tau-y0.100",
+    "v2-tau-y0.120", "v2-tau-y0.130", "v2-tau-y0.135", "v2-tau-y0.140", "v2-tau-y0.145",
+]
+v_before = "v2-v-tau250"
+v_plateau = ["v2-v-tau1500", "v2-v-tau2500"]
+T_plateau = ["v2-T-tau1500", "v2-T-tau2500"]
+v_final = "v2-v-tau6000"
+# The check of J1 at tau_e (question 4 (a)); they enter no bound.
+T_final = "v2-T-tau6000"
+y_final = "v2-y-tau6000"
+W1_crossings = ["v2-tau-T1.100-first", "v2-tau-v1.060-first"]
+W2_crossings = ["v2-tau-T1.100-second", "v2-tau-v1.125-second"]
+
+[reconstruction]
+W1_end = 560.0
+W2_start = 3010.0
+W2_end = 6000.0
+
+[readings]
+readings = ["particle", "double_voidage"]
+check_readings = ["no_density"]
+
+[rounding]
+h_eps = 0.005    # 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

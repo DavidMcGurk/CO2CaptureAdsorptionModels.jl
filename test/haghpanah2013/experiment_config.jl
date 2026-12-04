@@ -162,6 +162,18 @@ end
         false
     end
     @test x2b_loaded
+    # The X2c configs likewise, by their script's x2c_settings: their [case] holds a
+    # reference_file and they have no [numerics]. A missing script fails the x2c configs
+    # only, not the others.
+    x2c = Module(gensym(:x2c))
+    x2c_loaded = try
+        Base.include(x2c, joinpath(root, "experiments", "x2c_front_time.jl"))
+        true
+    catch caught
+        caught isa SystemError || rethrow()
+        false
+    end
+    @test x2c_loaded
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -174,6 +186,7 @@ end
     in_script = (sandbox::Module, name::Symbol, args...) -> call_sandbox(sandbox, name, args...)
     x2d_configs = String[]
     x2b_configs = String[]
+    x2c_configs = String[]
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
@@ -196,6 +209,11 @@ end
         if startswith(basename(file), "x2b_exit_velocity")
             push!(x2b_configs, relpath(file, root))
             @test x2b_loaded && call_sandbox(x2b, :x2b_settings, config, root) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "x2c_front_time")
+            push!(x2c_configs, relpath(file, root))
+            @test x2c_loaded && call_sandbox(x2c, :x2c_settings, config, root) isa NamedTuple
             continue
         end
         haskey(config, "case") && @test call(:case_parameters, config) isa Haghpanah2013Parameters
@@ -246,4 +264,5 @@ end
     @test x2b_configs == joinpath.(
         "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
     )
+    @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
 end

@@ -23,6 +23,7 @@ isdefined(@__MODULE__, :haghpanah2013_fixtures) || include("fixtures.jl")
 const SMOKE_CONFIGS = (
     "breakthrough_smoke.toml", "breakthrough_chunked_smoke.toml", "cycle_smoke.toml", "profile_smoke.toml",
     "css_cost_probe_smoke.toml", "x2d_productivity_basis_smoke.toml", "x2b_exit_velocity_smoke.toml",
+    "x2c_front_time_smoke.toml",
 )
 
 """

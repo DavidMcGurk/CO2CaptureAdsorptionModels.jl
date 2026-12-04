@@ -1,0 +1,86 @@
+# X2c: stoichiometric time of the breakthrough, Theta_P of (X2c-5) at the feed state, for
+# the readings of the capacity basis (E1), against the CO2 retained over the whole V2 exit
+# curve, Theta_V2 of (X2c-8), bounded by (X2c-9) from the V2 entries; the break-even excess
+# E* = Theta_f - Theta_V2 of derivation Sec. 7. Stated inputs, no departure. Derivation:
+# docs/derivations/haghpanah2013-x2c-front-time.md (verified 2026-12-03); test list and
+# decisions: docs/plans/haghpanah2013-reproduction-x2c-tests.md (questions 1-3 and
+# defaults D1-D12, decided 2026-12-03; question 4, decided 2026-12-04). Every result is
+# conditional on J1-J5 (derivation Sec. 6). The final exit velocity r_f is read from
+# v2-v-tau6000 (question 3 (a)); v2-T-tau6000 and v2-y-tau6000 check J1 (question 4 (a)).
+# Run: julia --project experiments/x2c_front_time.jl experiments/configs/x2c_front_time.toml
+# Required by start_run; nothing in the analysis is random.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+# haghpanah2013_parameters(): Table 2, the Table 3 column group, and the operating group of
+# Table 4, whose P_H = 1 bar, T_feed and y_feed = 0.15 are those of the breakthrough
+# (spec 7.1 feed rows).
+parameter_set = "base"
+# Every V2 entry is read from this file by reference id; the run only reads it.
+reference_file = "test/reference/haghpanah2013.toml"
+
+# The V2 entries by role (test list Sec. 2), each id in one role; all 40 V2 entries are used.
+[entries]
+# Fixed-time y_CO2 at the column exit; tau is parsed from `tau = <x>` in the conditions.
+y_fixed = [
+    "v2-y-tau495", "v2-y-tau500", "v2-y-tau505", "v2-y-tau510", "v2-y-tau535", "v2-y-tau540",
+    "v2-y-tau545", "v2-y-tau549", "v2-y-tau1500", "v2-y-tau2500", "v2-y-tau3010", "v2-y-tau3100",
+    "v2-y-tau3200", "v2-y-tau3300", "v2-y-tau3800", "v2-y-tau3900", "v2-y-tau4000", "v2-y-tau4200",
+]
+# Crossing times of y_CO2 at fixed levels; the level is parsed from `crosses <x>` in the
+# quantity.
+y_crossings = [
+    "v2-tau-y0.020", "v2-tau-y0.040", "v2-tau-y0.060", "v2-tau-y0.080", "v2-tau-y0.100",
+    "v2-tau-y0.120", "v2-tau-y0.130", "v2-tau-y0.135", "v2-tau-y0.140", "v2-tau-y0.145",
+]
+# v/v0 before W1, with T/T0 = 1 there (J4): the band g_0.
+v_before = "v2-v-tau250"
+# v/v0 and T/T0 on the plateau between W1 and W2, paired by their tau (J4); g_p is the hull
+# of the pairs' intervals (default D9).
+v_plateau = ["v2-v-tau1500", "v2-v-tau2500"]
+T_plateau = ["v2-T-tau1500", "v2-T-tau2500"]
+# v/v0 after the heat front: the final exit velocity r_f, (X2c-7) under J1 (question 3
+# (a)); its tau is tau_e.
+v_final = "v2-v-tau6000"
+# T/T0 and y_CO2 at tau_e: the check of J1 (T/T0 = 1, y_CO2 = y_feed at tau_e; question 4
+# (a)), recorded as final_readings. They enter no bound.
+T_final = "v2-T-tau6000"
+y_final = "v2-y-tau6000"
+# T/T0 and v/v0 crossings of each front: W1 starts at the lowest lower end (tau - atol) of
+# W1_crossings (default D3), and each window must contain its crossings' intervals.
+W1_crossings = ["v2-tau-T1.100-first", "v2-tau-v1.060-first"]
+W2_crossings = ["v2-tau-T1.100-second", "v2-tau-v1.125-second"]
+
+# Windows of the reconstruction (derivation Sec. 5.2). The start of W1 is not a number
+# here: it is computed from W1_crossings (default D3). tau_e is not a key: it is the tau of
+# v_final.
+[reconstruction]
+# Past the upper ends of the W1 crossings and past v2-y-tau549 (default D3).
+W1_end = 560.0
+# v2-y-tau3010, the first y entry of the second transition (default D3).
+W2_start = 3010.0
+# J3 alone: W2 runs to tau_e = 6000, the tau of v2-v-tau6000 (default D8).
+W2_end = 6000.0
+
+# Readings of the capacity basis (default D1): chi = 1 (E1 (a)), 1 - eps and 1/(1 - eps);
+# the no-density reading (chi = 1/rho_s) only as Theta_P(P_H), the check of D1.
+[readings]
+readings = ["particle", "double_voidage", "bulk_density"]
+check_readings = ["no_density"]
+
+[rounding]
+# Half the last printed digit of eps (Table 3: 0.37), carried at the two corners of
+# rounding_corners(p, 0, h_eps, 0) (rounding rule shared by X2a-X2c, X2b test list Sec. 2;
+# default D5). It becomes the argument h_ε; the key is ASCII because a TOML bare key may
+# hold only ASCII letters, digits, _ and -.
+h_eps = 0.005    # 1
+
+# Julia and BLAS threads (A2b W7): one each.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Changes to the stated inputs (decision 9): none. The rounding corners are not
+# departures; the run builds them with rounding_corners.
+[departures]
