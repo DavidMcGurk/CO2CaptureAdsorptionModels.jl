@@ -1,9 +1,8 @@
 # Throughput report of the A2b benchmark batches (A2b W13; plan Sec. 5, Reporting).
 # Run: julia --project experiments/throughput_report.jl experiments/configs/throughput_report.toml
 #
-# Not runnable as committed: the batch run IDs exist only once the batches have run, and
-# memory_fraction is still to be decided. The report refuses the config until both are
-# filled in.
+# The batch run IDs name directories in the results root, not in the repository; the
+# report refuses the config where a listed batch has no batch.toml.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report builds the X1 schedules and simulates nothing.
@@ -14,14 +13,44 @@ blas_threads = 1
 [report]
 # Batch run directory names in the results root (batch_<config stem>_<stamp>_<commit>),
 # from batches made with experiments/launch.jl from a worktree at a commit on origin/main.
-batches = []
+batches = [
+    "batch_k1_pilot_20261203T134446.112Z_872a988",
+    "batch_k1_matrix_1_c1_20261203T134912.847Z_872a988",
+    "batch_k1_matrix_2_c14_20261203T135316.209Z_872a988",
+    "batch_k1_matrix_3_c5_20261203T140329.209Z_872a988",
+    "batch_k1_matrix_4_c10_20261203T140801.024Z_872a988",
+    "batch_k1_matrix_5_c10_20261203T141250.493Z_872a988",
+    "batch_k1_matrix_6_c5_20261203T141809.946Z_872a988",
+    "batch_k1_matrix_7_c14_20261203T142244.487Z_872a988",
+    "batch_k1_matrix_8_c1_20261203T143430.993Z_872a988",
+    "batch_k1_sustained_c10_20261203T144347.765Z_872a988",
+    "batch_k1_sustained_c14_20261203T151650.497Z_872a988",
+    "batch_k2_single_20261203T163138.003Z_872a988",
+    "batch_k3_single_20261203T163240.891Z_872a988",
+    "batch_k3n_single_20261203T220114.184Z_942e8e0",
+    "batch_k4_memory_20261203T163347.691Z_872a988",
+    "batch_k6_threads_20261203T220510.416Z_942e8e0",
+]
 # The K4 batch: the members whose maxrss is fitted against their stored states.
-memory_batches = []
+memory_batches = [
+    "batch_k4_memory_20261203T163347.691Z_872a988",
+]
 # The K1 matrix batches: one workload at several concurrencies, for the slowdown at c.
-slowdown_batches = []
+slowdown_batches = [
+    "batch_k1_matrix_1_c1_20261203T134912.847Z_872a988",
+    "batch_k1_matrix_2_c14_20261203T135316.209Z_872a988",
+    "batch_k1_matrix_3_c5_20261203T140329.209Z_872a988",
+    "batch_k1_matrix_4_c10_20261203T140801.024Z_872a988",
+    "batch_k1_matrix_5_c10_20261203T141250.493Z_872a988",
+    "batch_k1_matrix_6_c5_20261203T141809.946Z_872a988",
+    "batch_k1_matrix_7_c14_20261203T142244.487Z_872a988",
+    "batch_k1_matrix_8_c1_20261203T143430.993Z_872a988",
+]
 # Candidate concurrency levels for the X1 projection: those of the K1 matrix.
 concurrency = [1, 5, 10, 14]
-# memory_fraction = ...   # required: the fraction of the machine's memory runs may use
+# The fraction (dimensionless) of the machine's total memory that runs may use, decided
+# on 2026-12-03 (A2b plan, Sec. 7, question 7).
+memory_fraction = 0.75
 # The batch config written at the memory-limited concurrency c (K2 at that concurrency,
 # n = 3c members).
 limited_batch = "experiments/configs/benchmark/batches/k2_single.toml"
