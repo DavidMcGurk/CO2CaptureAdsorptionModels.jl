@@ -5,10 +5,12 @@
 # (X2c-8), bounded by (X2c-9) from the V2 entries, which are read by reference id from the
 # config's reference file, which is only read; and the break-even excess E* = Θ_f - Θ_V2
 # (derivation Sec. 7). The final exit velocity r_f is read from v2-v-tau6000 (question
-# 3 (a)). Derivation: docs/derivations/haghpanah2013-x2c-front-time.md; test list and
-# decisions: docs/plans/haghpanah2013-reproduction-x2c-tests.md (Sec. 2). Every result is
-# conditional on J1-J5 (derivation Sec. 6). Nothing is simulated and Mocca is not loaded.
-# Writes summary.toml and envelope.csv.
+# 3 (a)). v2-T-tau6000 and v2-y-tau6000, at tau_e, are recorded as the check of J1 and
+# enter no bound (question 4 (a)). Derivation:
+# docs/derivations/haghpanah2013-x2c-front-time.md; test list and decisions:
+# docs/plans/haghpanah2013-reproduction-x2c-tests.md (Sec. 2).
+# Every result is conditional on J1-J5 (derivation Sec. 6). Nothing is simulated and Mocca
+# is not loaded. Writes summary.toml and envelope.csv.
 #
 #     julia --project experiments/x2c_front_time.jl experiments/configs/x2c_front_time.toml
 using CO2CaptureAdsorptionModels
@@ -30,7 +32,9 @@ required and no other is accepted. `[departures]` must be empty (decision 9).
 const X2C_KEYS = Dict(
     "top level" => ["seed", "case", "entries", "reconstruction", "readings", "rounding", "execution", "departures"],
     "[case]" => ["spec", "parameter_set", "reference_file"],
-    "[entries]" => ["y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "W1_crossings", "W2_crossings"],
+    "[entries]" => [
+        "y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "T_final", "y_final", "W1_crossings", "W2_crossings",
+    ],
     "[reconstruction]" => ["W1_end", "W2_start", "W2_end"],
     "[readings]" => ["readings", "check_readings"],
     "[rounding]" => ["h_eps"],
@@ -41,15 +45,18 @@ const X2C_KEYS = Dict(
     X2C_ROLES -> Tuple{Vararg{String}}
 
 The roles of `[entries]` (test list Sec. 2), in the order in which their ids are checked.
+`T_final` and `y_final` are the check of J1 at τ_e (question 4): they enter no bound.
 """
-const X2C_ROLES = ("y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "W1_crossings", "W2_crossings")
+const X2C_ROLES = (
+    "y_fixed", "y_crossings", "v_before", "v_plateau", "T_plateau", "v_final", "T_final", "y_final", "W1_crossings", "W2_crossings",
+)
 
 """
     X2C_SINGLE_ROLES -> Tuple{Vararg{String}}
 
 The roles of `[entries]` that hold one reference id; every other role holds a list.
 """
-const X2C_SINGLE_ROLES = ("v_before", "v_final")
+const X2C_SINGLE_ROLES = ("v_before", "v_final", "T_final", "y_final")
 
 """
     X2C_NONEMPTY_ROLES -> Tuple{Vararg{String}}
@@ -72,6 +79,8 @@ const X2C_ROLE_KINDS = Dict(
     "v_plateau" => (:fixed, ("v/v0",)),
     "T_plateau" => (:fixed, ("T/T0",)),
     "v_final" => (:fixed, ("v/v0",)),
+    "T_final" => (:fixed, ("T/T0",)),
+    "y_final" => (:fixed, ("y_CO2",)),
     "W1_crossings" => (:crossing, ("T/T0", "v/v0")),
     "W2_crossings" => (:crossing, ("T/T0", "v/v0")),
 )
@@ -277,18 +286,25 @@ the `repository` root (an absolute path is kept):
   (default D3) to `W1_end`, and `W_2` (all 1, each a 2-tuple);
 - `readings` and `check_readings` (vectors of Symbols, bases of
   `capacity_basis_factor`), and `h_ε` (1), the half-digit of ε;
-- `references`: per id used, in role order, the table recorded in the summary.
+- `references`: per id used, in role order, the table recorded in the summary;
+- `final_readings`: the check of J1 at τ_e (question 4), the `T_final` reading, then the
+  `y_final` reading, each `(; entry, quantity, tau, assumed)` with `quantity` `"T/T0"` or
+  `"y_CO2"`, `tau` the entry's parsed τ (equal to τ_e, which the checks require) and the
+  value J1 `assumed` there, 1 for T/T0 and `y_feed` of the stated inputs for y_CO2 (all
+  1). They enter no bound.
 
 Checks, refusing with an error that names the key, id or value, in this order (FT20):
-the keys and value types of the tables (`[case]` naming the spec `haghpanah2013`, the
-parameter set `base` and an existing reference file; the thread counts of `[execution]`,
-A2b W7; an empty `[departures]`, decision 9; known readings, in one list only; a
-non-negative `h_eps`); the ids of `[entries]` (unknown, listed twice, in two roles); each
-entry alone (`x2c_entry`); the order of the windows (W1 start ≤ W1_end ≤ W2_start ≤
-W2_end); then the entries against their regions, the plateau pairs, the crossings inside
-their windows, τ_e after every entry, and W2 ending at or before τ_e. Last, the
-reconstruction itself must fit J3 (`retained_time_interval`). Whether `julia_threads`
-matches the running process is checked by `apply_execution` in `main`.
+the keys and value types of the tables (`v_before`, `v_final`, `T_final` and `y_final`
+one id each; `[case]` naming the spec `haghpanah2013`, the parameter set `base` and an
+existing reference file; the thread counts of `[execution]`, A2b W7; an empty
+`[departures]`, decision 9; known readings, in one list only; a non-negative `h_eps`);
+the ids of `[entries]` (unknown, listed twice, in two roles); each entry alone
+(`x2c_entry`); the order of the windows (W1 start ≤ W1_end ≤ W2_start ≤ W2_end); then
+the entries against their regions, the plateau pairs, the crossings inside their
+windows, `T_final` and `y_final` at τ_e, τ_e after every entry, and W2 ending at or
+before τ_e. Last, the reconstruction itself must fit J3 (`retained_time_interval`).
+Whether `julia_threads` matches the running process is checked by `apply_execution` in
+`main`.
 """
 function x2c_settings(config::AbstractDict, repository::AbstractString)
     # The keys and value types of the tables.
@@ -416,9 +432,17 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
             ),
         )
     end
-    # τ_e, the τ of v_final, after every entry; W2 ending at or before it.
+    # τ_e is the τ of v_final. T_final and y_final, the check of J1, lie at τ_e.
     final = only(checked["v_final"])
     τ_e = final.parsed
+    for role in ("T_final", "y_final"), c in checked[role]
+        c.parsed == τ_e || throw(
+            ArgumentError(
+                "reference entry $(repr(c.id)) ($role) at tau = $(c.parsed) (dimensionless) lies outside its region: it checks J1 at tau_e = $τ_e (dimensionless), the tau of v_final $(repr(final.id)) (question 4)",
+            ),
+        )
+    end
+    # τ_e after every entry; W2 ending at or before it.
     for role in X2C_ROLES, c in checked[role]
         if c.form === :fixed
             c.parsed <= τ_e || throw(
@@ -446,6 +470,12 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
     g_pairs = [flow_ratio_bounds(entries[v].value, entries[v].atol, entries[T].value, entries[T].atol) for (v, T) in plateau_pairs]
     g_p = interval_hull(g_pairs)
     r_f = (final.entry.value - final.entry.atol, final.entry.value + final.entry.atol)
+    # J1 takes T/T0 = 1 and y_CO2 = y_feed at τ_e (derivation Sec. 6).
+    T_final, y_final = only(checked["T_final"]), only(checked["y_final"])
+    final_readings = [
+        (; entry = T_final.entry, quantity = "T/T0", tau = T_final.parsed, assumed = one(y_feed)),
+        (; entry = y_final.entry, quantity = "y_CO2", tau = y_final.parsed, assumed = y_feed),
+    ]
     references = [
         Dict{String, Any}(
             "id" => c.id, "role" => c.role, "value" => c.entry.value, "atol" => c.entry.atol,
@@ -460,7 +490,7 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
 
     return (;
         stated, y_feed, y_fixed, y_crossings, g_0, plateau_taus, plateau_pairs, g_pairs, g_p, r_f, τ_e, W_1, W_2,
-        readings = Symbol.(readings), check_readings = Symbol.(check_readings), h_ε, references,
+        readings = Symbol.(readings), check_readings = Symbol.(check_readings), h_ε, references, final_readings,
     )
 end
 
@@ -513,8 +543,13 @@ The contents of `summary.toml` and `envelope.csv` (derivation Sec. 7; test list 
   `W2_ends_at_tau_e`; the plateau pairs with their τ, ids and interval of g; `Theta_V2`
   at each end of r_f and their hull; per reading and rounding corner the table of
   `x2c_reading_table`; per check reading Θ_P(P_H) at each corner with the label of D1;
-  and every reference id used with its role, value, atol and parsed τ or level. It
-  records no value of (X2b-1);
+  every reference id used with its role, value, atol and parsed τ or level; and
+  `final_readings`, the check of J1 at τ_e (question 4): the `T_final` table, then the
+  `y_final` table, with the id, quantity, value, atol, rtol, how it was obtained, τ, the
+  value J1 assumes and whether that agrees with the reading by the two-sided rule of
+  test/reference/README.md (`reference_check`), as X2b's `exit_readings`. These readings
+  enter no bound, and a disagreement is recorded, not refused. It records no value of
+  (X2b-1);
 - `envelope.csv` holds, per interval of the merged breakpoints from 0 to τ_e, y⁻, y⁺ and
   g⁻, g⁺ at each end of r_f, every number as Julia prints it, which reads back exactly.
 """
@@ -555,6 +590,13 @@ function x2c_results(settings::NamedTuple)
         "readings" => readings,
         "check_readings" => check_readings,
         "references" => s.references,
+        "final_readings" => [
+            Dict{String, Any}(
+                "reference_id" => r.entry.id, "quantity" => r.quantity, "value" => r.entry.value, "atol" => r.entry.atol,
+                "rtol" => r.entry.rtol, "obtained" => r.entry.obtained, "tau" => r.tau, "assumed" => r.assumed,
+                "agrees" => reference_check(r.entry, r.assumed).status == REFERENCE_PASS,
+            ) for r in s.final_readings
+        ],
     )
 
     points = CCAM.integration_breakpoints(y_env, bands[1], s.τ_e)
