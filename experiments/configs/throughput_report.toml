@@ -30,10 +30,13 @@ batches = [
     "batch_k3n_single_20261203T220114.184Z_942e8e0",
     "batch_k4_memory_20261203T163347.691Z_872a988",
     "batch_k6_threads_20261203T220510.416Z_942e8e0",
+    "batch_k7_probes_20261206T171936.785Z_dc5511e",
 ]
-# The K4 batch: the members whose maxrss is fitted against their stored states.
+# The K4 and K7 batches: the members whose maxrss is fitted against their stored states
+# (K7 adds the N = 400 cycle probes the X1 FP set needs; X1 plan question 15 (a), M5).
 memory_batches = [
     "batch_k4_memory_20261203T163347.691Z_872a988",
+    "batch_k7_probes_20261206T171936.785Z_dc5511e",
 ]
 # The K1 matrix batches: one workload at several concurrencies, for the slowdown at c.
 slowdown_batches = [
