@@ -1,0 +1,45 @@
+# The Newton route to the cyclic steady state (X1 plan W2, Sec. 2.7; D010) for the base
+# case at the provisional grid of cycle.toml. An example, not an X1 run: the X1 Newton
+# configs are generated into experiments/configs/x1/ by tools/x1_configs.jl.
+# Run: julia --project experiments/css_cycle.jl experiments/configs/css_cycle.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 30        # provisional grid of cycle.toml (spec 9.6; plan A3)
+max_dt = 1.0       # s, largest solver step; provisional until X1
+first_dt = 0.05    # s; 0.05 × max_dt (X1 plan, question 2)
+keep_step_pattern = false
+# Passed to Mocca.cyclic_steady_state (the hand-over cycles and Newton's cycle map) and to
+# the fallback cycles; Mocca's own value for Newton's map (Mocca 27b7e6d,
+# src/operation/gradients.jl:99), provisional until T* is chosen (X1 plan, question 5).
+nonlinear_tolerance = 1e-8
+
+# Newton's method at Mocca's defaults (X1 plan, default 5), with warm_start written out.
+[css]
+method = "newton"
+tol = 1e-9                 # cycle change (Mocca.cycle_change), 1
+handover = 3               # plain cycles before Newton's method
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500           # bounds only the Anderson stages of Mocca's fallback
+warm_start = false
+confirm_cycles = 5         # per set: on Newton's own steps, then on the scheduled steps
+# The run's own nonlinear tolerance, as an FP run confirms (M15); the other X1 runs
+# confirm at T*, and TC's at 1e-10 (default 6).
+confirm_nonlinear_tolerance = 1e-8
+# Plain cycles of question 14 (b) on a frozen step pattern, at most the plain route's
+# cycle count (X1 plan, M2).
+fallback_max_cycles = 500
+
+# Julia and BLAS threads (A2b W7): one each, as every X1 config (X1 plan, default 8).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Changes to the stated inputs (decision 9), as group.field = factor.
+# Empty: the stated inputs.
+[departures]

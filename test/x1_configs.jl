@@ -1,0 +1,407 @@
+# Test EB22 of docs/plans/haghpanah2013-reproduction-x1-error-budget.md (Sec. 4, W1;
+# question 9): tools/x1_configs.jl, run into mktempdir(), reproduces the committed
+# experiments/configs/x1/ byte for byte from tools/x1_levels.toml, and every config it
+# writes has the levels of its sets and the entries the plan fixes. The expected runs are
+# expanded here from the level file, independently of the generator. Nothing is simulated;
+# the generator and a synthetic level file write only under mktempdir(). The run list
+# run_list/x1_runs.toml, which experiments/throughput_report.jl reads (W9; design choice
+# C9), is checked against the same expansion: every distinct run of every set, its
+# tolerances given only where decided, except, while T* is not decided, a run at T* that
+# will be one of the FP runs (plan Sec. 2.3), which is named in a comment instead so that
+# it is not costed twice (merge A review). Since M4 the generator writes no batch config
+# and the level file holds no concurrency: experiments/throughput_report.jl writes the X1
+# batches into its run directory (EB29); the run list names the script and config of
+# every run whose config is written, for those batches. With T* filled in, each generated
+# config also passes its own script's config checks (EB23 on the synthetic output).
+using TOML
+
+@isdefined(call_sandbox) || include("sandbox.jl")
+
+"""
+    x1_generator(root::AbstractString) -> Module
+
+A fresh module with `tools/x1_configs.jl` of the repository `root` included.
+"""
+function x1_generator(root::AbstractString)
+    sandbox = Module(gensym(:x1_configs))
+    Base.include(sandbox, joinpath(root, "tools", "x1_configs.jl"))
+    return sandbox
+end
+
+"""
+    tree_files(directory::AbstractString) -> Dict{String, Vector{UInt8}}
+
+Every file under `directory`, by its path relative to it, with its bytes; empty if the
+directory does not exist.
+"""
+function tree_files(directory::AbstractString)
+    files = Dict{String, Vector{UInt8}}()
+    isdir(directory) || return files
+    for (path, _, names) in walkdir(directory)
+        for name in names
+            file = joinpath(path, name)
+            files[relpath(file, directory)] = read(file)
+        end
+    end
+    return files
+end
+
+"""
+    pending_entry(value::Any) -> Bool
+
+Whether a level-file entry is not decided yet, written as "".
+"""
+pending_entry(value::Any) = value == ""
+
+"""
+    expected_x1_runs(levels::AbstractDict) -> Dict{Tuple, Vector{String}}
+
+The distinct runs the level file asks for, each keyed by `(route, point, ncells, max_dt,
+nonlinear_tolerance, css_tol, confirm_nonlinear_tolerance)` and mapped to the sets that
+list it in level-file order. A tolerance not decided yet is `:T_star`; `css_tol` and the
+confirmation tolerance are `nothing` except on the Newton route.
+"""
+function expected_x1_runs(levels::AbstractDict)
+    T_star = pending_entry(levels["T_star"]) ? :T_star : levels["T_star"]
+    runs = Dict{Tuple, Vector{String}}()
+    for set in levels["sets"], level in set["levels"]
+        tolerances = haskey(set, "tolerances") ? set["tolerances"] : [T_star]
+        routes = get(level, "routes", get(set, "routes", nothing))
+        points = get(level, "points", get(set, "points", nothing))
+        for route in routes, point in points, tolerance in tolerances
+            newton = route == "newton"
+            css_tol = newton ? get(level, "css_tol", levels["css"]["tol"]) : nothing
+            confirm = newton ? get(set, "confirm_nonlinear_tolerance", tolerance) : nothing
+            key = (route, point, level["ncells"], level["max_dt"], tolerance, css_tol, confirm)
+            sets = get!(runs, key, String[])
+            set["name"] in sets || push!(sets, set["name"])
+        end
+    end
+    return runs
+end
+
+"""
+    fp_twin_keys(levels::AbstractDict, key::Tuple) -> Vector{Tuple}
+
+The runs of `expected_x1_runs` at a decided tolerance that the run `key`, at T* not yet
+decided, will be once T* is chosen: equal route, point, N, `max_dt` and Newton `tol`, and
+on the Newton route confirmed at their own tolerance, as `key` is at T*. Empty for a run
+whose tolerance is decided.
+"""
+function fp_twin_keys(levels::AbstractDict, key::Tuple)
+    key[5] === :T_star || return Tuple[]
+    return [
+        other for other in keys(expected_x1_runs(levels)) if other[5] !== :T_star && other[[1, 2, 3, 4, 6]] == key[[1, 2, 3, 4, 6]] &&
+            (key[1] != "newton" || (key[7] === :T_star && other[7] == other[5]))
+    ]
+end
+
+"""
+    writable_run(levels::AbstractDict, key::Tuple) -> Bool
+
+Whether the run `key` of `expected_x1_runs` has every entry it needs decided: its
+nonlinear tolerance, `profile_every` for a plain cycle and `fallback_max_cycles` for a
+Newton run.
+"""
+function writable_run(levels::AbstractDict, key::Tuple)
+    route, tolerance = key[1], key[5]
+    tolerance === :T_star && return false
+    route == "plain" && return !pending_entry(levels["cycle"]["profile_every"])
+    route == "newton" && return !pending_entry(levels["css"]["fallback_max_cycles"])
+    return true
+end
+
+"""
+    config_point(levels::AbstractDict, config::AbstractDict) -> String
+
+The level file's point whose `[case]` and `[departures]` the generated `config` carries:
+the TM point's departure is `operating.t_ads` = its `t_ads` over the Table 6 row's, from
+`table6_operating`. Exactly one point must match.
+"""
+function config_point(levels::AbstractDict, config::AbstractDict)
+    matches = String[]
+    for (name, point) in levels["points"]
+        case = Dict{String, Any}("spec" => "haghpanah2013", "parameter_set" => point["parameter_set"])
+        haskey(point, "P_L") && (case["P_L"] = point["P_L"])
+        departures = haskey(point, "t_ads") ?
+            Dict("operating" => Dict("t_ads" => point["t_ads"] / table6_operating(point["P_L"]).t_ads)) :
+            Dict{String, Any}()
+        config["case"] == case && config["departures"] == departures && push!(matches, name)
+    end
+    length(matches) == 1 || error("config matches points $(repr(matches)), not exactly one")
+    return only(matches)
+end
+
+"""
+    config_route(config::AbstractDict) -> String
+
+The route of a generated config: `"newton"` with a `[css]` table, `"plain"` with `cycles`,
+`"breakthrough"` with `duration`.
+"""
+function config_route(config::AbstractDict)
+    haskey(config, "css") && return "newton"
+    haskey(config["numerics"], "cycles") && return "plain"
+    haskey(config["numerics"], "duration") && return "breakthrough"
+    return error("config of no known route: $(repr(keys(config)))")
+end
+
+const X1_KINDS = Dict("breakthrough" => "breakthrough", "plain" => "cycle", "newton" => "css")
+
+"""
+    run_list_point(levels::AbstractDict, entry::AbstractDict) -> String
+
+The level file's point whose case and departures the run-list `entry` carries (as
+`config_point`, from the entry's `parameter_set`, `P_L` and `departures`).
+"""
+function run_list_point(levels::AbstractDict, entry::AbstractDict)
+    config = Dict{String, Any}(
+        "case" => Dict{String, Any}("spec" => "haghpanah2013", "parameter_set" => entry["parameter_set"]),
+        "departures" => get(entry, "departures", Dict{String, Any}()),
+    )
+    haskey(entry, "P_L") && (config["case"]["P_L"] = entry["P_L"])
+    return config_point(levels, config)
+end
+
+"""
+    check_run_list(levels::AbstractDict, directory::AbstractString, found::AbstractDict) -> Nothing
+
+The EB22 checks of `run_list/x1_runs.toml` generated from `levels` into `directory`: one
+entry per distinct run of `expected_x1_runs` but those with FP twins (`fp_twin_keys`),
+each of which is named in a comment line, with its sets, kind, case, level and
+tolerances (absent while not decided), the level file's fixed entries, and, for every
+written config in `found` (key => file), the entry of the same stem; an entry names its
+`script` and `config` (the repository path of its committed config) exactly when its
+config is written (M4: the throughput report writes the batches from them).
+"""
+function check_run_list(levels::AbstractDict, directory::AbstractString, found::AbstractDict)
+    path = joinpath(directory, "run_list", "x1_runs.toml")
+    entries = TOML.parsefile(path)["x1_runs"]
+    twinned = [key for key in keys(expected_x1_runs(levels)) if !isempty(fp_twin_keys(levels, key))]
+    comments = filter(line -> startswith(line, "#   x1_"), readlines(path))
+    @test length(comments) == length(twinned)
+    @test all(line -> occursin("one of x1_fp_", line), comments)
+    route_of = Dict(kind => route for (route, kind) in X1_KINDS)
+    # css_tol is not in the run list: compare the keys without it, as multisets.
+    listed = map(entries) do entry
+        route = route_of[entry["kind"]]
+        tolerance = get(entry, "nonlinear_tolerance", :T_star)
+        confirm = route == "newton" ? get(entry, "confirm_nonlinear_tolerance", :T_star) : nothing
+        repr((route, run_list_point(levels, entry), entry["ncells"], entry["max_dt"], tolerance, confirm, entry["sets"]))
+    end
+    expected = [
+        repr((key[1], key[2], key[3], key[4], key[5], key[7], sets)) for (key, sets) in expected_x1_runs(levels)
+            if !(key in twinned)
+    ]
+    @test sort(listed) == sort(expected)
+    @test allunique(entry["stem"] for entry in entries)
+    for entry in entries
+        kind = entry["kind"]
+        @test entry["first_dt"] == levels["first_dt_factor"] * entry["max_dt"]
+        @test entry["keep_step_pattern"] === levels["keep_step_pattern"]
+        if kind == "breakthrough"
+            @test (entry["duration"], entry["chunk_duration"]) ==
+                (levels["breakthrough"]["duration"], levels["breakthrough"]["chunk_duration"])
+        elseif kind == "cycle"
+            @test entry["cycles"] == levels["cycle"]["cycles"]
+        else
+            @test entry["confirm_cycles"] == levels["css"]["confirm_cycles"]
+        end
+    end
+    by_stem = Dict(entry["stem"] => entry for entry in entries)
+    for (key, file) in found
+        entry = get(by_stem, splitext(file)[1], nothing)
+        @test entry !== nothing && (route_of[entry["kind"]], entry["ncells"], entry["max_dt"], entry["nonlinear_tolerance"]) ==
+            (key[1], key[3], key[4], key[5])
+    end
+    written = Set(splitext(file)[1] for file in values(found))
+    for entry in entries
+        if entry["stem"] in written
+            @test (get(entry, "script", nothing), get(entry, "config", nothing)) ==
+                (X1_SCRIPTS[route_of[entry["kind"]]], join(["experiments", "configs", "x1", entry["stem"] * ".toml"], '/'))
+        else
+            @test !haskey(entry, "script") && !haskey(entry, "config")
+        end
+    end
+    return nothing
+end
+
+const X1_SCRIPTS = Dict(
+    "breakthrough" => "experiments/breakthrough.jl", "plain" => "experiments/cycle.jl",
+    "newton" => "experiments/css_cycle.jl",
+)
+
+"""
+    check_generated(levels::AbstractDict, directory::AbstractString) -> Nothing
+
+The EB22 checks of the configs generated from `levels` into `directory`: the fixed entries
+of every run config, the runs equal to those the level file asks for that have every
+entry decided, no batch config (M4: the throughput report writes them), and the run list.
+"""
+function check_generated(levels::AbstractDict, directory::AbstractString)
+    expected = expected_x1_runs(levels)
+    T_star = levels["T_star"]
+    fp = only(filter(set -> haskey(set, "tolerances"), levels["sets"]))
+    files = sort!(filter(endswith(".toml"), readdir(directory)))
+    found = Dict{Tuple, String}()
+    @testset "$file" for file in files
+        config = TOML.parsefile(joinpath(directory, file))
+        numerics = config["numerics"]
+        route = config_route(config)
+        @test config["seed"] == levels["seed"]
+        @test config["execution"] == Dict("julia_threads" => 1, "blas_threads" => 1) == levels["execution"]
+        @test numerics["keep_step_pattern"] === false === levels["keep_step_pattern"]
+        @test numerics["first_dt"] == 0.05 * numerics["max_dt"] == levels["first_dt_factor"] * numerics["max_dt"]
+        tolerance = numerics["nonlinear_tolerance"]
+        @test pending_entry(T_star) ? tolerance in fp["tolerances"] : tolerance == T_star || tolerance in fp["tolerances"]
+        css_tol, confirm = nothing, nothing
+        if route == "breakthrough"
+            @test numerics["chunk_duration"] == 1000.0 == levels["breakthrough"]["chunk_duration"]
+            @test numerics["duration"] == levels["breakthrough"]["duration"]
+        elseif route == "plain"
+            @test numerics["cycles"] == levels["cycle"]["cycles"]
+            @test config["outputs"]["profile_every"] == levels["cycle"]["profile_every"]
+            # M3: profiles of the last cycle (cycle.jl adds the D001 cycle's).
+            @test config["outputs"]["profile_every"] == numerics["cycles"] == 500
+        else
+            css = config["css"]
+            css_tol, confirm = css["tol"], css["confirm_nonlinear_tolerance"]
+            for name in ("method", "handover", "krylov", "coarse_cells", "max_cycles", "warm_start", "confirm_cycles", "fallback_max_cycles")
+                @test css[name] == levels["css"][name]
+            end
+            # M2: question 14 (b)'s cap is the plain route's cycle count.
+            @test css["fallback_max_cycles"] == levels["cycle"]["cycles"] == 500
+        end
+        key = (route, config_point(levels, config), numerics["ncells"], numerics["max_dt"], tolerance, css_tol, confirm)
+        if route == "newton"
+            # M15: an FP run confirms at its own tolerance; default 6: a set that gives a
+            # confirmation tolerance (TC) at that, every other run at T*.
+            given = [
+                set["confirm_nonlinear_tolerance"] for set in levels["sets"]
+                    if set["name"] in get(expected, key, String[]) && haskey(set, "confirm_nonlinear_tolerance")
+            ]
+            @test haskey(expected, key) && confirm == (isempty(given) ? tolerance : only(given))
+            "FP" in get(expected, key, String[]) && isempty(given) && @test confirm == tolerance in fp["tolerances"]
+        end
+        @test !haskey(found, key)
+        found[key] = file
+    end
+    # Runs needing an entry that is not decided are absent; every other run is written once.
+    @test Set(keys(found)) == Set(key for key in keys(expected) if writable_run(levels, key))
+    # Generated stems do not repeat a stem of another config, so that launcher labels stay unique.
+    others = String[]
+    for (path, _, names) in walkdir(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs"))
+        occursin(joinpath("configs", "x1"), path) && continue
+        append!(others, filter(endswith(".toml"), names))
+    end
+    @test isempty(intersect(files, others))
+    # M4: no batch config, nor anything but the run configs and the run list.
+    @test sort!(readdir(directory)) == sort!([files; "run_list"])
+    @test readdir(joinpath(directory, "run_list")) == ["x1_runs.toml"]
+    @testset "run_list/x1_runs.toml" begin
+        check_run_list(levels, directory, found)
+    end
+    return nothing
+end
+
+"""
+    check_by_scripts(directory::AbstractString) -> Nothing
+
+EB23 on generated output: every run config in `directory` passes the checks its script
+makes before a run directory is made (css_cycle.jl's `css_cycle_settings`; the entries
+cycle.jl and breakthrough.jl read; `case_parameters`, `config_departures`,
+`apply_departures` and `execution_settings`). The X1 batches, which the throughput report
+writes (M4), are checked by the launcher's `batch_plan` in EB29.
+"""
+function check_by_scripts(directory::AbstractString)
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    load(script::AbstractString) = begin
+        sandbox = Module(gensym(:script))
+        Base.include(sandbox, joinpath(root, script))
+        sandbox
+    end
+    css_cycle = load(joinpath("experiments", "css_cycle.jl"))
+    in_script(name::Symbol, args::Any...) = call_sandbox(css_cycle, name, args...)
+    files = sort!(filter(endswith(".toml"), readdir(directory)))
+    @testset "script checks: $file" for file in files
+        config = TOML.parsefile(joinpath(directory, file))
+        @test CO2CaptureAdsorptionModels.config_seed(config) isa Int
+        @test in_script(:execution_settings, config) isa NamedTuple
+        p, departures = in_script(:apply_departures, in_script(:case_parameters, config), in_script(:config_departures, config))
+        @test p isa Haghpanah2013Parameters
+        @test length(departures) == length(config["departures"])
+        route = config_route(config)
+        if route == "newton"
+            @test in_script(:css_cycle_settings, config) isa NamedTuple
+        else
+            numerics = in_script(:config_table, config, "numerics")
+            @test in_script(:positive_integer, numerics, "ncells") >= 1
+            @test in_script(:solver_settings, numerics) isa NamedTuple
+            if route == "plain"
+                @test in_script(:positive_integer, numerics, "cycles") >= 1
+                @test in_script(:positive_integer, in_script(:config_table, config, "outputs"), "profile_every") >= 1
+            else
+                @test in_script(:positive_real, numerics, "duration", "s") > 0
+                @test in_script(:positive_real, numerics, "chunk_duration", "s") > 0
+            end
+        end
+    end
+    return nothing
+end
+
+@testset "EB22: tools/x1_configs.jl writes the committed X1 configs from tools/x1_levels.toml, with the plan's levels and fixed entries [X1 plan Sec. 2.3, W1; questions 2, 5 (c), 7 (c), 9; defaults 2, 5, 6, 8; M2, M3, M4, M15; launcher rules]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    levels_path = joinpath(root, "tools", "x1_levels.toml")
+    levels = TOML.parsefile(levels_path)
+    generator = x1_generator(root)
+    generate = (path::AbstractString, output::AbstractString) -> call_sandbox(generator, :main, path, output)
+
+    output = mktempdir()
+    written = generate(levels_path, output)
+    generated, committed = tree_files(output), tree_files(joinpath(root, "experiments", "configs", "x1"))
+    @test sort!(collect(keys(generated))) == sort!(collect(keys(committed)))
+    @testset "byte-identical: $name" for name in sort!(collect(keys(committed)))
+        @test get(generated, name, nothing) == committed[name]
+    end
+    @test sort(relpath.(written, output)) == sort!(collect(keys(generated)))
+    @testset "committed level file" begin
+        check_generated(levels, output)
+    end
+    # The 15 FP runs (plan Sec. 2.3), all written since M2 and M3 decided fallback_max_cycles
+    # and profile_every: (800, 1/8 s) breakthrough, (400, 1/8 s) plain and Newton at the base
+    # point, (400, 1/8 s) Newton at the 0.07 bar row and (30, 1 s) Newton, each at 3 tolerances.
+    fp_files = filter(name -> startswith(name, "x1_fp_") && endswith(name, ".toml"), readdir(output))
+    @test length(fp_files) == 15
+    @test [count(name -> occursin("_$(route)_", name), fp_files) for route in ("bt", "plain", "newton")] == [3, 3, 9]
+    # 68 distinct runs with the options BF, TM and TR (plan Sec. 2.3), each listed once for
+    # the throughput report, also while T* is not decided.
+    @test length(TOML.parsefile(joinpath(output, "run_list", "x1_runs.toml"))["x1_runs"]) == 68
+    # The output directory must be empty, so that no stale config survives a regeneration.
+    @test_throws ArgumentError generate(levels_path, output)
+
+    # With T* filled in (a test value, not a decision), every set's configs appear: 68
+    # distinct runs with the options BF, TM and TR (plan Sec. 2.3), and still no batch (M4).
+    synthetic = deepcopy(levels)
+    synthetic["T_star"] = 1.0e-8
+    synthetic_path = joinpath(mktempdir(), "x1_levels.toml")
+    open(io -> TOML.print(io, synthetic), synthetic_path, "w")
+    synthetic_output = mktempdir()
+    generate(synthetic_path, synthetic_output)
+    @test count(endswith(".toml"), readdir(synthetic_output)) == 68
+    @test !ispath(joinpath(synthetic_output, "batches"))
+    # M4: a set's concurrency is no longer a level-file entry; it is refused, named.
+    with_concurrency = deepcopy(levels)
+    first(with_concurrency["sets"])["concurrency"] = 1
+    with_concurrency_path = joinpath(mktempdir(), "x1_levels.toml")
+    open(io -> TOML.print(io, with_concurrency), with_concurrency_path, "w")
+    refused = try
+        generate(with_concurrency_path, mktempdir())
+        nothing
+    catch caught
+        caught isa ArgumentError ? sprint(showerror, caught) : rethrow()
+    end
+    @test refused !== nothing && occursin("concurrency", refused)
+    @testset "synthetic level file with T* filled in" begin
+        check_generated(synthetic, synthetic_output)
+        check_by_scripts(synthetic_output)
+    end
+end

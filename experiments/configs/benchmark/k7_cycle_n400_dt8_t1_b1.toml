@@ -1,0 +1,32 @@
+# Benchmark K7 (X1 plan, M5): thread invariance at the finest X1 cycle level, as K6 at
+# N = 240: one plain cycle at N = 400, max_dt = 1/8 s, at (julia_threads, blas_threads)
+# = (1, 1); outputs compared by SHA-256 with the other two settings, wall time reported.
+# The N = 400 cycle probe k7_cycle_n400_dt8.toml at one cycle.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 400
+cycles = 1
+max_dt = 0.125   # s, the finest X1 cycle step (X1 plan, Sec. 2.3)
+first_dt = 0.00625   # s, 0.05 × max_dt, as every X1 level (X1 plan, question 2)
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE),
+# as K6; T* is chosen later, from set FP.
+nonlinear_tolerance = 1e-6
+
+# Bed profiles kept every cycle (A2b W4), as K6.
+[outputs]
+profile_every = 1
+
+# Julia and BLAS threads (A2b W7): (1, 1), one of the three settings K6 and K7 compare.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures.
+[departures]

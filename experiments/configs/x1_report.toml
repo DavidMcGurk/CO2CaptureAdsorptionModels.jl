@@ -1,0 +1,229 @@
+# Raw report of experiment X1 (experiments/x1_report.jl; plan
+# docs/plans/haghpanah2013-reproduction-x1-error-budget.md, W8a, Sec. 2.3-2.7, 5). Every
+# run list below is a placeholder: run IDs (directory names under results/) are entered
+# as the X1 batches finish (plan Sec. 5, steps 4 and 7), coarse to fine, and an empty
+# list or "" is skipped. The levels each list takes are those of the set named in its
+# comment (plan Sec. 2.3; tools/x1_levels.toml); FP's runs at T* are members of the sets
+# that share their level. The H7 front widths are rows of the observable map (decision
+# M11); the distance to a front and the near-front flag wait for W8b (decision M12).
+seed = 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Repository paths; both files are only read.
+[inputs]
+observable_map = "tools/x1_observables.toml"
+reference_file = "test/reference/haghpanah2013.toml"
+
+# ---- Refinement sequences (plan Sec. 2.3) ----
+
+[[sequences]]
+name = "BN"            # breakthrough, base, N = 100, 200, 400, 800 (then BF's 1600) at max_dt = 1/8 s
+variable = "ncells"
+runs = []
+
+[[sequences]]
+name = "BT"            # breakthrough, base, N = 800, max_dt = 1, 1/2, 1/4, 1/8 s
+variable = "max_dt"
+runs = []
+
+[[sequences]]
+name = "BT200"         # breakthrough, base, N = 200, max_dt = 1, 1/2, 1/4, 1/8 s
+variable = "max_dt"
+runs = []
+
+[[sequences]]
+name = "CN_plain"      # cycle, plain 500, base, N = 50, 100, 200, 400 at 1/8 s
+variable = "ncells"
+runs = []
+
+[[sequences]]
+name = "CN_newton"     # cycle, Newton, base, N = 50, 100, 200, 400 at 1/8 s
+variable = "ncells"
+runs = []
+
+[[sequences]]
+name = "CT_plain"      # cycle, plain 500, base, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s
+variable = "max_dt"
+runs = []
+
+[[sequences]]
+name = "CT_newton"     # cycle, Newton, base, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s
+variable = "max_dt"
+runs = []
+
+[[sequences]]
+name = "C30"           # cycle, plain 500, base, N = 30, max_dt = 1 (CC), 1/2, 1/4, 1/8 s (CV)
+variable = "max_dt"
+runs = []
+
+
+[[sequences]]
+name = "TN"            # cycle, Newton, Table 6 at 0.07 bar, N = 50, 100, 200, 400 at 1/8 s
+variable = "ncells"
+runs = []
+
+[[sequences]]
+name = "TT"            # cycle, Newton, Table 6 at 0.07 bar, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s (TN's)
+variable = "max_dt"
+runs = []
+
+# ---- Fixed-N runs, not refinement levels (plan Sec. 2.3): read into observables.csv only ----
+
+[[fixed_n]]
+name = "CV"            # cycle, plain 500, base, N = 10, 20, 30, 75, 300 at 1/8 s: fixed-N V10 entries
+runs = []
+
+# ---- Corners against the finest pair (plan Sec. 2.5; default 20) ----
+
+[[corners]]
+name = "BC"            # breakthrough (100, 1 s) against BN's (800, 1/8 s)
+label = "combined-error check"
+run = ""
+finest = ""
+
+[[corners]]
+name = "CC_plain_k1"   # plain (30, 1 s) against CN_plain's (400, 1/8 s)
+label = "K1 setting, provisional for X3"
+run = ""
+finest = ""
+
+[[corners]]
+name = "CC_newton_k1"  # Newton (30, 1 s) against CN_newton's (400, 1/8 s)
+label = "K1 setting, provisional for X3"
+run = ""
+finest = ""
+
+[[corners]]
+name = "CC_plain_plant"   # plain (100, 1/4 s) against CN_plain's (400, 1/8 s)
+label = "plant"
+run = ""
+finest = ""
+
+[[corners]]
+name = "CC_newton_plant"  # Newton (100, 1/4 s) against CN_newton's (400, 1/8 s)
+label = "plant"
+run = ""
+finest = ""
+
+[[corners]]
+name = "TC_newton_plant"  # TC Newton (100, 1/4 s), tol 1e-9, against TN's (400, 1/8 s)
+label = "plant"
+run = ""
+finest = ""
+
+[[corners]]
+name = "TC_newton_mpc_acceptance"  # TC Newton (100, 1/4 s), tol 1e-8, against TN's (400, 1/8 s)
+label = "MPC CSS acceptance (iii)"
+run = ""
+finest = ""
+
+[[corners]]
+name = "TM"            # MPC point (question 7 (c)): Newton (100, 1/4 s) against (400, 1/8 s)
+label = "MPC point, not validation"
+run = ""
+finest = ""
+
+# ---- Newton against plain at equal N, max_dt and T* (plan Sec. 2.7; question 6 (b)) ----
+
+[[newton_plain]]
+name = "CN_n50"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CN_n100"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CN_n200"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CN_n400"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CT_dt1"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CT_dt2"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CT_dt4"
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CC_k1"         # (30, 1 s)
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "CC_plant"      # (100, 1/4 s)
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "TC_plant"      # Table 6 at 0.07 bar, (100, 1/4 s): TC's plain run and its Newton run at tol 1e-9
+newton = ""
+plain = ""
+
+[[newton_plain]]
+name = "TC_finest"     # Table 6 at 0.07 bar, (400, 1/8 s): TC's plain run and TN's finest level
+newton = ""
+plain = ""
+
+# ---- Solver noise floor, part (i): FP, loosest tolerance first (question 5) ----
+
+[[tolerance_sets]]
+name = "FP_breakthrough"   # breakthrough, base, (800, 1/8 s), T* = 1e-6, 1e-8, 1e-10
+runs = []
+
+[[tolerance_sets]]
+name = "FP_plain"          # plain 500, base, (400, 1/8 s)
+runs = []
+
+[[tolerance_sets]]
+name = "FP_newton"         # Newton, base, (400, 1/8 s)
+runs = []
+
+[[tolerance_sets]]
+name = "FP_newton_table6"  # Newton, Table 6 at 0.07 bar, (400, 1/8 s)
+runs = []
+
+[[tolerance_sets]]
+name = "FP_newton_k1"      # Newton, base, (30, 1 s)
+runs = []
+
+# Part (iii): the cycle changes of the last plain cycles (design choice C11: as many as
+# confirm_cycles).
+[noise_floor]
+last_cycles = 5
+
+# Inlet-face state of the heat Péclet number Pe_h in peclet.csv (decision M9): Pe_h varies
+# in time with that state (U1 (b)); one value per level is written at this state.
+[peclet]
+Pbar = 1.0
+Tbar = 1.0
+label = "the reference state P̄ = T̄ = 1 at P_0 and T_0 (decision M9)"
+
+# ---- Plant grid and step (question 11: rule (b), with (c) as the interim rule) ----
+# runs: TN's N = 50, 100, 200 and TT's max_dt = 1, 1/2, 1/4 s, and TC's Newton (100, 1/4 s);
+# finest: TN's (400, 1/8 s). margin: the purity chance-constraint margin of the MPC
+# study, "" until that study sets it.
+[plant]
+entries = ["v7-purity-min-pl0.07bar", "v7-recovery-min-pl0.07bar"]
+reported = ["v7-energy-pl0.07bar"]
+runs = []
+finest = ""
+margin = ""

@@ -1,0 +1,26 @@
+# Benchmark K7 (X1 plan, question 15 (a)): Mocca's Newton route to the cyclic steady state
+# at its defaults, at the Table 6 row at 0.07 bar (sets TN, TT, TC), on the finest X1 cycle
+# level N = 400, max_dt = 1/8 s, which also measures its memory there. Writes only the cost
+# of the solve; not a result.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "table6"
+P_L = 7000.0   # Pa, the Table 6 row at 0.07 bar (X1 plan, question 7)
+
+# Grid and time steps only: Newton's method runs at Mocca's defaults (A2b W11).
+[discretisation]
+ncells = 400
+max_dt = 0.125   # s
+first_dt = 0.00625   # s, 0.05 × max_dt, as every X1 level (X1 plan, question 2)
+keep_step_pattern = false
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 (X1 plan, default 8).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures.
+[departures]

@@ -29,6 +29,16 @@ function config_sandbox()
 end
 
 """
+    batch_members(batch::AbstractString) -> Vector{Tuple{String, String}}
+
+The (script, config) paths of every member of the batch config file `batch`, over all
+its phases.
+"""
+function batch_members(batch::AbstractString)
+    return [(m["script"], m["config"]) for phase in TOML.parsefile(batch)["phases"] for m in phase["members"]]
+end
+
+"""
     case_config(parameter_set::AbstractString, entries::Pair...) -> Dict{String, Any}
 
 A parsed config with `[case]` naming the spec and `parameter_set`, plus `entries`, and an
@@ -130,7 +140,14 @@ end
     end
 end
 
-@testset "PF17: benchmark, batch and existing configs pass their own script's config checks, no simulation [A2b W12, W4, W5, W7; as S3]" begin
+# EB23 of docs/plans/haghpanah2013-reproduction-x1-error-budget.md (Sec. 4, W1) extends
+# PF17 to the generated X1 configs (experiments/configs/x1/; since M4 the X1 batches are
+# written by the throughput report and checked in EB29) and the K7 probe
+# configs, and checks every config with a [css] table by css_cycle.jl's css_cycle_settings
+# and every config with [inputs] observable_map by x1_report.jl's x1_report_settings.
+# The generated X1 run list (experiments/configs/x1/run_list/x1_runs.toml, W9), which is
+# not a run config and has no seed, is checked by throughput_report.jl's x1_run_settings.
+@testset "PF17: benchmark, batch and existing configs pass their own script's config checks, no simulation [A2b W12, W4, W5, W7; as S3; EB23: X1 W1, W2, W8a]" begin
     root = pkgdir(CO2CaptureAdsorptionModels)
     configs_directory = joinpath(root, "experiments", "configs")
     benchmark = joinpath(configs_directory, "benchmark")
@@ -182,11 +199,16 @@ end
         Base.include(sandbox, joinpath(root, "experiments", script * ".jl"))
         sandbox
     end
-    profile, probe, report = script_sandbox.(("profile", "css_cost_probe", "throughput_report"))
+    profile, probe, report, css_cycle, x1_report =
+        script_sandbox.(("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report"))
     in_script = (sandbox::Module, name::Symbol, args...) -> call_sandbox(sandbox, name, args...)
     x2d_configs = String[]
     x2b_configs = String[]
     x2c_configs = String[]
+    css_configs = String[]
+    x1_report_configs = String[]
+    batch_configs = String[]
+    run_lists = String[]
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
@@ -197,6 +219,12 @@ end
             # batch_plan runs git on each member path: in the isolated git environment of
             # test/runs.jl, as in PF15, so that variables a git hook sets do not redirect it.
             @test launcher_loaded && !isempty(withenv(() -> call_sandbox(launcher, :batch_plan, config, root), TEST_GIT_ENV...))
+            push!(batch_configs, relpath(file, root))
+            continue
+        end
+        if occursin(joinpath("x1", "run_list"), file)
+            push!(run_lists, relpath(file, root))
+            @test !isempty(in_script(report, :x1_run_settings, config))
             continue
         end
         @test CO2CaptureAdsorptionModels.config_seed(config) isa Int
@@ -221,16 +249,27 @@ end
         # Each config is read by one script, known by the tables it holds, and checked by
         # that script's checks below.
         readers = String[]
-        haskey(config, "numerics") && push!(readers, "cycle or breakthrough")
+        # A [css] config also has [numerics]: it is css_cycle.jl's, not cycle.jl's.
+        haskey(config, "css") && push!(readers, "css_cycle")
+        (haskey(config, "numerics") && !haskey(config, "css")) && push!(readers, "cycle or breakthrough")
         (haskey(config, "cycle") || haskey(config, "breakthrough")) && push!(readers, "profile")
         haskey(config, "discretisation") && push!(readers, "css_cost_probe")
         haskey(config, "report") && push!(readers, "throughput_report")
+        haskey(get(config, "inputs", Dict()), "observable_map") && push!(readers, "x1_report")
         @test length(readers) == 1
         if "profile" in readers
             p, _ = call(:apply_departures, call(:case_parameters, config), call(:config_departures, config))
             @test !isempty(in_script(profile, :profile_cases, config, p))
         end
         "css_cost_probe" in readers && @test in_script(probe, :probe_settings, config) isa NamedTuple
+        if "css_cycle" in readers
+            push!(css_configs, relpath(file, root))
+            @test in_script(css_cycle, :css_cycle_settings, config) isa NamedTuple
+        end
+        if "x1_report" in readers
+            push!(x1_report_configs, relpath(file, root))
+            @test in_script(x1_report, :x1_report_settings, config, root) isa NamedTuple
+        end
         if "throughput_report" in readers
             @test !isempty(in_script(report, :x1_run_settings, config))
             # The report config lists batch run IDs that exist only in the results root
@@ -265,4 +304,52 @@ end
         "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
     )
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
+    @test x1_report_configs == joinpath.("experiments", "configs", ["x1_report.toml", "x1_report_smoke.toml"])
+    # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
+    # is committed: the throughput report writes them into its run directory (M4).
+    x1 = joinpath(configs_directory, "x1")
+    x1_files = String[]
+    for (path, _, names) in walkdir(x1)
+        append!(x1_files, relpath.(joinpath.(path, filter(endswith(".toml"), names)), root))
+    end
+    @test !isempty(x1_files) && issubset(x1_files, relpath.(files, root))
+    @test !any(file -> occursin(joinpath("x1", "batches"), file), x1_files)
+    newton_configs = filter(file -> occursin("_newton_", basename(file)), x1_files)
+    @test issubset(
+        [joinpath.("experiments", "configs", ["css_cycle.toml", "css_cycle_smoke.toml"]); newton_configs], css_configs,
+    )
+    # M2: the example config caps question 14 (b)'s fallback at the plain route's 500 cycles,
+    # as every X1 Newton config does (EB22); the smoke config keeps a small cap.
+    example = joinpath(configs_directory, "css_cycle.toml")
+    @test isfile(example) && TOML.parsefile(example)["css"]["fallback_max_cycles"] == 500
+    k7_threads = ["k7_cycle_n400_dt8_t1_b1.toml", "k7_cycle_n400_dt8_t4_b1.toml", "k7_cycle_n400_dt8_t1_b10.toml"]
+    k7 = joinpath.(
+        "experiments", "configs", "benchmark",
+        [
+            "k7_breakthrough_n800_dt8.toml", "k7_css_probe_n400_dt8_pl0.07bar.toml", "k7_cycle_n400_dt8.toml", "k7_cycle_n50_dt8.toml",
+            k7_threads...,
+        ],
+    )
+    @test issubset(k7, relpath.(files, root))
+    k7_batch = joinpath("experiments", "configs", "benchmark", "batches", "k7_probes.toml")
+    @test k7_batch in batch_configs
+    @testset "M5: K7 thread-invariance probes are the N = 400 cycle probe at one cycle, at (1, 1), (4, 1), (1, 10) [X1 plan, M5; as K6]" begin
+        # The K7 batch runs every K7 config, the Newton probe at Mocca's defaults among them,
+        # and the thread probes through cycle.jl, in K6's order.
+        members = batch_members(joinpath(root, k7_batch))
+        @test sort!(last.(members)) == sort(k7)
+        threads_in_batch = filter(m -> basename(last(m)) in k7_threads, members)
+        @test basename.(last.(threads_in_batch)) == k7_threads
+        @test all(==(joinpath("experiments", "cycle.jl")) ∘ first, threads_in_batch)
+        benchmark_config = (name::AbstractString) -> TOML.parsefile(joinpath(benchmark, name))
+        without_execution = (config::AbstractDict) -> filter(entry -> entry.first != "execution", config)
+        one_cycle = without_execution(benchmark_config("k7_cycle_n400_dt8.toml"))
+        one_cycle["numerics"] = merge(one_cycle["numerics"], Dict("cycles" => 1))
+        probes = benchmark_config.(k7_threads)
+        # The throughput report compares by SHA-256 the outputs of members whose script and
+        # config without [execution] agree (output_sha256_rows), so the three must agree.
+        @test all(==(one_cycle) ∘ without_execution, probes)
+        @test [(p["execution"]["julia_threads"], p["execution"]["blas_threads"]) for p in probes] == [(1, 1), (4, 1), (1, 10)]
+    end
+    @test run_lists == [joinpath("experiments", "configs", "x1", "run_list", "x1_runs.toml")]
 end
