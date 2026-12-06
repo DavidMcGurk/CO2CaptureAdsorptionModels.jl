@@ -1,0 +1,31 @@
+# Benchmark K7 (X1 plan, question 15 (a)): four plain cycles at N = 50, max_dt = 1/8 s,
+# bracketing the X1 cycle grids N = 50-400 at the finest step; the warm cost per cycle is
+# the median of cycles 2-4, as K3.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 50
+cycles = 4
+max_dt = 0.125   # s, the finest X1 cycle step (X1 plan, Sec. 2.3)
+first_dt = 0.00625   # s, 0.05 × max_dt, as every X1 level (X1 plan, question 2)
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE),
+# as K3; T* is chosen later, from set FP.
+nonlinear_tolerance = 1e-6
+
+# Bed profiles kept every cycle (A2b W4), as K3.
+[outputs]
+profile_every = 1
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 (X1 plan, default 8).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures.
+[departures]

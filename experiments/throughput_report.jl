@@ -7,26 +7,34 @@
 # warm times, flagging likely recompilation; the fit of peak resident memory against
 # stored states and the largest concurrency that fits in memory, written also as a batch
 # config for the launcher; SHA-256 comparisons of the outputs of runs that differ only in
-# their thread settings or replicate; and the projected time to finish a list of X1 runs.
-# Writes no model result.
+# their thread settings or replicate; the projected time to finish a list of X1 runs; and
+# one batch config per X1 set at the memory-limited concurrency (X1 plan, M4). Writes no
+# model result.
 #
 #     julia --project experiments/throughput_report.jl experiments/configs/throughput_report.toml
 #
 # Times are in s, memory in bytes, rates per hour.
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "haghpanah2013.jl"))
-using CO2CaptureAdsorptionModels: package_root
+using CO2CaptureAdsorptionModels: config_seed, package_root
 using Dates: Dates
 using SHA: sha256
 
 const REPORT_ENTRIES = (
-    "batches", "memory_batches", "slowdown_batches", "concurrency", "memory_fraction", "limited_batch",
+    "batches", "memory_batches", "slowdown_batches", "concurrency", "memory_fraction", "limited_batch", "x1_runs_file",
+)
+# Entries of every X1 run: its identity in the run list (stem, sets), its case and its
+# level and tolerance (X1 plan W9).
+const X1_COMMON_ENTRIES = (
+    "kind", "stem", "sets", "parameter_set", "P_L", "departures", "ncells", "max_dt", "first_dt", "keep_step_pattern",
+    "nonlinear_tolerance", "script", "config",
 )
 const X1_ENTRIES = Dict(
-    "cycle" => ("kind", "ncells", "max_dt", "first_dt", "keep_step_pattern", "cycles"),
-    "breakthrough" => ("kind", "ncells", "max_dt", "first_dt", "keep_step_pattern", "duration", "chunk_duration"),
-    # Mocca's Newton route to the cyclic steady state at its defaults (decision 2), as
-    # experiments/css_cost_probe.jl runs it.
-    "css" => ("kind", "ncells", "max_dt", "first_dt", "keep_step_pattern"),
+    "cycle" => (X1_COMMON_ENTRIES..., "cycles"),
+    "breakthrough" => (X1_COMMON_ENTRIES..., "duration", "chunk_duration"),
+    # experiments/css_cycle.jl: Mocca's Newton route to the cyclic steady state, then
+    # confirm_cycles plain cycles on Newton's own steps and as many on the scheduled steps
+    # (X1 plan, question 14; default 5).
+    "css" => (X1_COMMON_ENTRIES..., "confirm_cycles", "confirm_nonlinear_tolerance"),
 )
 # The member script that measures each kind of X1 run.
 const MEASURED_BY = Dict("cycle" => "cycle", "breakthrough" => "breakthrough", "css" => "css_cost_probe")
@@ -46,6 +54,11 @@ const X1_BASELINE_TEXT = "completed members at concurrency 1 with julia_threads 
 # The limit_basis of memory.csv when no completed member of memory_batches recorded the
 # machine's total memory (A2b plan, question 7).
 const NO_TOTAL_MEMORY_TEXT = "not measured: no total memory recorded by a completed member of memory_batches"
+# What the projection of a Newton-route run leaves out (X1 plan, question 14 (b)).
+const FALLBACK_NOT_COUNTED_TEXT = "fallback cycles (at most fallback_max_cycles) not counted"
+# Members of an X1 batch phase longest first: plain cycles, then the Newton route, then
+# breakthroughs (as tools/x1_configs.jl ordered them before M4), then N descending.
+const BATCH_KIND_ORDER = Dict("cycle" => 1, "css" => 2, "breakthrough" => 3)
 
 """
     completions_per_hour(spawns::AbstractVector{<:Real}, exits::AbstractVector{<:Real}; completed::AbstractVector{Bool} = trues(length(exits))) -> Real
@@ -112,6 +125,21 @@ function median_range(values::AbstractVector{<:Real})
 end
 
 """
+    least_squares_line(x::AbstractVector{<:Real}, y::AbstractVector{<:Real}) -> NamedTuple{(:intercept, :slope)}
+
+The least-squares line y ≈ `intercept` + `slope` × x through the points (`x`, `y`), in
+their units. Needs equal lengths and at least two distinct x.
+"""
+function least_squares_line(x::AbstractVector{<:Real}, y::AbstractVector{<:Real})
+    length(x) == length(y) || throw(ArgumentError("need one y per x, got $(length(x)) and $(length(y))"))
+    length(unique(x)) >= 2 || throw(ArgumentError("a line needs at least two distinct x, got $(repr(unique(x)))"))
+    x̄ = sum(x) / length(x)
+    ȳ = sum(y) / length(y)
+    slope = sum((xk - x̄) * (yk - ȳ) for (xk, yk) in zip(x, y)) / sum((xk - x̄)^2 for xk in x)
+    return (; intercept = ȳ - slope * x̄, slope)
+end
+
+"""
     maxrss_fit(states::AbstractVector{<:Real}, maxrss::AbstractVector{<:Real}) -> NamedTuple{(:intercept, :slope)}
 
 The least-squares line through the peak resident memory `maxrss` (bytes) of runs
@@ -123,10 +151,7 @@ function maxrss_fit(states::AbstractVector{<:Real}, maxrss::AbstractVector{<:Rea
         throw(ArgumentError("need one maxrss per state count, got $(length(states)) and $(length(maxrss))"))
     length(unique(states)) >= 2 ||
         throw(ArgumentError("the maxrss fit needs at least two distinct state counts, got $(repr(unique(states)))"))
-    x̄ = sum(states) / length(states)
-    ȳ = sum(maxrss) / length(maxrss)
-    slope = sum((x - x̄) * (y - ȳ) for (x, y) in zip(states, maxrss)) / sum((x - x̄)^2 for x in states)
-    return (; intercept = ȳ - slope * x̄, slope)
+    return least_squares_line(states, maxrss)
 end
 
 """
@@ -255,11 +280,8 @@ The checked settings of a report config: from `[report]`, the batch run IDs in `
 which may be empty) and the slowdown against concurrency (`slowdown_batches`), the
 candidate `concurrency` levels, `memory_fraction` (dimensionless, in (0, 1],
 `memory_fraction_setting`) and `limited_batch`, a batch config relative to
-`repository`; and the `[[x1_runs]]`, each a `"cycle"` with `cycles`, a
-`"breakthrough"` with `duration` and `chunk_duration` (s), or a `"css"`, one solve of
-Mocca's Newton route at its defaults, each at `ncells`, `max_dt` and `first_dt` (s) and
-`keep_step_pattern`. `length` is the cycles, the duration (s) or 1 solve;
-`chunk_duration` is `missing` except for a breakthrough.
+`repository`; and the X1 runs, from the file `x1_runs_file` (relative to `repository`) or
+the config's own `[[x1_runs]]` (`x1_run_settings`).
 """
 function report_settings(config::AbstractDict, root::AbstractString, repository::AbstractString)
     report = config_table(config, "report")
@@ -284,21 +306,72 @@ function report_settings(config::AbstractDict, root::AbstractString, repository:
         throw(ArgumentError("[report] limited_batch must name a batch config in $(repr(repository)), got $(repr(limited))"))
     return (;
         batches, memory_batches = subsets[1], slowdown_batches = subsets[2], concurrency = Int.(concurrency),
-        memory_fraction, limited_batch = joinpath(repository, limited), x1_runs = x1_run_settings(config),
+        memory_fraction, limited_batch = joinpath(repository, limited), x1_runs = x1_run_settings(config; repository),
     )
 end
 
 """
-    x1_run_settings(config::AbstractDict) -> Vector{NamedTuple}
+    x1_run_list(config::AbstractDict, repository::AbstractString) -> Any
 
-The checked `[[x1_runs]]` of a report config (see `report_settings`), which need no
-batch: each a `"cycle"` with `cycles`, a `"breakthrough"` with `duration` and
-`chunk_duration` (s), or a `"css"`, at `ncells`, `max_dt` and `first_dt` (s) and
-`keep_step_pattern`; `length` is the cycles, the duration (s) or 1 solve, and
-`chunk_duration` is `missing` except for a breakthrough.
+The X1 run list of a report config: the `[[x1_runs]]` of the file that `[report]
+x1_runs_file` names, relative to `repository`, or the config's own `[[x1_runs]]`; refused
+if the config has both or neither.
 """
-function x1_run_settings(config::AbstractDict)
-    runs = get(config, "x1_runs", nothing)
+function x1_run_list(config::AbstractDict, repository::AbstractString)
+    file = get(get(config, "report", Dict{String, Any}()), "x1_runs_file", nothing)
+    inline = haskey(config, "x1_runs")
+    file === nothing && return get(config, "x1_runs", nothing)
+    inline && throw(ArgumentError("the config has both [report] x1_runs_file and [[x1_runs]]; give the X1 runs in one place"))
+    (file isa AbstractString && isfile(joinpath(repository, file))) ||
+        throw(ArgumentError("[report] x1_runs_file must name a run list in $(repr(repository)), got $(repr(file))"))
+    return get(TOML.parsefile(joinpath(repository, file)), "x1_runs", nothing)
+end
+
+"""
+    x1_run_case(run::AbstractDict, where_::AbstractString) -> NamedTuple
+
+The case of the X1 run-list entry `run` (named `where_` in errors): `parameter_set`
+(`"base"` or `"table6"`), `P_L` (Pa, `missing` for the base case), `departures` (as
+`config_departures` reads them, none if absent) and `parameters`, the stated inputs of the
+case (`case_parameters`) with the departures applied (`apply_departures`).
+"""
+function x1_run_case(run::AbstractDict, where_::AbstractString)
+    haskey(run, "parameter_set") ||
+        throw(ArgumentError("[$where_] parameter_set must be given, \"base\" or \"table6\" (with P_L in Pa)"))
+    case = Dict{String, Any}("spec" => "haghpanah2013", "parameter_set" => run["parameter_set"])
+    haskey(run, "P_L") && (case["P_L"] = run["P_L"])
+    p = try
+        case_parameters(Dict("case" => case))
+    catch caught
+        caught isa ArgumentError || rethrow()
+        throw(ArgumentError("[$where_] $(sprint(showerror, caught))"))
+    end
+    departures = config_departures(Dict("departures" => get(run, "departures", Dict{String, Any}())))
+    parameters, _ = apply_departures(p, departures)
+    P_L = haskey(run, "P_L") ? positive_real(run, "P_L", "Pa"; table_name = where_) : missing
+    return (; parameter_set = case["parameter_set"], P_L, departures, parameters)
+end
+
+"""
+    x1_run_settings(config::AbstractDict; repository::AbstractString = package_root()) -> Vector{NamedTuple}
+
+The checked X1 runs of a report config, from `[report] x1_runs_file` (a run list relative
+to `repository`, as tools/x1_configs.jl writes it) or the config's own `[[x1_runs]]`
+(`x1_run_list`). Each run is a `"cycle"` with `cycles`, a `"breakthrough"` with `duration`
+and `chunk_duration` (s), or a `"css"`, Mocca's Newton route followed by
+`confirm_cycles` plain cycles on Newton's own steps and as many on the scheduled steps
+(experiments/css_cycle.jl), each at `ncells`, `max_dt` and `first_dt` (s) and
+`keep_step_pattern`, with its case (`x1_run_case`). `stem` (a string, default empty),
+`sets` (an array of strings, default empty), `nonlinear_tolerance` and, for a `"css"`,
+`confirm_nonlinear_tolerance` (1) are optional, `missing` where not given. `length` is the
+cycles, the duration (s) or 1 solve; `chunk_duration` is `missing` except for a
+breakthrough, `confirm_cycles` except for a `"css"`. `script` and `config`, the run's
+script and committed run config (paths relative to `repository`, both files), are given
+together or not at all, `missing` if not: the run list gives them for every run whose
+config is written, and the report's X1 batches run them (M4).
+"""
+function x1_run_settings(config::AbstractDict; repository::AbstractString = package_root())
+    runs = x1_run_list(config, repository)
     (runs isa AbstractVector && !isempty(runs) && all(run -> run isa AbstractDict, runs)) ||
         throw(ArgumentError("the config needs one or more [[x1_runs]] tables, got $(repr(runs))"))
     return map(enumerate(runs)) do (k, run)
@@ -307,11 +380,32 @@ function x1_run_settings(config::AbstractDict)
         haskey(X1_ENTRIES, kind) ||
             throw(ArgumentError("[$where_] kind must be \"cycle\", \"breakthrough\" or \"css\", got $(repr(kind))"))
         check_known_entries(run, X1_ENTRIES[kind]; table_name = where_)
+        stem = get(run, "stem", "")
+        stem isa AbstractString || throw(ArgumentError("[$where_] stem must be a string, got $(repr(stem))"))
+        sets = get(run, "sets", String[])
+        (sets isa AbstractVector && all(set -> set isa AbstractString, sets)) ||
+            throw(ArgumentError("[$where_] sets must be an array of strings, got $(repr(sets))"))
         run_length = kind == "cycle" ? Float64(positive_integer(run, "cycles"; table_name = where_)) :
             kind == "breakthrough" ? positive_real(run, "duration", "s"; table_name = where_) : 1.0
         chunk_duration = kind == "breakthrough" ? positive_real(run, "chunk_duration", "s"; table_name = where_) : missing
+        confirm_cycles = kind == "css" ? positive_integer(run, "confirm_cycles"; table_name = where_) : missing
+        optional = (name::AbstractString) -> haskey(run, name) ? positive_real(run, name, "1"; table_name = where_) : missing
         ncells = positive_integer(run, "ncells"; table_name = where_)
-        (; kind, ncells, length = run_length, chunk_duration, time_stepping(run; table_name = where_)...)
+        haskey(run, "script") == haskey(run, "config") ||
+            throw(ArgumentError("[$where_] script and config are given together or not at all, got only $(haskey(run, "script") ? "script" : "config")"))
+        files = map(("script", "config")) do name
+            haskey(run, name) || return missing
+            path = run[name]
+            (path isa AbstractString && isfile(joinpath(repository, path))) ||
+                throw(ArgumentError("[$where_] $name must name a file in $(repr(repository)), got $(repr(path))"))
+            String(path)
+        end
+        (;
+            kind, stem = String(stem), sets = String.(sets), x1_run_case(run, where_)..., ncells, length = run_length,
+            chunk_duration, confirm_cycles, nonlinear_tolerance = optional("nonlinear_tolerance"),
+            confirm_nonlinear_tolerance = optional("confirm_nonlinear_tolerance"), time_stepping(run; table_name = where_)...,
+            script = files[1], config = files[2],
+        )
     end
 end
 
@@ -322,21 +416,6 @@ A UTC time in the provenance record format, in s after `origin`.
 """
 function record_seconds(time::AbstractString, origin::Dates.DateTime)
     return Dates.value(Dates.DateTime(time, CO2CaptureAdsorptionModels.RECORD_TIME_FORMAT) - origin) / 1000
-end
-
-"""
-    csv_columns(path::AbstractString) -> Dict{String, Vector{String}}
-
-The columns of a comma-separated file with a header line, by name, as text; a last line
-without a newline (an interrupted append) is left out, and `incomplete_outputs` names
-the file.
-"""
-function csv_columns(path::AbstractString)
-    lines = read_output(path).lines
-    isempty(lines) && throw(ArgumentError("$(repr(path)) has no header line"))
-    header = split(first(lines), ',')
-    rows = [split(line, ',') for line in lines[2:end]]
-    return Dict(String(name) => [String(row[k]) for row in rows] for (k, name) in enumerate(header))
 end
 
 """
@@ -617,13 +696,16 @@ end
 """
     x1_schedule(run::NamedTuple, p::Haghpanah2013Parameters) -> NamedTuple
 
-The schedule of an X1 `run`, from the one Mocca builds for it (`Mocca.cycle_schedule`):
+The schedule of an X1 `run` with the stated inputs `p` of its own case (`run.parameters`
+of `x1_run_settings`), from the one Mocca builds for it (`Mocca.cycle_schedule`):
 `report_steps`, the report steps of its largest call, the ones that set its memory;
 `calls`, its calls (one per cycle; one per chunk of a breakthrough, cut by
-`chunk_ranges` at its `chunk_duration`; one solve of the Newton route); and
-`total_report_steps`, the report steps of all its calls, which set its warm time. For a
-Newton-route run they are those of one cycle; its cost is taken per solve
-(`warm_cost`).
+`chunk_ranges` at its `chunk_duration`; for the Newton route, the solve and its 2C
+confirmation cycles, C = `confirm_cycles` on Newton's own steps and C on the scheduled
+steps); and `total_report_steps`, the report steps of all its calls taken per report step
+(`x1_warm_time`): for the Newton route those of its 2C confirmation cycles, counted on the
+schedule, since the solve's cost is taken per solve. The cycles of the question 14 (b)
+fallback are not counted.
 """
 function x1_schedule(run::NamedTuple, p::Haghpanah2013Parameters)
     (; ncells, max_dt, first_dt, keep_step_pattern) = run
@@ -635,7 +717,11 @@ function x1_schedule(run::NamedTuple, p::Haghpanah2013Parameters)
         chunks = chunk_ranges(dt, run.chunk_duration)
         return (; report_steps = maximum(length, chunks), calls = length(chunks), total_report_steps = length(dt))
     end
-    calls = run.kind == "cycle" ? Int(run.length) : 1
+    if run.kind == "css"
+        confirmations = 2 * run.confirm_cycles
+        return (; report_steps = length(dt), calls = 1 + confirmations, total_report_steps = confirmations * length(dt))
+    end
+    calls = Int(run.length)
     return (; report_steps = length(dt), calls, total_report_steps = length(dt) * calls)
 end
 
@@ -648,6 +734,17 @@ measured_members(run::NamedTuple, members::AbstractVector) =
     [m for m in members if m.kind == MEASURED_BY[run.kind] && m.max_dt == run.max_dt]
 
 """
+    grid_medians(run::NamedTuple, members::AbstractVector, value::Function) -> Dict
+
+Per measured grid (`ncells`), the median of `value(m)` over the `members` that measured
+the X1 `run` (`measured_members`) and recorded it.
+"""
+function grid_medians(run::NamedTuple, members::AbstractVector, value::Function)
+    matching = [m for m in measured_members(run, members) if value(m) !== missing]
+    return Dict(n => median_range([value(m) for m in matching if m.ncells == n]).median for n in unique(m.ncells for m in matching))
+end
+
+"""
     grid_value(run::NamedTuple, members::AbstractVector, value::Function) -> NamedTuple{(:value, :basis)}
 
 `value(m)` for the X1 `run` from the `members` that measured it (`measured_members`) and
@@ -656,8 +753,7 @@ recorded it: the median over those at the run's `ncells`, `"measured"`; else lin
 `missing`, `"not measured"`.
 """
 function grid_value(run::NamedTuple, members::AbstractVector, value::Function)
-    matching = [m for m in measured_members(run, members) if value(m) !== missing]
-    by_grid = Dict(n => median_range([value(m) for m in matching if m.ncells == n]).median for n in unique(m.ncells for m in matching))
+    by_grid = grid_medians(run, members, value)
     haskey(by_grid, run.ncells) && return (; value = by_grid[run.ncells], basis = "measured")
     below = [n for n in keys(by_grid) if n < run.ncells]
     above = [n for n in keys(by_grid) if n > run.ncells]
@@ -675,12 +771,114 @@ cycle or breakthrough the time per report step (s), from the cycle or breakthrou
 of the same `max_dt`; for a Newton-route run (`"css"`) the time of one solve less its
 compilation (s), from the cost probes (K1, K3N) of the same `max_dt`, whose solve at a
 grid above 40 cells includes Mocca's coarser grids, as the run's would. `unit` names
-which.
+which. This is the cost at the run's own `max_dt` within the measured grids only;
+`x1_warm_time` scales costs across N and `max_dt` (`scaled_value`) and adds the Newton
+route's confirmation cycles.
 """
 function warm_cost(run::NamedTuple, members::AbstractVector)
     css = run.kind == "css"
     (; value, basis) = grid_value(run, members, css ? (m -> m.per_solve) : (m -> m.per_step))
     return (; per_unit = value, unit = css ? "solve" : "report step", basis)
+end
+
+"""
+    cost_value(run::NamedTuple, members::AbstractVector, value::Function) -> NamedTuple{(:value, :basis)}
+
+A cost `value(m)` (s per report step or per solve) for the X1 `run` at its `max_dt`:
+`grid_value` within the measured grids; outside them, with at least two measured grids,
+the least-squares line a + bN through the grid medians (`grid_medians`,
+`least_squares_line`) at the run's N, with the basis `"scaled in N: a + bN least squares
+over N = <grids>"` (X1 plan, M8). A line that falls with N (b < 0), which a cost cannot
+do, or that is zero or less at the run's N gives no cost (M17): `missing`, with a basis
+starting `"not measured"` that names each of those reasons that holds. With fewer than
+two grids, `grid_value`'s `"not measured"`.
+"""
+function cost_value(run::NamedTuple, members::AbstractVector, value::Function)
+    own = grid_value(run, members, value)
+    own.value === missing || return own
+    by_grid = grid_medians(run, members, value)
+    length(by_grid) >= 2 || return own
+    grids = sort!(collect(keys(by_grid)))
+    line = least_squares_line(grids, [by_grid[n] for n in grids])
+    fitted = line.intercept + line.slope * run.ncells
+    over = "a + bN least squares over N = $(join(grids, ' '))"
+    reasons = String[]
+    line.slope < 0 && push!(reasons, "the cost falls with N in the measured grids (b < 0)")
+    fitted > 0 || push!(reasons, "the line is not positive at N = $(run.ncells)")
+    isempty(reasons) || return (; value = missing, basis = "not measured: the $over: $(join(reasons, "; "))")
+    return (; value = fitted, basis = "scaled in N: $over")
+end
+
+"""
+    scaled_value(run::NamedTuple, members::AbstractVector, value::Function, ratio::Function) -> NamedTuple{(:value, :basis)}
+
+A cost `value(m)` for the X1 `run` from the `members` that measured its kind
+(`MEASURED_BY`), by `cost_value` at the run's `max_dt` (measured, interpolated, or scaled
+in N by the line a + bN, M8); if that gives none (also where M17 rejects the line, M20),
+scaled from the nearest other `max_dt`
+d at which `cost_value` gives one (nearest by |log(d / max_dt)|, the larger d on a tie)
+as that value × `ratio(d)`, with the basis `"scaled from max_dt = <d> s (<its basis>
+there)"` (X1 plan, question 15 (b): across `max_dt` by the number of report steps).
+"""
+function scaled_value(run::NamedTuple, members::AbstractVector, value::Function, ratio::Function)
+    own = cost_value(run, members, value)
+    own.value === missing || return own
+    others = unique(m.max_dt for m in members if m.kind == MEASURED_BY[run.kind] && m.max_dt != run.max_dt && value(m) !== missing)
+    for d in sort!(others; by = d -> (abs(log(d / run.max_dt)), -d))
+        at = cost_value(merge(run, (; max_dt = d)), members, value)
+        at.value === missing && continue
+        return (; value = at.value * ratio(d), basis = "scaled from max_dt = $d s ($(at.basis) there)")
+    end
+    return own
+end
+
+"""
+    cycle_report_steps(run::NamedTuple, max_dt::Real) -> Int
+
+The report steps of one cycle of the X1 `run`'s case (`run.parameters`) at its `ncells`
+and `keep_step_pattern` with the time step `max_dt` (s), and `first_dt` in the same
+proportion to `max_dt` as the run's (`Mocca.cycle_schedule`).
+"""
+function cycle_report_steps(run::NamedTuple, max_dt::Real)
+    (; ncells, keep_step_pattern) = run
+    process = cycle_process(run.parameters; ncells, max_dt, first_dt = run.first_dt * max_dt / run.max_dt, keep_step_pattern)
+    return length(Mocca.cycle_schedule(process)[2])
+end
+
+"""
+    x1_warm_time(run::NamedTuple, schedule::NamedTuple, members::AbstractVector) -> NamedTuple
+
+The warm time of an X1 `run` of `schedule` (`x1_schedule`) from `members` (at concurrency
+1), each cost by `scaled_value`. A cycle or breakthrough: the time per report step (s) of
+the runs of its kind (`cost`, `unit` "report step", `basis`) × its `total_report_steps`.
+A Newton-route run (`"css"`): the time of one solve (s) of the cost probes (`cost`, `unit`
+"solve", `basis`), scaled across `max_dt` by the report steps of one cycle of the run at
+its `max_dt` over those at the probes' (`cycle_report_steps`), plus the time per report
+step (s) of the plain cycles (`confirm_cost`, `confirm_basis`) × the `total_report_steps`
+of its confirmation cycles; `missing` if either is not measured. `scaled` says whether
+any part was scaled; `not_counted` names what is left out (`FALLBACK_NOT_COUNTED_TEXT`
+for the Newton route, otherwise empty). `warm` is `missing` where a cost is.
+"""
+function x1_warm_time(run::NamedTuple, schedule::NamedTuple, members::AbstractVector)
+    per_step = (m::NamedTuple) -> m.per_step
+    unchanged = (d::Real) -> 1
+    if run.kind == "css"
+        solve = scaled_value(run, members, (m::NamedTuple) -> m.per_solve, d -> schedule.report_steps / cycle_report_steps(run, d))
+        confirm = scaled_value(merge(run, (; kind = "cycle")), members, per_step, unchanged)
+        warm = (solve.value === missing || confirm.value === missing) ? missing :
+            solve.value + confirm.value * schedule.total_report_steps
+        return (;
+            cost = solve.value, unit = "solve", basis = solve.basis, confirm_cost = confirm.value,
+            confirm_basis = confirm.basis, warm, scaled = startswith(solve.basis, "scaled") || startswith(confirm.basis, "scaled"),
+            not_counted = FALLBACK_NOT_COUNTED_TEXT,
+        )
+    end
+    step = scaled_value(run, members, per_step, unchanged)
+    return (;
+        cost = step.value, unit = "report step", basis = step.basis, confirm_cost = missing, confirm_basis = "",
+        warm = step.value === missing ? missing : step.value * schedule.total_report_steps,
+        scaled = startswith(step.basis, "scaled"), not_counted = "",
+    )
 end
 
 """
@@ -791,24 +989,174 @@ function limit_basis_text(runs::Integer, not_measured::AbstractVector{<:Integer}
 end
 
 """
-    makespan_basis_text(c::Integer, slowdown_measured::Bool, time_not_measured::AbstractVector{<:Integer}) -> String
+    makespan_basis_text(c::Integer, slowdown_measured::Bool, time_not_measured::AbstractVector{<:Integer}, time_scaled::AbstractVector{<:Integer} = Int[]) -> String
 
-What the X1 makespan at concurrency `c` rests on: all X1 runs, or "not measured" with
-everything that is missing named, the slowdown at `c` if `slowdown_measured` is false and
-the X1 runs numbered `time_not_measured`, which have no measured time, if there are any.
+What the X1 makespan at concurrency `c` rests on: all X1 runs, naming those numbered
+`time_scaled` whose time is scaled (question 15 (b)) if there are any, or "not measured"
+with everything that is missing named, the slowdown at `c` if `slowdown_measured` is
+false and the X1 runs numbered `time_not_measured`, which have no time, if there are any.
 """
-function makespan_basis_text(c::Integer, slowdown_measured::Bool, time_not_measured::AbstractVector{<:Integer})
+function makespan_basis_text(
+        c::Integer, slowdown_measured::Bool, time_not_measured::AbstractVector{<:Integer},
+        time_scaled::AbstractVector{<:Integer} = Int[],
+    )
     missing_parts = String[]
     slowdown_measured || push!(missing_parts, "no slowdown at concurrency $c")
     isempty(time_not_measured) || push!(missing_parts, "no time for X1 runs $(join(time_not_measured, ' '))")
-    return isempty(missing_parts) ? "all X1 runs" : "not measured: " * join(missing_parts, "; ")
+    isempty(missing_parts) || return "not measured: " * join(missing_parts, "; ")
+    return isempty(time_scaled) ? "all X1 runs" : "all X1 runs; scaled: X1 runs $(join(time_scaled, ' '))"
+end
+
+"""
+    batch_concurrency(runs::AbstractVector, run_limits::AbstractVector) -> NamedTuple{(:concurrency, :limiting, :basis)}
+
+The memory limit on the concurrency of the X1 batches (X1 plan, M4 and M18 (1)): the
+memory-limited concurrency of the cycle and breakthrough `runs`, the smallest of their
+`run_limits` (the most runs of each that fit in memory, `missing` where its need is not
+measured), with the number of the first run that sets it (`limiting`) and its `basis`.
+Newton-route runs do not set it: those that do not fit at the batch concurrency run
+alone (`x1_set_batches`). `concurrency` and `limiting` are `missing` if no cycle or
+breakthrough run has a measured need. The batch concurrency is the smaller of this and
+the concurrency of highest measured throughput (`capped_concurrency`).
+"""
+function batch_concurrency(runs::AbstractVector, run_limits::AbstractVector)
+    plain = [k for k in eachindex(runs, run_limits) if runs[k].kind != "css"]
+    measured = [k for k in plain if run_limits[k] !== missing]
+    isempty(measured) && return (;
+        concurrency = missing, limiting = missing, basis = "not measured: no cycle or breakthrough X1 run has a measured memory need",
+    )
+    limiting = measured[argmin([run_limits[k] for k in measured])]
+    not_measured = setdiff(plain, measured)
+    basis = "cycle and breakthrough X1 runs" *
+        (isempty(not_measured) ? "" : "; excludes X1 runs $(join(not_measured, ' ')): memory not measured")
+    return (; concurrency = run_limits[limiting], limiting, basis)
+end
+
+"""
+    throughput_concurrency(by_workload::AbstractVector) -> NamedTuple{(:concurrency, :basis)}
+
+The concurrency of highest measured throughput (X1 plan, M18, read as in M20) from the rows of
+`throughput_by_workload` (`throughput_by_concurrency.csv`): for each workload measured at
+two or more concurrencies, the concurrency of its highest median completions per hour
+(the smaller on a tie); workloads are not compared with each other, and the smallest of
+their concurrencies is taken. A workload measured at one concurrency says nothing about
+the best one and is not used. `concurrency` is `missing`, and `basis` starts "not
+measured", if no workload was measured at two or more concurrencies.
+"""
+function throughput_concurrency(by_workload::AbstractVector)
+    workloads = unique(row[1] for row in by_workload)
+    groups = [[row for row in by_workload if row[1] == w] for w in workloads]
+    filter!(group -> length(unique(row[2] for row in group)) >= 2, groups)
+    isempty(groups) && return (;
+        concurrency = missing, basis = "not measured: no workload has completions per hour at two or more concurrencies",
+    )
+    best = [group[argmax([(row[5], -row[2]) for row in group])][2] for group in groups]
+    return (;
+        concurrency = minimum(best),
+        basis = "highest median completions per hour (throughput_by_concurrency.csv): the smallest over the " *
+            "$(length(groups)) workloads with two or more concurrencies of each one's best ($(join(best, ' ')))",
+    )
+end
+
+"""
+    capped_concurrency(memory::NamedTuple, best::NamedTuple) -> NamedTuple
+
+The concurrency of the X1 batches (X1 plan, M4 and M18): the smaller of the memory-limited
+concurrency `memory` (`batch_concurrency`) and the concurrency of highest measured
+throughput `best` (`throughput_concurrency`). Returns `concurrency`, `limiting` (the run
+that sets the memory limit), `memory_concurrency`, `throughput_concurrency`, `bound`
+("memory", "throughput" or "memory and throughput") and `basis`. If either is not
+measured, so is `concurrency` (`missing`), and `basis` starts "not measured" and names
+what is missing.
+"""
+function capped_concurrency(memory::NamedTuple, best::NamedTuple)
+    m, t = memory.concurrency, best.concurrency
+    missing_parts = String[]
+    m === missing && push!(missing_parts, "no memory-limited concurrency ($(memory.basis))")
+    t === missing && push!(missing_parts, "no concurrency of highest measured throughput ($(best.basis))")
+    base = (; limiting = memory.limiting, memory_concurrency = m, throughput_concurrency = t)
+    isempty(missing_parts) || return (; base..., concurrency = missing, bound = "", basis = "not measured: " * join(missing_parts, "; "))
+    bound = m < t ? "memory" : m > t ? "throughput" : "memory and throughput"
+    basis = "the smaller of the memory-limited concurrency $m ($(memory.basis); set by X1 run $(memory.limiting)) " *
+        "and the concurrency of highest measured throughput $t ($(best.basis))"
+    return (; base..., concurrency = min(m, t), bound, basis)
+end
+
+"""
+    batch_order(run::NamedTuple) -> Tuple
+
+The sort key of an X1 run in a batch phase, longest first: `BATCH_KIND_ORDER`, then N
+descending, `max_dt` ascending, nonlinear tolerance ascending (undecided last) and stem.
+"""
+batch_order(run::NamedTuple) =
+    (BATCH_KIND_ORDER[run.kind], -run.ncells, run.max_dt, coalesce(run.nonlinear_tolerance, Inf), run.stem)
+
+"""
+    x1_set_batches(runs::AbstractVector, run_limits::AbstractVector, c::Union{Missing, Integer}) -> Vector{NamedTuple}
+
+The X1 batch of each set named in the `runs`' `sets`, in the order the sets first appear
+(X1 plan, M4). A set's batch holds its own runs, those it is the first set of; the others
+are run by the batch of their first set, and a run of no set is in no batch. With the concurrency `c` (`capped_concurrency`)
+and each run's memory-limited concurrency in `run_limits`: `runs`, the run numbers run
+at c, every cycle and breakthrough and the Newton-route runs that fit at c; `runs_alone`,
+the Newton-route runs run one at a time, in a concurrency-1 phase after them, since they
+do not fit at c or have no measured need; `runs_excluded`, the Newton-route runs that do
+not fit even alone, left out and named. Each list is in `batch_order`. The batch is not
+written, with `reason` saying why (empty if it is), when c is not measured or below 1,
+when one of the set's own runs has no committed config (`stems_without_config`), or when
+no run is left.
+"""
+function x1_set_batches(runs::AbstractVector, run_limits::AbstractVector, c::Union{Missing, Integer})
+    names = unique(set for run in runs for set in run.sets)
+    return map(names) do name
+        own = sort!([k for k in eachindex(runs) if !isempty(runs[k].sets) && first(runs[k].sets) == name]; by = k -> batch_order(runs[k]))
+        without_config = [runs[k].stem for k in own if runs[k].config === missing]
+        empty = (; set = name, runs = Int[], runs_alone = Int[], runs_excluded = Int[], stems_without_config = without_config)
+        (c === missing || c < 1) && return (; empty..., reason = "not written: no batch concurrency of at least 1; see concurrency_basis")
+        isempty(without_config) || return (; empty..., reason = "not written: run configs not written")
+        fits = (k::Integer) -> runs[k].kind != "css" || (run_limits[k] !== missing && run_limits[k] >= c)
+        excluded = [k for k in own if runs[k].kind == "css" && run_limits[k] !== missing && run_limits[k] < 1]
+        at_c = filter(fits, own)
+        alone = setdiff(own, at_c, excluded)
+        reason = isempty(at_c) && isempty(alone) ? "not written: no run of its own fits in memory" : ""
+        return (; set = name, runs = at_c, runs_alone = alone, runs_excluded = excluded, stems_without_config = without_config, reason)
+    end
+end
+
+"""
+    x1_batch_text(plan::NamedTuple, runs::AbstractVector, c::Integer, limits::NamedTuple, seed::Integer) -> String
+
+The batch config of one X1 set, `plan` (an element of `x1_set_batches`), for
+experiments/launch.jl: `seed`, `prepare = true`, a phase at concurrency `c` with the runs
+of `plan.runs` and a phase at concurrency 1 with those of `plan.runs_alone`, each phase
+written only if it has a run, every member its run's `script` and `config` with one
+replicate. Comment lines name the set, c and its basis from `limits` (`capped_concurrency`)
+(or, if no run fits at c, that the runs go one at a time) and the runs alone and left out.
+"""
+function x1_batch_text(plan::NamedTuple, runs::AbstractVector, c::Integer, limits::NamedTuple, seed::Integer)
+    member = (k::Integer) -> Dict{String, Any}("script" => runs[k].script, "config" => runs[k].config, "replicates" => 1)
+    phases = [
+        Dict{String, Any}("concurrency" => concurrency, "members" => member.(ks))
+            for (concurrency, ks) in ((c, plan.runs), (1, plan.runs_alone)) if !isempty(ks)
+    ]
+    stems = (ks::AbstractVector) -> join((runs[k].stem for k in ks), ' ')
+    at_once = isempty(plan.runs) ? "no run fits at $c; one at a time" : "$c at once"
+    header = "# X1 set $(plan.set): $at_once (x1_batches.csv: $(limits.basis)), written by " *
+        "experiments/throughput_report.jl (X1 plan, M4 and M18).\n"
+    isempty(plan.runs_alone) ||
+        (header *= "# Then one at a time: Newton-route runs that do not fit at $c or have no measured memory need: $(stems(plan.runs_alone)).\n")
+    isempty(plan.runs_excluded) ||
+        (header *= "# Left out: Newton-route runs that do not fit in memory even alone: $(stems(plan.runs_excluded)).\n")
+    header *= "# Run from the repository root: julia --project experiments/launch.jl <the path of this file in the report's run directory>\n"
+    batch = Dict{String, Any}("seed" => seed, "prepare" => true, "phases" => phases)
+    return header * sprint(io -> TOML.print(io, batch; sorted = true))
 end
 
 """
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
 Write the throughput report of the config at `config_path` (`seed`; `[execution]`;
-`[report]` and `[[x1_runs]]`, see `report_settings`) from the batches in `root` into a
+`[report]` and the X1 runs, see `report_settings`) from the batches in `root` into a
 new run directory, and return it. Outputs (times in s, memory in bytes):
 - `throughput.csv`: per batch phase, its workload and completions per hour over the
   phase's wall time and over its busy window, counting only the members that completed
@@ -841,9 +1189,15 @@ new run directory, and return it. Outputs (times in s, memory in bytes):
   have no measured need, and without a completed member in `memory_batches` the total
   memory and so the limit are not measured either (`NO_TOTAL_MEMORY_TEXT`);
 - `output_sha256.csv`: `output_sha256_rows` over all members;
-- `x1_projection.csv` and `x1_makespan.csv`: each X1 run's time at concurrency 1 (the
-  overhead of the measured members of its kind, the median over them, plus its warm
-  cost, per report step × its report steps, or per solve; `warm_cost`), both from the
+- `x1_projection.csv` and `x1_makespan.csv`: each X1 run (stem, sets, case), scheduled
+  from its own case (`x1_schedule`), and its time at concurrency 1 (the overhead of the
+  measured members of its kind, the median over them, plus its warm time: per report
+  step × its report steps, or, for the Newton route, per solve plus per report step of
+  the plain cycles × the report steps of its confirmation cycles, the question 14 (b)
+  fallback cycles not counted; costs outside the measured grids fitted as a + bN (not
+  measured where the line falls with N or is not positive at the run's N, M17), and
+  costs not measured at its `max_dt` scaled by its report steps, both labelled "scaled";
+  `x1_warm_time`), both from the
   completed members at concurrency 1 and X1's thread settings only (`x1_baseline`,
   stated in the column `members`), its memory and
   memory-limited concurrency with their basis (`run_memory`), and at each candidate c
@@ -851,7 +1205,21 @@ new run directory, and return it. Outputs (times in s, memory in bytes):
   with every time × the slowdown at c, and whether c is within the memory limit, with
   that limit's basis. Where any X1 run has no measured time, or c no slowdown, the
   makespan is empty and `makespan_basis` says "not measured" and names what is missing:
-  the slowdown, the X1 runs without a time, or both (`makespan_basis_text`).
+  the slowdown, the X1 runs without a time, or both; otherwise it names the X1 runs
+  whose time is scaled (`makespan_basis_text`).
+- `x1_batches.csv` and `x1_<set>.toml`: one batch config per X1 set for
+  experiments/launch.jl (X1 plan, M4; `x1_batch_text`), launched from the repository root
+  with the path of the batch in this run directory:
+  the set's own runs whose configs are committed, at the smaller of the memory-limited
+  concurrency of the cycle and breakthrough runs (`batch_concurrency`, which, unlike
+  memory.csv's limit, Newton-route runs do not set) and the concurrency of highest
+  measured throughput in `throughput_by_concurrency.csv` (`throughput_concurrency`;
+  `capped_concurrency`, M18), and in a concurrency-1 phase the Newton-route runs that
+  do not fit at it or have no measured need; those that do not fit even alone are left
+  out (`x1_set_batches`). `x1_batches.csv` names per set the batch written, the
+  concurrency, the run that sets the memory limit, the memory limit, the concurrency of
+  highest throughput, which of them binds, and the basis, the runs of each phase, those
+  left out, the stems without a committed config, and why a batch was not written.
 The fit comes from the grid of `memory_batches` and is applied, labelled as such, to
 every X1 run of a cycle or breakthrough at its stored states per call.
 """
@@ -863,11 +1231,11 @@ function main(
     settings = report_settings(config, root, repository)
     apply_execution(config)
     batches = [load_batch(root, id) for id in settings.batches]
-    p = haghpanah2013_parameters()
-    schedules = [x1_schedule(run, p) for run in settings.x1_runs]
+    schedules = [x1_schedule(run, run.parameters) for run in settings.x1_runs]
     run = start_run("throughput_report", config_path; root, repository, purpose = "benchmark report, not a model result")
 
     throughput = throughput_rows(batches)
+    by_concurrency = throughput_by_workload(throughput)
     write_output(
         run, "throughput.csv",
         csv_table(
@@ -886,7 +1254,7 @@ function main(
                 "completions_per_hour_min", "completions_per_hour_max", "busy_completions_per_hour_median",
                 "busy_completions_per_hour_min", "busy_completions_per_hour_max",
             ],
-            throughput_by_workload(throughput),
+            by_concurrency,
         ),
     )
     write_output(
@@ -983,6 +1351,35 @@ function main(
             sprint(io -> TOML.print(io, memory_limited_batch(TOML.parsefile(settings.limited_batch), limit); sorted = true)),
     )
 
+    memory_limits = batch_concurrency(settings.x1_runs, run_limits)
+    total_memory === missing && (memory_limits = merge(memory_limits, (; basis = NO_TOTAL_MEMORY_TEXT)))
+    limits = capped_concurrency(memory_limits, throughput_concurrency(by_concurrency))
+    batch_rows = Tuple[]
+    for plan in x1_set_batches(settings.x1_runs, run_limits, limits.concurrency)
+        name = isempty(plan.reason) ? "x1_$(lowercase(plan.set)).toml" : ""
+        isempty(name) ||
+            write_output(run, name, x1_batch_text(plan, settings.x1_runs, limits.concurrency, limits, config_seed(config)))
+        push!(
+            batch_rows,
+            (
+                plan.set, name, limits.concurrency, limits.limiting, limits.memory_concurrency,
+                limits.throughput_concurrency, limits.bound, limits.basis, join(plan.runs, ' '),
+                join(plan.runs_alone, ' '), join(plan.runs_excluded, ' '), join(plan.stems_without_config, ' '), plan.reason,
+            ),
+        )
+    end
+    write_output(
+        run, "x1_batches.csv",
+        csv_table(
+            [
+                "set", "batch_config", "concurrency", "limiting_x1_run", "memory_limited_concurrency",
+                "best_throughput_concurrency", "concurrency_bound", "concurrency_basis", "runs", "runs_alone",
+                "runs_excluded", "stems_without_config", "reason",
+            ],
+            batch_rows,
+        ),
+    )
+
     write_output(
         run, "output_sha256.csv",
         csv_table(
@@ -994,19 +1391,21 @@ function main(
     single = x1_baseline(all_members)
     projection = Tuple[]
     durations = Union{Missing, Float64}[]
+    scaled = Int[]
     for (k, (x1, schedule, memory)) in enumerate(zip(settings.x1_runs, schedules, memories))
-        cost = warm_cost(x1, single)
+        time = x1_warm_time(x1, schedule, single)
+        time.scaled && push!(scaled, k)
         overheads = [m.overhead for m in single if m.kind == MEASURED_BY[x1.kind] && m.overhead !== missing]
         overhead = isempty(overheads) ? missing : median_range(overheads).median
-        units = x1.kind == "css" ? 1 : schedule.total_report_steps
-        duration = (cost.per_unit === missing || overhead === missing) ? missing : overhead + cost.per_unit * units
+        duration = (time.warm === missing || overhead === missing) ? missing : overhead + time.warm
         push!(durations, duration)
         push!(
             projection,
             (
-                k, x1.kind, x1.ncells, x1.max_dt, x1.length, x1.chunk_duration, schedule.report_steps, schedule.calls,
-                schedule.total_report_steps, cost.per_unit, cost.unit, cost.basis, overhead, duration, memory.states,
-                memory.need, memory.basis, run_limits[k], X1_BASELINE_TEXT,
+                k, x1.stem, join(x1.sets, ' '), x1.kind, x1.parameter_set, x1.P_L, x1.ncells, x1.max_dt, x1.length,
+                x1.chunk_duration, x1.confirm_cycles, schedule.report_steps, schedule.calls, schedule.total_report_steps,
+                time.cost, time.unit, time.basis, time.confirm_cost, time.confirm_basis, time.warm, overhead, duration,
+                time.not_counted, memory.states, memory.need, memory.basis, run_limits[k], X1_BASELINE_TEXT,
             ),
         )
     end
@@ -1014,10 +1413,11 @@ function main(
         run, "x1_projection.csv",
         csv_table(
             [
-                "run", "kind", "ncells", "max_dt_s", "cycles_duration_s_or_solves", "chunk_duration_s",
-                "report_steps_largest_call", "calls", "report_steps_total", "warm_cost_s", "warm_cost_per", "basis",
-                "overhead_s", "time_at_concurrency_1_s", "stored_states_per_call", "memory_need_bytes", "memory_basis",
-                "memory_limited_concurrency", "members",
+                "run", "stem", "sets", "kind", "parameter_set", "P_L_Pa", "ncells", "max_dt_s", "cycles_duration_s_or_solves",
+                "chunk_duration_s", "confirm_cycles", "report_steps_largest_call", "calls", "report_steps_total",
+                "warm_cost_s", "warm_cost_per", "basis", "confirm_warm_cost_per_report_step_s", "confirm_basis", "warm_s",
+                "overhead_s", "time_at_concurrency_1_s", "not_counted", "stored_states_per_call", "memory_need_bytes",
+                "memory_basis", "memory_limited_concurrency", "members",
             ],
             projection,
         ),
@@ -1027,7 +1427,7 @@ function main(
     makespans = Tuple[]
     for c in sort(settings.concurrency)
         factor = get(slowdown, c, missing)
-        makespan_basis = makespan_basis_text(c, factor !== missing, time_not_measured)
+        makespan_basis = makespan_basis_text(c, factor !== missing, time_not_measured, scaled)
         makespan = (factor === missing || !isempty(time_not_measured)) ? missing :
             list_schedule_makespan(Float64.(durations) .* factor, c)
         push!(makespans, (c, factor, limit === missing ? missing : c <= limit, limit_basis, makespan, makespan_basis))

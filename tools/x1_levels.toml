@@ -1,0 +1,282 @@
+# Levels of experiment X1, the numerical error budget of the Mocca model
+# (docs/plans/haghpanah2013-reproduction-x1-error-budget.md, Sec. 2.3, as decided in its
+# questions 2-7 and 12-15, defaults 2, 3, 5, 6 and 8, and decisions M2, M3, M4, M7 and M15 of
+# Sec. 7). tools/x1_configs.jl turns this file
+# into one run config per distinct run and the run list of the throughput report:
+#
+#     julia --project tools/x1_configs.jl tools/x1_levels.toml experiments/configs/x1
+#
+# into an empty or absent output directory; the output in experiments/configs/x1/ is
+# committed and test EB22 (test/x1_configs.jl) checks it byte for byte.
+#
+# An entry written "" is not decided yet. A run that needs it is not written:
+#   T_star                   the nonlinear tolerance T* of every run outside FP, chosen
+#                            from set FP (question 5 (c); plan Sec. 5, step 3b)
+# The batch configs, one per set, are written by experiments/throughput_report.jl into its
+# run directory at the memory-limited concurrency it computes (M4), not here.
+seed = 1   # written into every config; the model is deterministic and nothing draws from it
+T_star = ""
+# first_dt = first_dt_factor × max_dt at every level (question 2 (a)).
+first_dt_factor = 0.05
+keep_step_pattern = false
+
+# Breakthrough runs (experiments/breakthrough.jl).
+[breakthrough]
+duration = 8000.0         # s, as experiments/configs/breakthrough.toml (V2 time axis, V4)
+chunk_duration = 1000.0   # s, every X1 breakthrough (default 2)
+
+# Plain-cycle runs (experiments/cycle.jl).
+[cycle]
+cycles = 500   # the paper's runs of up to 500 cycles (spec 9.6)
+# Profiles of the last cycle; cycle.jl also keeps those of the D001 cycle (M3).
+profile_every = 500
+
+# Newton runs (experiments/css_cycle.jl) at Mocca's defaults (default 5), warm_start
+# written out; confirm_nonlinear_tolerance is the run's own nonlinear tolerance unless the
+# set gives one: an FP run's FP tolerance (M15), T* elsewhere, 1e-10 in TC (default 6).
+[css]
+method = "newton"
+tol = 1.0e-9          # cycle change (Mocca.cycle_change), 1
+handover = 3          # plain cycles before Newton's method
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500      # bounds only the Anderson stages of Mocca's fallback
+warm_start = false
+confirm_cycles = 5    # per set: on Newton's own steps, then on the scheduled steps
+fallback_max_cycles = 500   # question 14 (b)'s cap: the plain route's cycle count (M2)
+
+# Julia and BLAS threads of every run (default 8).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Operating points (plan Sec. 2.2): [case] of the configs; label is the stem suffix.
+[points.base]
+parameter_set = "base"
+
+[points.table6_007]
+parameter_set = "table6"
+P_L = 7000.0   # Pa, the Table 6 row at 0.07 bar (question 7)
+label = "pl0.07bar"
+
+# The MPC nominal point (question 7 (c); plan Sec. 1): the 0.07 bar row with t_ads = 63.2 s,
+# written as [departures] operating.t_ads = t_ads / (the row's t_ads), not validation.
+[points.mpc]
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+t_ads = 63.2   # s
+label = "mpc"
+
+[points.table6_002]
+parameter_set = "table6"
+P_L = 2000.0   # Pa, the Table 6 row at 0.02 bar (question 12 (b))
+label = "pl0.02bar"
+
+[points.table6_010]
+parameter_set = "table6"
+P_L = 10000.0  # Pa, the Table 6 row at 0.1 bar (question 12 (b))
+label = "pl0.1bar"
+
+# Sets of plan Sec. 2.3. Each level is (ncells, max_dt in s), run on each of `routes`
+# ("breakthrough", "plain", "newton") at each of `points`; a level may give its own routes,
+# points and, for Newton, css_tol (TC). Levels shared between sets are listed in each set
+# and written once, under the stem of the first set that lists them; a set's batch (written
+# by the throughput report) holds the runs whose stem is its own. FP is first: its runs at T* become members of BN, CN, TN
+# and CC once T* is filled in.
+#   status: approved | conditional (BF, question 13 (a)) | after_freeze (TR, question 12 (b))
+
+[[sets]]
+name = "FP"
+status = "approved"
+purpose = "solver noise floor at the finest levels and at K1's setting; choice of T* (question 5)"
+tolerances = [1.0e-6, 1.0e-8, 1.0e-10]
+levels = [
+    { routes = ["breakthrough"], points = ["base"], ncells = 800, max_dt = 0.125 },
+    { routes = ["plain", "newton"], points = ["base"], ncells = 400, max_dt = 0.125 },
+    { routes = ["newton"], points = ["table6_007"], ncells = 400, max_dt = 0.125 },
+    { routes = ["newton"], points = ["base"], ncells = 30, max_dt = 1.0 },
+]
+
+[[sets]]
+name = "BN"
+status = "approved"
+purpose = "breakthrough grid sequence: D003; V2 limit; V9 and H7 at N = 200"
+routes = ["breakthrough"]
+points = ["base"]
+levels = [
+    { ncells = 100, max_dt = 0.125 },
+    { ncells = 200, max_dt = 0.125 },
+    { ncells = 400, max_dt = 0.125 },
+    { ncells = 800, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "BF"
+status = "conditional"
+purpose = "finest pair (800, 1600) below Pe/(2N) = 1 for mass; tightens the spreading-front estimates (question 13 (a), M7)"
+routes = ["breakthrough"]
+points = ["base"]
+levels = [{ ncells = 1600, max_dt = 0.125 }]
+
+[[sets]]
+name = "BT"
+status = "approved"
+purpose = "breakthrough step sequence at N = 800: D004"
+routes = ["breakthrough"]
+points = ["base"]
+levels = [
+    { ncells = 800, max_dt = 1.0 },
+    { ncells = 800, max_dt = 0.5 },
+    { ncells = 800, max_dt = 0.25 },
+    { ncells = 800, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "BT200"
+status = "approved"
+purpose = "breakthrough step sequence at V9's and H7's fixed N = 200"
+routes = ["breakthrough"]
+points = ["base"]
+levels = [
+    { ncells = 200, max_dt = 1.0 },
+    { ncells = 200, max_dt = 0.5 },
+    { ncells = 200, max_dt = 0.25 },
+    { ncells = 200, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "BC"
+status = "approved"
+purpose = "breakthrough corner (100, 1 s): combined-error check at the plan's provisional level"
+routes = ["breakthrough"]
+points = ["base"]
+levels = [{ ncells = 100, max_dt = 1.0 }]
+
+[[sets]]
+name = "CN"
+status = "approved"
+purpose = "cycle grid sequence on both routes: D003; V5, V6 limits; V10 at 50, 100, 200"
+routes = ["plain", "newton"]
+points = ["base"]
+levels = [
+    { ncells = 50, max_dt = 0.125 },
+    { ncells = 100, max_dt = 0.125 },
+    { ncells = 200, max_dt = 0.125 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "CT"
+status = "approved"
+purpose = "cycle step sequence at N = 400 on both routes: D004, D007"
+routes = ["plain", "newton"]
+points = ["base"]
+levels = [
+    { ncells = 400, max_dt = 1.0 },
+    { ncells = 400, max_dt = 0.5 },
+    { ncells = 400, max_dt = 0.25 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "CC"
+status = "approved"
+purpose = "cycle corners on both routes: (30, 1 s), K1's setting, provisional for X3; (100, 1/4 s), the plant's"
+routes = ["plain", "newton"]
+points = ["base"]
+levels = [
+    { ncells = 30, max_dt = 1.0 },
+    { ncells = 100, max_dt = 0.25 },
+]
+
+[[sets]]
+name = "CV"
+status = "approved"
+purpose = "V10 like-for-like grids (subject to H7): fixed-N entries, not refinement levels"
+routes = ["plain"]
+points = ["base"]
+levels = [
+    { ncells = 10, max_dt = 0.125 },
+    { ncells = 20, max_dt = 0.125 },
+    { ncells = 30, max_dt = 0.125 },
+    { ncells = 75, max_dt = 0.125 },
+    { ncells = 300, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "C30"
+status = "approved"
+purpose = "cycle step sequence at N = 30, a CV grid and K1's grid"
+routes = ["plain"]
+points = ["base"]
+levels = [
+    { ncells = 30, max_dt = 1.0 },
+    { ncells = 30, max_dt = 0.5 },
+    { ncells = 30, max_dt = 0.25 },
+    { ncells = 30, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "TN"
+status = "approved"
+purpose = "Table 6 row at 0.07 bar, grid sequence: plant grid; V7, V11 limits"
+routes = ["newton"]
+points = ["table6_007"]
+levels = [
+    { ncells = 50, max_dt = 0.125 },
+    { ncells = 100, max_dt = 0.125 },
+    { ncells = 200, max_dt = 0.125 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "TT"
+status = "approved"
+purpose = "Table 6 row at 0.07 bar, step sequence at N = 400: plant step"
+routes = ["newton"]
+points = ["table6_007"]
+levels = [
+    { ncells = 400, max_dt = 1.0 },
+    { ncells = 400, max_dt = 0.5 },
+    { ncells = 400, max_dt = 0.25 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+# Newton at the MPC acceptance tol 1e-8 and at tol 1e-9 (the corner), confirmed at 1e-10
+# (default 6); plain 500-cycle runs for the D001 offset (plan Sec. 2.7).
+[[sets]]
+name = "TC"
+status = "approved"
+purpose = "Table 6 row at 0.07 bar: MPC CSS acceptance (iii); D001 offset where V7 applies; corner"
+points = ["table6_007"]
+confirm_nonlinear_tolerance = 1.0e-10
+levels = [
+    { routes = ["newton"], ncells = 100, max_dt = 0.25, css_tol = 1.0e-8 },
+    { routes = ["newton"], ncells = 100, max_dt = 0.25, css_tol = 1.0e-9 },
+    { routes = ["plain"], ncells = 100, max_dt = 0.25 },
+    { routes = ["plain"], ncells = 400, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "TM"
+status = "approved"
+purpose = "the MPC point itself (question 7 (c)); labelled, not validation"
+routes = ["newton"]
+points = ["mpc"]
+levels = [
+    { ncells = 100, max_dt = 0.25 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+[[sets]]
+name = "TR"
+status = "after_freeze"
+purpose = "V7, V8, V11 at the 0.02 and 0.1 bar rows; D009 at a long evacuation (question 12 (b))"
+routes = ["newton"]
+points = ["table6_002", "table6_010"]
+levels = [
+    { ncells = 50, max_dt = 0.125 },
+    { ncells = 100, max_dt = 0.125 },
+    { ncells = 200, max_dt = 0.125 },
+    { ncells = 400, max_dt = 0.125 },
+]

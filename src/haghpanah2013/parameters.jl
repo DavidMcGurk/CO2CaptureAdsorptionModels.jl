@@ -627,6 +627,57 @@ Particle diameter d_p = 2 r_p of the bed, m. Ref: [haghpanah2013, Sec. 8.4; Eq. 
 d_p(c::ColumnParameters) = 2 * c.r_p
 
 """
+    D_L(p::Haghpanah2013Parameters) -> Real
+
+Axial dispersion coefficient D_L = 0.7 D_m + 0.5 v_0 d_p, m² s⁻¹, with the molecular
+diffusivity D_m (m² s⁻¹) and particle diameter d_p (m) of the bed and the reference
+velocity v_0 = v_feed (m s⁻¹), not the local velocity, so that D_L is constant.
+Ref: [haghpanah2013, Eq. (42)]
+"""
+D_L(p::Haghpanah2013Parameters) = 0.7 * p.column.D_m + 0.5 * v_0(p) * d_p(p.column)
+
+"""
+    Pe(p::Haghpanah2013Parameters) -> Real
+
+Péclet number Pe = v_0 L/D_L, 1, with the reference velocity v_0 (m s⁻¹), the column
+length L (m) and the axial dispersion D_L of Eq. (42) (m² s⁻¹).
+Ref: [haghpanah2013, SI Table 1; Eq. (42)]
+"""
+Pe(p::Haghpanah2013Parameters) = v_0(p) * p.column.L / D_L(p)
+
+"""
+    ρ_g(p::Haghpanah2013Parameters, Pbar::Real, Tbar::Real) -> Real
+
+Molar density of the fluid phase ρ_g = (P_0/T_0) P̄/(R T̄), mol m⁻³, of an ideal gas at the
+dimensionless pressure `Pbar` = P/P_0 and temperature `Tbar` = T/T_0 (both 1), with the
+reference pressure P_0 (Pa), reference temperature T_0 (K) and gas constant R
+(Pa m³ mol⁻¹ K⁻¹) of `p`. Assumes an ideal gas. `Pbar` and `Tbar` must be positive.
+Ref: [haghpanah2013, Eq. (54)]
+"""
+function ρ_g(p::Haghpanah2013Parameters, Pbar::Real, Tbar::Real)
+    require_positive(:Pbar, Pbar, "")
+    require_positive(:Tbar, Tbar, "")
+    return (P_0(p) / T_0(p)) * Pbar / (p.column.R * Tbar)
+end
+
+"""
+    Pe_h(p::Haghpanah2013Parameters, Pbar::Real, Tbar::Real) -> Real
+
+Heat Péclet number Pe_h = ε v_0 L/(K_z/(ρ_g C_pg)), 1, with the bed voidage ε (1), the
+reference velocity v_0 (m s⁻¹), the column length L (m), the effective gas thermal
+conductivity K_z (W m⁻¹ K⁻¹), the gas heat capacity C_pg (J mol⁻¹ K⁻¹) of `p`, and the
+fluid density ρ_g of Eq. (54) (mol m⁻³) at the inlet-face state `Pbar` = P̄, `Tbar` = T̄
+(both 1) the caller gives: U1 (b) takes ρ_g at the inlet face, so Pe_h varies in time with
+that state. `Pbar` and `Tbar` must be positive, and K_z must be positive for a finite
+Pe_h. Ref: [haghpanah2013, SI Table 1; Eq. (54); U1]
+"""
+function Pe_h(p::Haghpanah2013Parameters, Pbar::Real, Tbar::Real)
+    (; ε, L, K_z, C_pg) = p.column
+    K_z > 0 || throw(ArgumentError("Pe_h needs K_z > 0 for a finite value, got K_z = $K_z W m⁻¹ K⁻¹"))
+    return ε * v_0(p) * L / (K_z / (ρ_g(p, Pbar, Tbar) * C_pg))
+end
+
+"""
     A(c::ColumnParameters) -> Real
 
 Column cross-sectional area A = π r_in², m². Ref: [haghpanah2013, Sec. 8.4; Eqs. (66)-(69)]

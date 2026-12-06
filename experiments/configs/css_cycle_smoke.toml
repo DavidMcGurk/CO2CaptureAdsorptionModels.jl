@@ -1,0 +1,40 @@
+# Smoke configuration of experiments/css_cycle.jl (test EB20): the Newton route to the
+# cyclic steady state at N = 10, the grid of cycle_smoke.toml, with two confirmation
+# cycles in each set. Runs in about a minute once compiled; not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+max_dt = 1.0       # s
+first_dt = 0.05    # s; 0.05 × max_dt (X1 plan, question 2)
+keep_step_pattern = false
+# Passed to Mocca.cyclic_steady_state (the hand-over cycles and Newton's cycle map) and to
+# the fallback cycles; Mocca's own value for Newton's map (Mocca 27b7e6d,
+# src/operation/gradients.jl:99).
+nonlinear_tolerance = 1e-8
+
+# Newton's method at Mocca's defaults (X1 plan, default 5), with warm_start written out.
+[css]
+method = "newton"
+tol = 1e-9                 # cycle change (Mocca.cycle_change), 1
+handover = 3               # plain cycles before Newton's method
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500           # bounds only the Anderson stages of Mocca's fallback
+warm_start = false
+confirm_cycles = 2         # per set: on Newton's own steps, then on the scheduled steps
+confirm_nonlinear_tolerance = 1e-8
+# Plain cycles of question 14 (b) on a frozen step pattern: a small cap for the smoke
+# test, not an X1 value.
+fallback_max_cycles = 3
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

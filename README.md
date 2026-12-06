@@ -70,6 +70,7 @@ On pull requests, GitHub Actions runs both tiers.
 | `docs/deviations.md` | Log of departures from cited methods |
 | `docs/papers/`, `results/` | Source PDFs and run outputs, both kept out of git |
 | `tools/reference/` | Scripts and figure readings behind the files in `test/reference/` |
+| `tools/x1_configs.jl`, `tools/x1_levels.toml`, `tools/x1_observables.toml` | Generator and level file of the X1 configs in `experiments/configs/x1/`, and the map of reference entries to X1 outputs (`experiments/README.md`, X1 configs) |
 | `CLAUDE.md`, `.claude/` | Rules and configuration for the coding agent used in development |
 
 Folders are created when they are first needed, so a clone may not contain all of them.

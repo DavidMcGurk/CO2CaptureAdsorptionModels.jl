@@ -1,0 +1,46 @@
+# Smoke configuration of experiments/x1_report.jl (test EB25): the raw X1 report over the
+# smoke runs of breakthrough.jl, cycle.jl and css_cycle.jl (S1, S2, EB20), which the test
+# copies into a temporary results root under the run IDs below. N = 10 is below every
+# V6 row's min_ncells and the 200 s breakthrough ends before every V2 time, so most
+# values are empty with their reason; the run checks that every output is written. Not
+# a result.
+seed = 1
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Repository paths; both files are only read.
+[inputs]
+observable_map = "tools/x1_observables.toml"
+reference_file = "test/reference/haghpanah2013.toml"
+
+# One level each: the smoke runs differ in route and nonlinear tolerance, so they form
+# neither a sequence nor a Newton-plain pair.
+[[sequences]]
+name = "smoke_breakthrough"
+variable = "ncells"
+runs = ["x1_report_smoke_breakthrough"]
+
+[[sequences]]
+name = "smoke_cycle"
+variable = "ncells"
+runs = ["x1_report_smoke_cycle"]
+
+[[sequences]]
+name = "smoke_css_cycle"
+variable = "ncells"
+runs = ["x1_report_smoke_css_cycle"]
+
+# Part (iii) of the noise floor: the cycle changes of the last plain cycles written
+# (design choice C11: as many as confirm_cycles in the X1 configs).
+[noise_floor]
+last_cycles = 5
+
+# Inlet-face state of the heat Péclet number Pe_h in peclet.csv (decision M9): Pe_h varies
+# in time with that state (U1 (b)); one value per level is written at this state.
+[peclet]
+Pbar = 1.0
+Tbar = 1.0
+label = "the reference state P̄ = T̄ = 1 at P_0 and T_0 (decision M9)"

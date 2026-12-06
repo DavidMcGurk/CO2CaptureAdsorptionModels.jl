@@ -1,6 +1,9 @@
-# Config reading and CSV writing shared by the haghpanah2013 experiment scripts. Included
-# by experiments/breakthrough.jl, cycle.jl, profile.jl, css_cost_probe.jl and
-# throughput_report.jl; run directories and provenance come from the package (start_run,
+# Config reading, CSV writing and the per-cycle performance and step-end states shared by
+# the haghpanah2013 experiment scripts. Included by experiments/breakthrough.jl, cycle.jl,
+# profile.jl, css_cost_probe.jl and throughput_report.jl; `cycle_performance`,
+# `step_end_states` and `PERFORMANCE_HEADER` are here, not in cycle.jl, so that scripts
+# that cannot include cycle.jl (it defines `main`) write the same performance and profile
+# rows (X1 plan W2); run directories and provenance come from the package (start_run,
 # finish_run, write_output), not from here. The checks of single config entries and
 # `config_departures` are in config_checks.jl, which the launcher shares, and
 # `apply_execution` is in execution.jl, which includes config_checks.jl and is shared with
@@ -8,6 +11,8 @@
 using CO2CaptureAdsorptionModels
 import Mocca
 using TOML: TOML
+
+const CCAM = CO2CaptureAdsorptionModels
 
 # Base.include: the scripts are included into a bare Module() by the tests, which has no `include`.
 Base.include(@__MODULE__, joinpath(@__DIR__, "execution.jl"))
@@ -111,6 +116,21 @@ function csv_text(header::AbstractVector{<:AbstractString}, columns::AbstractVec
 end
 
 """
+    csv_columns(path::AbstractString) -> Dict{String, Vector{String}}
+
+The columns of a comma-separated file with a header line, by name, as text; a last line
+without a newline (an interrupted append) is left out, and `incomplete_outputs` of
+experiments/throughput_report.jl names the file.
+"""
+function csv_columns(path::AbstractString)
+    lines = read_output(path).lines
+    isempty(lines) && throw(ArgumentError("$(repr(path)) has no header line"))
+    header = split(first(lines), ',')
+    rows = [split(line, ',') for line in lines[2:end]]
+    return Dict(String(name) => [String(row[k]) for row in rows] for (k, name) in enumerate(header))
+end
+
+"""
     chunk_ranges(dt::AbstractVector{<:Real}, chunk_duration::Real) -> Vector{UnitRange{Int}}
 
 The report steps `dt` (s) of a schedule cut into chunks (A2b W5): each chunk ends at the
@@ -131,6 +151,87 @@ function chunk_ranges(dt::AbstractVector{<:Real}, chunk_duration::Real)
     end
     (isempty(ends) || ends[end] < length(t)) && push!(ends, length(t))
     return [(j == 1 ? 1 : ends[j - 1] + 1):ends[j] for j in eachindex(ends)]
+end
+
+"""
+    require_step_list(name::Symbol, steps::AbstractVector{<:Real}) -> Nothing
+
+Nothing, or an `ArgumentError` naming `name` if the step lengths `steps` (s) are empty or
+not all positive and finite.
+"""
+function require_step_list(name::Symbol, steps::AbstractVector{<:Real})
+    isempty(steps) && throw(ArgumentError("$name must not be empty"))
+    for k in eachindex(steps)
+        (isfinite(steps[k]) && steps[k] > 0) ||
+            throw(ArgumentError("$name must be positive and finite, got $(steps[k]) s at index $k"))
+    end
+    return nothing
+end
+
+"""
+    report_step_index(ministeps::AbstractVector{<:Real}, report_steps::AbstractVector{<:Real}) -> Vector{Int}
+
+For each of the `ministeps` (s) of a cycle, the index of the scheduled report step of
+`report_steps` (s) that holds it, from cumulative end times: the first report step that
+ends at or after the ministep's end, within `CYCLE_WINDOW_TOLERANCE`. A Newton cycle on
+a frozen step pattern (Mocca 27b7e6d, src/operation/gradients.jl:467-487) runs on
+ministeps that split report steps; this maps each back to the report step whose forces it
+takes. Throws unless both lists are non-empty and positive, sum to the same time within
+the tolerance (naming both sums in s), and each ministep starts within the report step it
+ends in (naming the ministep).
+"""
+function report_step_index(ministeps::AbstractVector{<:Real}, report_steps::AbstractVector{<:Real})
+    require_step_list(:ministeps, ministeps)
+    require_step_list(:report_steps, report_steps)
+    ministep_ends, report_ends = cumsum(ministeps), cumsum(report_steps)
+    abs(ministep_ends[end] - report_ends[end]) <= CYCLE_WINDOW_TOLERANCE || throw(
+        ArgumentError("the ministeps sum to $(ministep_ends[end]) s and the report steps to $(report_ends[end]) s"),
+    )
+    index = Vector{Int}(undef, length(ministeps))
+    for k in eachindex(ministep_ends)
+        j = min(searchsortedfirst(report_ends, ministep_ends[k] - CYCLE_WINDOW_TOLERANCE), length(report_ends))
+        ministep_start = k == 1 ? zero(eltype(ministep_ends)) : ministep_ends[k - 1]
+        report_start = j == 1 ? zero(eltype(report_ends)) : report_ends[j - 1]
+        ministep_start >= report_start - CYCLE_WINDOW_TOLERANCE || throw(
+            ArgumentError(
+                "ministep $k, from $ministep_start s to $(ministep_ends[k]) s, starts before report step $j, " *
+                    "which runs from $report_start s to $(report_ends[j]) s",
+            ),
+        )
+        index[k] = j
+    end
+    return index
+end
+
+"""
+    frozen_steps(ministeps::AbstractVector{<:Real}, report_steps::AbstractVector{<:Real}) -> Bool
+
+Whether a cycle's `ministeps` (s) are off its scheduled `report_steps` (s): more ministeps
+than report steps, after the checks of `report_step_index`. With equal sums and every
+ministep inside one report step, equal counts mean equal steps. A converged Newton cycle
+carries extra steps only on Mocca's frozen step pattern (Mocca 27b7e6d,
+src/operation/gradients.jl:485-487), hence the name (plan X1 Sec. 2.7, question 14).
+"""
+function frozen_steps(ministeps::AbstractVector{<:Real}, report_steps::AbstractVector{<:Real})
+    report_step_index(ministeps, report_steps)
+    return length(ministeps) > length(report_steps)
+end
+
+"""
+    ministep_forces(forces::AbstractVector, index::AbstractVector{<:Integer}) -> Vector
+
+The force object of each ministep: `forces` holds one per scheduled report step (from
+`Mocca.cycle_schedule`) and `index` is `report_step_index` of the ministeps, so a split
+report step gives its force object to each of its ministeps, as Mocca's `_simulate_steps`
+does with its step index (src/operation/gradients.jl:99-107). Throws an `ArgumentError`
+naming an index outside `forces`.
+"""
+function ministep_forces(forces::AbstractVector, index::AbstractVector{<:Integer})
+    for j in index
+        checkbounds(Bool, forces, j) ||
+            throw(ArgumentError("report step index $j lies outside the $(length(forces)) force objects"))
+    end
+    return forces[index]
 end
 
 """
@@ -216,5 +317,84 @@ function profile_columns(bed::AbstractDict)
     y, q = bed[:y], bed[:AdsorbedConcentration]
     return Vector{Float64}[
         cell_centres(ncells), y[1, :], y[2, :], bed[:Temperature], bed[:Pressure], q[1, :], q[2, :],
+    ]
+end
+
+"""
+    PERFORMANCE_HEADER -> Vector{String}
+
+Column names of `cycle_performance`, after the cycle index.
+"""
+const PERFORMANCE_HEADER = [
+    "n_CO2_press_mol", "n_CO2_ads_mol", "n_CO2_evac_mol", "n_N2_evac_mol", "n_CO2_in_mol", "n_CO2_out_mol",
+    "css_error_percent", "purity", "recovery", "E_press_J", "E_ads_J", "E_bd_J", "E_evac_J", "E_T_J_per_kg",
+    "E_T_kWh_per_t", "productivity_mol_m3_s", "energy_penalty",
+]
+
+"""
+    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer) -> Vector{Float64}
+
+The performance of one simulated cycle `result` of `process`, with `ncells` cells, in
+the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed and all
+CO2 leaving over the cycle and their balance error (%, D001); purity and recovery
+(fractions, Eqs. (60), (61)); the step energies (J, Eqs. (66)-(69)); the specific energy
+(J kg⁻¹ and, at output, kWh t⁻¹, Eq. (70)); productivity (mol m⁻³ s⁻¹, Eq. (71)) and the
+energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007, D008, D009):
+valve steps use the face flow F/c_up and the ramp pressure of Eqs. (57)-(59);
+adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of Eq. (36)
+from the first cell's pressure.
+"""
+function cycle_performance(
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
+    )
+    c, o, e = p.column, p.operating, p.energy
+    w = step_windows(o)
+    feed = device_record(result, process, FEED_DEVICE)
+    product = device_record(result, process, PRODUCT_DEVICE)
+    extract = device_record(result, process, EXTRACT_DEVICE)
+    press = restrict(feed, w.press...)
+    ads = restrict(feed, w.ads...)
+    bd = restrict(product, w.bd...)
+    evac = restrict(extract, w.evac...)
+
+    n_press, n_ads, n_evac = component_moles(press), component_moles(ads), component_moles(evac)
+    n_CO2_in = component_moles(feed)[1]
+    n_CO2_out = component_moles(product)[1] + component_moles(extract)[1]
+
+    # The steps of `ads` (n_ads) are the ones E_ads integrates over: feed.t holds every
+    # step's distinct end time, so each step of `ads` is found by its end time.
+    k_ads = searchsortedfirst.(Ref(feed.t), ads.t)
+    P_1 = [result.states[k][BED][:Pressure][1] for k in k_ads]
+    P_ads = inlet_face_pressure.(P_1, o.v_feed, ncells, Ref(c))
+    Q_ads = fill(c.ε * CCAM.A(c) * o.v_feed, length(k_ads))
+
+    energies = (
+        E_press(face_flow(press), press.P_in, press.Δt, e),
+        E_ads(Q_ads, P_ads, ads.Δt, e),
+        E_bd(face_flow(bd), bd.P_out, bd.Δt, e),
+        E_evac(face_flow(evac), evac.P_out, evac.Δt, e),
+    )
+    specific = E_T(sum(energies), n_evac[1], e)
+    return Float64[
+        n_press[1], n_ads[1], n_evac[1], n_evac[2], n_CO2_in, n_CO2_out,
+        css_error(n_CO2_in, n_CO2_out),
+        CCAM.purity(n_evac), CCAM.recovery(n_evac[1], n_press[1], n_ads[1]),
+        energies..., specific, kWh_per_t(specific),
+        CCAM.productivity(n_evac[1], c, CCAM.t_cycle(o)), energy_penalty(specific, e),
+    ]
+end
+
+"""
+    step_end_states(result::SimulationSteps, o::OperatingParameters) -> Vector{Pair{String, Any}}
+
+The bed states of `result`, one simulated cycle, at the end of each of its four steps
+(Table 4 durations, s), keyed by step name; each is the accepted step whose end time is
+closest to the step's end.
+"""
+function step_end_states(result::SimulationSteps, o::OperatingParameters)
+    t = cumsum(result.timesteps)
+    return [
+        String(step) => result.states[argmin(abs.(t .- window[2]))][BED]
+            for (step, window) in pairs(step_windows(o))
     ]
 end

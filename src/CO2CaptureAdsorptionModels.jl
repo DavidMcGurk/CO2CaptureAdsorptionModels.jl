@@ -43,6 +43,9 @@ export SimulatedSteps, SimulationSteps, DeviceRecord, device_record, restrict, s
 export component_moles, face_flow, inlet_face_pressure, E_press, E_ads, E_bd, E_evac, E_T, kWh_per_t
 export energy_penalty, css_error, css_reached
 export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
+# Experiment X1, the observables of the error budget.
+export value_at, slope_at, dimensionless_time, dimensional_time, dimensionless_temperature, dimensionless_loading
+export level_crossing, breakthrough_observables, cycle_observables, d001_performance
 # Analysis X2d, the productivity basis (M5).
 export adsorbent_volume, implied_CO2_per_cycle, implied_CO2_per_cycle_E3_printed, bound_pressure
 export adsorption_CO2_bound, N2_solid_bound, N2_inventory_bound, recovered_CO2_bound

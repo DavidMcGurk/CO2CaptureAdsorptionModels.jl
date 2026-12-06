@@ -1,0 +1,2359 @@
+# Observable map of experiment X1 (docs/plans/haghpanah2013-reproduction-x1-error-budget.md,
+# Sec. 2.4, 2.7; W8a). Each X1 target of test/reference/haghpanah2013.toml (V2, V5-V11) is
+# either an [[observables]] row, saying which run output it is read from and how, or a
+# [[not_covered]] row with the decision that leaves it out. Test EB10
+# (test/haghpanah2013/x1_observables.jl) checks every row against the reference file.
+#
+# [[observables]] keys:
+#   source      exit (exit.csv) | performance (performance.csv) | profiles (step_end_profiles.csv)
+#   kind        value_at_tau | tau_at_level | performance | profile
+#   column      exit: y_CO2 | T_over_T0 | v_over_v0; performance: the performance.csv column;
+#               profile: T_over_T0 | x_CO2 (q_CO2/q_s,0, E1 (a)) | y_CO2
+#   tau         dimensionless time τ = t v_0/L (1), for value_at_tau
+#   level       level of the column (1), for tau_at_level
+#   crossing    first | second | only: the crossing named in the entry's quantity, "only"
+#               (exactly one crossing) where it names neither (plan default 10)
+#   step        press | ads | bd | evac, and Z = z/L (1), for profile
+#   cycle       last: cycle 500, or the Newton route's steady cycle; d001: the D001 cycle
+#               of a plain run, for V7, V8 and V11 (plan Sec. 2.7, default 16 as amended
+#               by decision M16)
+#   min_ncells  profile rows are read only at N ≥ min_ncells: 100 at Z = 0.01 and 0.05,
+#               200 at Z = 0.025, 25 elsewhere (plan default 9, decision M6)
+#   face_only   true at Z = 0.01, 0.025 and 0.05: the row is read only at N where Z N is
+#               a face, so that a near-feed position is read at the levels of N = 50, 100,
+#               200, 400 and at any other N (a fixed-N run) only where Z N is a face
+#               (plan Sec. 2.4, default 9, decision M6)
+#   basis       productivity basis, M5 (a) as the code implements it (default 26)
+#   class       limit (grid-converged limit) | fixed_n (at ncells cells), plan Sec. 2.4
+#   point       base | table6_007 (Table 6 row at P_L = 0.07 bar), plan Sec. 2.2
+#
+# [[front_widths]] rows (H7; plan Sec. 1, Sec. 2.4, decision M11) are not reference
+# entries: the width τ(level 2) - τ(level 1) of the exit y_CO2 between two levels, each its
+# only crossing, at the widest pair of levels common to V2 and V9 on the CO2 front and on
+# the heat front; `entries` names the V2 and V9 entries the levels are taken from, whose
+# unit the width has. Each pair is read as a grid-converged limit and at V9's fixed N.
+
+[[observables]]
+id = "v2-y-tau1500"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 1500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau2500"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 2500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau6000"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 6000.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-T-tau1500"
+source = "exit"
+kind = "value_at_tau"
+column = "T_over_T0"
+tau = 1500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-T-tau2500"
+source = "exit"
+kind = "value_at_tau"
+column = "T_over_T0"
+tau = 2500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-T-tau6000"
+source = "exit"
+kind = "value_at_tau"
+column = "T_over_T0"
+tau = 6000.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-v-tau250"
+source = "exit"
+kind = "value_at_tau"
+column = "v_over_v0"
+tau = 250.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-v-tau1500"
+source = "exit"
+kind = "value_at_tau"
+column = "v_over_v0"
+tau = 1500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-v-tau2500"
+source = "exit"
+kind = "value_at_tau"
+column = "v_over_v0"
+tau = 2500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-v-tau6000"
+source = "exit"
+kind = "value_at_tau"
+column = "v_over_v0"
+tau = 6000.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-T1.100-first"
+source = "exit"
+kind = "tau_at_level"
+column = "T_over_T0"
+level = 1.100
+crossing = "first"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-T1.100-second"
+source = "exit"
+kind = "tau_at_level"
+column = "T_over_T0"
+level = 1.100
+crossing = "second"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-v1.060-first"
+source = "exit"
+kind = "tau_at_level"
+column = "v_over_v0"
+level = 1.060
+crossing = "first"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-v1.125-second"
+source = "exit"
+kind = "tau_at_level"
+column = "v_over_v0"
+level = 1.125
+crossing = "second"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.020"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.020
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.040"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.040
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.060"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.060
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.080"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.080
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.100"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.100
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.120"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.120
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau495"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 495.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau500"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 500.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau505"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 505.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau510"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 510.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau535"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 535.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau540"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 540.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau545"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 545.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau549"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 549.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.130"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.130
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.135"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.135
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.140"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.140
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-tau-y0.145"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.145
+crossing = "only"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3010"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3010.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3100"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3100.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3200"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3200.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3300"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3300.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3800"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3800.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau3900"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3900.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau4000"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 4000.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v2-y-tau4200"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 4200.0
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v5-purity"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v5-recovery"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.025"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.05"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.10"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.20"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.30"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.40"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.60"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.80"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-press-z0.98"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "press"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.025"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.05"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.10"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.20"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.30"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.40"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.60"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.80"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-adsor-z0.98"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "ads"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.01"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.01
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.025"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.05"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.10"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.20"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.30"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.40"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.60"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.80"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-blowd-z0.98"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "bd"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.025"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.05"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.10"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.20"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.30"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.40"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.60"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.80"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-a-evacu-z0.98"
+source = "profiles"
+kind = "profile"
+column = "T_over_T0"
+step = "evac"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.025"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.05"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.10"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.20"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.30"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.40"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.60"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.80"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-press-z0.98"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "press"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.025"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.05"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.10"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.20"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.30"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.40"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.60"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.80"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-adsor-z0.98"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "ads"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.025"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.05"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.10"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.20"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.30"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.40"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.60"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.80"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-blowd-z0.98"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "bd"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.025"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.05"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.10"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.20"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.30"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.40"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.60"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.80"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-b-evacu-z0.98"
+source = "profiles"
+kind = "profile"
+column = "x_CO2"
+step = "evac"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.01"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.01
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.025"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.05"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.10"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.20"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.30"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.40"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.60"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.80"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-press-z0.98"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "press"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.01"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.01
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.025"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.05"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.10"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.20"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.30"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.40"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.60"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.80"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-adsor-z0.98"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "ads"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.01"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.01
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.025"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.05"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.10"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.20"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.30"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.40"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.60"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.80"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-blowd-z0.98"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "bd"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.01"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.01
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.025"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.025
+cycle = "last"
+min_ncells = 200
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.05"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.05
+cycle = "last"
+min_ncells = 100
+face_only = true
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.10"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.10
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.20"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.20
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.30"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.30
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.40"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.40
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.60"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.60
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.80"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.80
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v6-c-evacu-z0.98"
+source = "profiles"
+kind = "profile"
+column = "y_CO2"
+step = "evac"
+Z = 0.98
+cycle = "last"
+min_ncells = 25
+class = "limit"
+point = "base"
+
+[[observables]]
+id = "v7-energy-pl0.07bar"
+source = "performance"
+kind = "performance"
+column = "E_T_J_per_kg"
+cycle = "d001"
+class = "limit"
+point = "table6_007"
+
+[[observables]]
+id = "v7-purity-min-pl0.07bar"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "d001"
+class = "limit"
+point = "table6_007"
+
+[[observables]]
+id = "v7-recovery-min-pl0.07bar"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "d001"
+class = "limit"
+point = "table6_007"
+
+[[observables]]
+id = "v9-tau-y0.060"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.060
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.080"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.080
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.100"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.100
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.120"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.120
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau535"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 535.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.130"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.130
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.135"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.135
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-tau-y0.145"
+source = "exit"
+kind = "tau_at_level"
+column = "y_CO2"
+level = 0.145
+crossing = "only"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau3100"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3100.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau3200"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3200.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau3300"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3300.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau3800"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3800.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau3900"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 3900.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau4000"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 4000.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v9-y-tau4200"
+source = "exit"
+kind = "value_at_tau"
+column = "y_CO2"
+tau = 4200.0
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n010"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 10
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n020"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 20
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n030"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 30
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n050"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 50
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n075"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 75
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n100"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 100
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n200"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v10-uds-recovery-n300"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "last"
+class = "fixed_n"
+ncells = 300
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n010"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 10
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n020"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 20
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n030"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 30
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n050"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 50
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n075"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 75
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n100"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 100
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n200"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[observables]]
+id = "v10-uds-purity-n300"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "last"
+class = "fixed_n"
+ncells = 300
+point = "base"
+
+[[observables]]
+id = "v11-productivity-pl0.07bar"
+source = "performance"
+kind = "performance"
+column = "productivity_mol_m3_s"
+cycle = "d001"
+basis = "M5 (a)"
+class = "limit"
+point = "table6_007"
+
+[[front_widths]]
+id = "h7-width-y0.060-0.120"
+source = "exit"
+kind = "front_width"
+column = "y_CO2"
+levels = [0.06, 0.12]
+entries = ["v2-tau-y0.060", "v2-tau-y0.120", "v9-tau-y0.060", "v9-tau-y0.120"]
+class = "limit"
+point = "base"
+
+[[front_widths]]
+id = "h7-width-y0.060-0.120-n200"
+source = "exit"
+kind = "front_width"
+column = "y_CO2"
+levels = [0.06, 0.12]
+entries = ["v2-tau-y0.060", "v2-tau-y0.120", "v9-tau-y0.060", "v9-tau-y0.120"]
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[front_widths]]
+id = "h7-width-y0.130-0.145"
+source = "exit"
+kind = "front_width"
+column = "y_CO2"
+levels = [0.13, 0.145]
+entries = ["v2-tau-y0.130", "v2-tau-y0.145", "v9-tau-y0.130", "v9-tau-y0.145"]
+class = "limit"
+point = "base"
+
+[[front_widths]]
+id = "h7-width-y0.130-0.145-n200"
+source = "exit"
+kind = "front_width"
+column = "y_CO2"
+levels = [0.13, 0.145]
+entries = ["v2-tau-y0.130", "v2-tau-y0.145", "v9-tau-y0.130", "v9-tau-y0.145"]
+class = "fixed_n"
+ncells = 200
+point = "base"
+
+[[not_covered]]
+id = "v7-energy-pl0.005bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.005bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.005bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+
+[[not_covered]]
+id = "v7-energy-pl0.01bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.01bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.01bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-energy-pl0.02bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.02bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.02bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v7-energy-pl0.03bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.03bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.03bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-energy-pl0.05bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.05bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.05bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v7-energy-pl0.1bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v7-purity-min-pl0.1bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v7-recovery-min-pl0.1bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v8-energy-min"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v8-productivity"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v8-energy-penalty"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v10-weno-recovery-n010"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n020"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n030"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n050"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n075"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n100"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-recovery-n300"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n010"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n020"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n050"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n075"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n100"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v10-weno-purity-n300"
+reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for-like; the comparison is left to H7 and A4"
+
+[[not_covered]]
+id = "v11-productivity-pl0.1bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+
+[[not_covered]]
+id = "v11-productivity-pl0.05bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v11-productivity-pl0.03bar"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+
+[[not_covered]]
+id = "v11-productivity-pl0.02bar"
+reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"

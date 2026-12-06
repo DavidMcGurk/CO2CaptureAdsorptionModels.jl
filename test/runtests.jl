@@ -10,13 +10,13 @@ const ROOT = pkgdir(CO2CaptureAdsorptionModels)
 """
     julia_source_files(root::AbstractString) -> Vector{String}
 
-Every `.jl` file under `src/`, `ext/`, `test/` and `experiments/` of `root`, except
+Every `.jl` file under `src/`, `ext/`, `test/`, `experiments/` and `tools/` of `root`, except
 `test/reference/`, which the user maintains.
 """
 function julia_source_files(root::AbstractString)
     reference = joinpath(root, "test", "reference")
     files = String[]
-    for dir in ("src", "ext", "test", "experiments")
+    for dir in ("src", "ext", "test", "experiments", "tools")
         isdir(joinpath(root, dir)) || continue
         for (path, _, names) in walkdir(joinpath(root, dir))
             (path == reference || startswith(path, joinpath(reference, ""))) && continue
@@ -49,6 +49,8 @@ if TIER in ("fast", "all")
         include("launcher.jl")
         include("throughput_report.jl")
         include("reference_loader.jl")
+        # X1: the generated run and batch configs (EB22).
+        include("x1_configs.jl")
         # The haghpanah2013 case (A2). fixtures.jl builds and simulates one breakthrough and
         # one cycle once; every Mocca-backed file below reuses them.
         include("haghpanah2013/fixtures.jl")
@@ -59,8 +61,12 @@ if TIER in ("fast", "all")
         include("haghpanah2013/metrics.jl")
         include("haghpanah2013/fixtures_invariants.jl")
         include("haghpanah2013/extractors.jl")
+        # X1, the observables of the error budget (EB9-EB13, EB30).
+        include("haghpanah2013/x1_observables.jl")
         include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
+        # X1, the raw report (EB33, EB25); EB25 reuses the smoke runs of smoke.jl.
+        include("haghpanah2013/x1_report.jl")
         # A2b: restart equivalence and the cycle window (PF7, PF8), the breakthrough in
         # chunks (PF9, which reuses the S1 smoke run), profiling and the cost probe
         # (PF10-PF12).

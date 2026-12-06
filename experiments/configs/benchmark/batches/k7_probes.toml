@@ -1,0 +1,48 @@
+# Batch K7 (X1 plan, question 15 (a), M5): cost probes at settings that bracket the X1
+# levels, one at a time: plain cycles at N = 400 and N = 50, the Newton route at the Table 6
+# row at 0.07 bar at N = 400 at Mocca's defaults, and the N = 800 breakthrough chunk, all at
+# max_dt = 1/8 s; then the thread-invariance check of M5, as K6: one N = 400, 1/8 s cycle at
+# (julia_threads, blas_threads) = (1, 1), (4, 1) and (1, 10).
+# Run: julia --project experiments/launch.jl experiments/configs/benchmark/batches/k7_probes.toml
+seed = 1   # recorded in the batch's provenance; nothing draws from it
+# Instantiate and precompile the repository before the first phase; the time is recorded
+# in batch.toml and counted in no run (A2b plan, Sec. 5, Procedure).
+prepare = true
+
+[[phases]]
+concurrency = 1
+
+[[phases.members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/benchmark/k7_cycle_n400_dt8.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/css_cost_probe.jl"
+config = "experiments/configs/benchmark/k7_css_probe_n400_dt8_pl0.07bar.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/breakthrough.jl"
+config = "experiments/configs/benchmark/k7_breakthrough_n800_dt8.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/benchmark/k7_cycle_n50_dt8.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/benchmark/k7_cycle_n400_dt8_t1_b1.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/benchmark/k7_cycle_n400_dt8_t4_b1.toml"
+replicates = 1
+
+[[phases.members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/benchmark/k7_cycle_n400_dt8_t1_b10.toml"
+replicates = 1

@@ -1,7 +1,9 @@
 # Tests P1-P8 of docs/plans/haghpanah2013-reproduction-a2-tests.md: the parameter structs
 # of the haghpanah2013 case against the signed rows of spec Secs. 8.1-8.6, the reference
 # and derived values of Secs. 8.2 and 8.4, departures (decision 9) and validation at the
-# public boundary. The spec is only read; nothing is written.
+# public boundary. The spec is only read; nothing is written. P9 (X1 plan, decision M9)
+# checks the gas density of Eq. (54) and the heat Péclet number Pe_h of SI Table 1.
+using ForwardDiff: ForwardDiff
 using Mocca: Mocca
 
 @isdefined(haghpanah2013_fixtures) || include("fixtures.jl")
@@ -456,4 +458,39 @@ end
     changed, departures = apply_departures(p, [(:energy, :P_atm) => 2.0])
     @test changed.energy.P_atm == 2 * p.energy.P_atm
     @test length(departures) == 1
+end
+
+@testset "P9: gas density of Eq. (54) and heat Péclet number Pe_h at a given inlet-face state [haghpanah2013, Eq. (54); SI Table 1; U1; X1 plan M9]" begin
+    # A Table 6 row, so that P_0 = P_H, T_0 = T_feed and v_0 = v_feed are not the base
+    # case's round values, at a state other than the reference one.
+    p = haghpanah2013_parameters(table6_operating(7000.0))
+    (; column, operating) = p
+    Pbar, Tbar = 0.8, 1.25
+    # Written here from the spec: ρ_g = (P_0/T_0) P̄/(R T̄) (Eq. (54)) and
+    # Pe_h = ε v_0 L/(K_z/(ρ_g C_pg)) (SI Table 1), P_0 = P_H, T_0 = T_feed (Table 3).
+    ρ_g = (operating.P_H / column.T_feed) * Pbar / (column.R * Tbar)
+    Pe_h = column.ε * operating.v_feed * column.L / (column.K_z / (ρ_g * column.C_pg))
+    # A few multiplications and divisions: rounding only.
+    rtol = 1.0e-14
+    @test isapprox(CO2CaptureAdsorptionModels.ρ_g(p, Pbar, Tbar), ρ_g; rtol)
+    @test isapprox(CO2CaptureAdsorptionModels.Pe_h(p, Pbar, Tbar), Pe_h; rtol)
+    # At the reference state P̄ = T̄ = 1, the X1 report's state (decision M9).
+    @test isapprox(
+        CO2CaptureAdsorptionModels.Pe_h(p, 1, 1),
+        column.ε * operating.v_feed * column.L * operating.P_H * column.C_pg / (column.R * column.T_feed * column.K_z); rtol,
+    )
+    @test @inferred(CO2CaptureAdsorptionModels.Pe_h(p, Pbar, Tbar)) isa Float64
+    # Generic in the number type: Pe_h is linear in P̄.
+    @test isapprox(ForwardDiff.derivative(P -> CO2CaptureAdsorptionModels.Pe_h(p, P, Tbar), Pbar), Pe_h / Pbar; rtol)
+    for (name, args) in (("Pbar", (-0.1, Tbar)), ("Pbar", (0.0, Tbar)), ("Tbar", (Pbar, 0.0)))
+        value = name == "Pbar" ? args[1] : args[2]
+        err = thrown_by(() -> CO2CaptureAdsorptionModels.Pe_h(p, args...))
+        @test err isa ArgumentError
+        err isa ArgumentError && @test occursin("$name must be positive, got $value", sprint(showerror, err))
+    end
+    # K_z = 0 is a valid column (no axial conduction) but has no finite Pe_h.
+    no_conduction = Haghpanah2013Parameters(p.isotherm, rebuilt_with(column, :K_z, 0.0), p.ldf, operating, p.energy)
+    err = thrown_by(() -> CO2CaptureAdsorptionModels.Pe_h(no_conduction, Pbar, Tbar))
+    @test err isa ArgumentError
+    err isa ArgumentError && @test occursin("K_z", sprint(showerror, err))
 end

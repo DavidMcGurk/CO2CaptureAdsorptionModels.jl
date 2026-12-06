@@ -1,0 +1,29 @@
+# Benchmark K7 (X1 plan, question 15 (a)): the finest X1 breakthrough grid N = 800 at
+# max_dt = 1/8 s, one chunk of 1000 s, the X1 chunk length (default 2), so that its cost and
+# peak memory are measured at the step of sets BN and BT, where K4 measured only 1 s and 1/2 s.
+# Run through experiments/launch.jl from a batch in batches/.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"   # haghpanah2013_parameters(): spec 8.1-8.5, M4, M6
+
+[numerics]
+ncells = 800
+duration = 1000.0   # s
+max_dt = 0.125   # s
+first_dt = 0.00625   # s, 0.05 × max_dt, as every X1 level (X1 plan, question 2)
+keep_step_pattern = false
+# Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4, DEFAULT_NONLINEAR_TOLERANCE),
+# as K4; T* is chosen later, from set FP.
+nonlinear_tolerance = 1e-6
+# s; chunk_duration = duration: one call, as K4.
+chunk_duration = 1000.0
+
+# Julia and BLAS threads (A2b W7): one each, as the runs of X1 (X1 plan, default 8).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The stated inputs: no departures.
+[departures]
