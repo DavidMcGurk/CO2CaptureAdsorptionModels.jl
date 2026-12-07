@@ -28,7 +28,7 @@ coarse_cells = 40
 max_cycles = 500
 warm_start = false
 confirm_cycles = 5
-confirm_nonlinear_tolerance = 1.0e-10   # 1 (default 6, M15)
+confirm_nonlinear_tolerance = 1.0e-8   # 1 (default 6, M15)
 fallback_max_cycles = 500   # question 14 (b), M2
 
 [execution]

@@ -406,12 +406,12 @@ end
     end
 end
 
-# M22 (2026-12-07): T* = 1e-6, chosen by question 5 (c) as amended by M22 (1e-6 against
+# M22 and M23 (2026-12-07): T* = 1e-6, chosen by question 5 (c) as amended by M22 (1e-6 against
 # 1e-8). Expected values are the decided ones of the plan, not output of the generator:
-# T* = 1e-6 (M22) in every config outside FP; confirmation at T* except in TC, at 1e-10
-# (default 6), and in FP, at the run's own tolerance (M15); all 68 distinct runs written
+# T* = 1e-6 (M22) in every config outside FP; confirmation at T* except in TC, at 1e-8
+# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 68 distinct runs written
 # (plan Sec. 2.3), the 5 FP runs at T* listed also by the sets that share their level.
-@testset "M22: T* = 1e-6 in the level file and in every committed X1 config outside FP; confirmation per default 6 and M15 [X1 plan, question 5 (c) amended by M22; default 6; M15; Sec. 2.3]" begin
+@testset "M22: T* = 1e-6 in the level file and in every committed X1 config outside FP; confirmation per default 6 (M23) and M15 [X1 plan, question 5 (c) amended by M22; default 6 amended by M23; M15; Sec. 2.3]" begin
     root = pkgdir(CO2CaptureAdsorptionModels)
     levels = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))
     @test levels["T_star"] == 1.0e-6
@@ -429,7 +429,7 @@ end
         end
         if haskey(config, "css")
             confirm = config["css"]["confirm_nonlinear_tolerance"]
-            expected_confirm = fp ? tolerance : startswith(file, "x1_tc_") ? 1.0e-10 : 1.0e-6
+            expected_confirm = fp ? tolerance : startswith(file, "x1_tc_") ? 1.0e-8 : 1.0e-6
             @test confirm == expected_confirm
         end
     end

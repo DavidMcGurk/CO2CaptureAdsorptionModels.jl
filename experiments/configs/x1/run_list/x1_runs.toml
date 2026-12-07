@@ -816,7 +816,7 @@ first_dt = 0.0125   # s
 keep_step_pattern = false
 nonlinear_tolerance = 1.0e-6   # 1
 confirm_cycles = 5
-confirm_nonlinear_tolerance = 1.0e-10   # 1
+confirm_nonlinear_tolerance = 1.0e-8   # 1
 script = "experiments/css_cycle.jl"
 config = "experiments/configs/x1/x1_tc_newton_n100_dt4_csstol1e-8_pl0.07bar.toml"
 
@@ -832,7 +832,7 @@ first_dt = 0.0125   # s
 keep_step_pattern = false
 nonlinear_tolerance = 1.0e-6   # 1
 confirm_cycles = 5
-confirm_nonlinear_tolerance = 1.0e-10   # 1
+confirm_nonlinear_tolerance = 1.0e-8   # 1
 script = "experiments/css_cycle.jl"
 config = "experiments/configs/x1/x1_tc_newton_n100_dt4_csstol1e-9_pl0.07bar.toml"
 

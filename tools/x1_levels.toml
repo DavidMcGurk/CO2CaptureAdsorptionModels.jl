@@ -34,7 +34,7 @@ profile_every = 500
 
 # Newton runs (experiments/css_cycle.jl) at Mocca's defaults (default 5), warm_start
 # written out; confirm_nonlinear_tolerance is the run's own nonlinear tolerance unless the
-# set gives one: an FP run's FP tolerance (M15), T* elsewhere, 1e-10 in TC (default 6).
+# set gives one: an FP run's FP tolerance (M15), T* elsewhere, 1e-8 in TC (default 6, M23).
 [css]
 method = "newton"
 tol = 1.0e-9          # cycle change (Mocca.cycle_change), 1
@@ -245,14 +245,14 @@ levels = [
     { ncells = 400, max_dt = 0.125 },
 ]
 
-# Newton at the MPC acceptance tol 1e-8 and at tol 1e-9 (the corner), confirmed at 1e-10
-# (default 6); plain 500-cycle runs for the D001 offset (plan Sec. 2.7).
+# Newton at the MPC acceptance tol 1e-8 and at tol 1e-9 (the corner), confirmed at 1e-8
+# (default 6 as amended by M23: 1e-10 cuts steps at (100, 1/4 s)); plain 500-cycle runs for the D001 offset (plan Sec. 2.7).
 [[sets]]
 name = "TC"
 status = "approved"
 purpose = "Table 6 row at 0.07 bar: MPC CSS acceptance (iii); D001 offset where V7 applies; corner"
 points = ["table6_007"]
-confirm_nonlinear_tolerance = 1.0e-10
+confirm_nonlinear_tolerance = 1.0e-8
 levels = [
     { routes = ["newton"], ncells = 100, max_dt = 0.25, css_tol = 1.0e-8 },
     { routes = ["newton"], ncells = 100, max_dt = 0.25, css_tol = 1.0e-9 },
