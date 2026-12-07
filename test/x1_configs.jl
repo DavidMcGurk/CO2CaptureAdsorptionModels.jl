@@ -405,3 +405,51 @@ end
         check_by_scripts(synthetic_output)
     end
 end
+
+# M22 and M23 (2026-12-07): T* = 1e-6, chosen by question 5 (c) as amended by M22 (1e-6 against
+# 1e-8). Expected values are the decided ones of the plan, not output of the generator:
+# T* = 1e-6 (M22) in every config outside FP; confirmation at T* except in TC, at 1e-8
+# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 68 distinct runs written
+# (plan Sec. 2.3), the 5 FP runs at T* listed also by the sets that share their level.
+@testset "M22: T* = 1e-6 in the level file and in every committed X1 config outside FP; confirmation per default 6 (M23) and M15 [X1 plan, question 5 (c) amended by M22; default 6 amended by M23; M15; Sec. 2.3]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    levels = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))
+    @test levels["T_star"] == 1.0e-6
+    directory = joinpath(root, "experiments", "configs", "x1")
+    files = sort!(filter(endswith(".toml"), readdir(directory)))
+    @test length(files) == 68
+    @testset "$file" for file in files
+        config = TOML.parsefile(joinpath(directory, file))
+        tolerance = config["numerics"]["nonlinear_tolerance"]
+        fp = startswith(file, "x1_fp_")
+        if fp
+            @test tolerance in (1.0e-6, 1.0e-8, 1.0e-10)
+        else
+            @test tolerance == 1.0e-6
+        end
+        if haskey(config, "css")
+            confirm = config["css"]["confirm_nonlinear_tolerance"]
+            expected_confirm = fp ? tolerance : startswith(file, "x1_tc_") ? 1.0e-8 : 1.0e-6
+            @test confirm == expected_confirm
+        end
+    end
+    entries = TOML.parsefile(joinpath(directory, "run_list", "x1_runs.toml"))["x1_runs"]
+    @test length(entries) == 68
+    # Every run is decided, so every entry names its script and committed config, and no
+    # run at T* is left as a comment naming its FP twin, nor does the header introduce such
+    # a list.
+    @test all(entry -> haskey(entry, "script") && haskey(entry, "config"), entries)
+    @test all(entry -> haskey(entry, "nonlinear_tolerance"), entries)
+    run_list_lines = readlines(joinpath(directory, "run_list", "x1_runs.toml"))
+    @test !any(line -> occursin("one of x1_fp_", line), run_list_lines)
+    @test !any(line -> occursin("costed once, as that FP run", line), run_list_lines)
+    fp_entries = filter(entry -> startswith(entry["stem"], "x1_fp_"), entries)
+    @test length(fp_entries) == 15
+    # Plan Sec. 2.3: the 5 FP runs at T* are members of BN, CN (both routes), TN and CC;
+    # the FP runs at the other tolerances belong to FP alone.
+    at_T_star = filter(entry -> entry["nonlinear_tolerance"] == 1.0e-6, fp_entries)
+    @test length(at_T_star) == 5
+    @test all(entry -> entry["sets"][1] == "FP" && length(entry["sets"]) >= 2, at_T_star)
+    @test all(entry -> entry["sets"] == ["FP"], filter(entry -> entry["nonlinear_tolerance"] != 1.0e-6, fp_entries))
+    @test issubset(["BN", "CN", "TN", "CC"], unique(vcat([entry["sets"] for entry in at_T_star]...)))
+end
