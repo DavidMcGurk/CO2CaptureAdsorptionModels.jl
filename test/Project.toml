@@ -15,7 +15,7 @@ TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
-JET = {rev = "766e58b32b2bc34423b5b69362d6efc8b2210ecb", url = "https://github.com/DavidMcGurk/JET.jl"}
+JET = {rev = "806b47a4edb29387c95ac11f037994063ace5d35", url = "https://github.com/aviatesk/JET.jl"}
 
 [compat]
 Aqua = "0.8.19"
