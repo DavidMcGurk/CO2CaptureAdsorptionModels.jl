@@ -105,6 +105,46 @@ function thrown_argument_message(f::Function)
     return nothing
 end
 
+
+@testset "PI38 (e): [departures] reads group.field.component = factor beside group.field = factor [decision 9; docs/plans/mpc-interface-and-training-data.md question 9]" begin
+    sandbox = config_sandbox()
+    departures(table::AbstractDict) = call_sandbox(sandbox, :config_departures, Dict{String, Any}("departures" => table))
+
+    text = """
+    isotherm.q_sd.CO2 = 0.9
+    ldf.D_m = 2.0
+    isotherm.b_0.CO2 = 1.1
+    isotherm.b_0.N2 = 1
+    """
+    # Sorted by group, field and component, as the scalar entries already are.
+    changes = departures(TOML.parse(text))
+    @test changes == [
+        (:isotherm, :b_0, :CO2) => 1.1, (:isotherm, :b_0, :N2) => 1.0, (:isotherm, :q_sd, :CO2) => 0.9, (:ldf, :D_m) => 2.0,
+    ]
+    @test all(change -> last(change) isa Float64, changes)
+    p = haghpanah2013_parameters()
+    changed, _ = apply_departures(p, changes)
+    @test changed.isotherm.b_0 == (1.1 * p.isotherm.b_0[1], p.isotherm.b_0[2])
+    @test changed.isotherm.q_sd == (0.9 * p.isotherm.q_sd[1], p.isotherm.q_sd[2])
+
+    refused = (
+        "component factor not a number" => ("isotherm.b_0.CO2 = \"big\"", "isotherm.b_0.CO2"),
+        "component factor a boolean" => ("isotherm.b_0.CO2 = true", "isotherm.b_0.CO2"),
+        "a level below the component" => ("isotherm.b_0.CO2.x = 1.1", "isotherm.b_0.CO2"),
+        "a pair field with no component" => ("[isotherm.b_0]", "isotherm.b_0"),
+        "a scalar field given an empty table" => ("ldf.D_m = {}", "ldf.D_m"),
+    )
+    for (label, (line, fragment)) in refused
+        err = try
+            departures(TOML.parse(line))
+            nothing
+        catch caught
+            caught
+        end
+        @test (label, err isa ArgumentError) == (label, true)
+        @test (label, occursin(fragment, err === nothing ? "" : sprint(showerror, err))) == (label, true)
+    end
+end
 @testset "PF3: [execution] is required, positive and matched to the running process; BLAS threads are set from it [A2b W7; decision 2; julia-code rule]" begin
     sandbox = config_sandbox()
     settings(config::AbstractDict) = call_sandbox(sandbox, :execution_settings, config)

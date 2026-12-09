@@ -83,24 +83,47 @@ function check_known_entries(table::AbstractDict, known::Tuple{Vararg{AbstractSt
 end
 
 """
-    config_departures(config::AbstractDict) -> Vector{Pair{Tuple{Symbol, Symbol}, Float64}}
+    number_factor(factor::Any, name::AbstractString) -> Float64
+
+The departure factor `factor` of `[departures] name`, checked to be a number.
+"""
+function number_factor(factor::Any, name::AbstractString)
+    (factor isa Real && !(factor isa Bool)) ||
+        throw(ArgumentError("[departures] $name must be a number (the factor), got $(repr(factor))"))
+    return Float64(factor)
+end
+
+"""
+    config_departures(config::AbstractDict) -> Vector{Pair{Union{Tuple{Symbol, Symbol}, Tuple{Symbol, Symbol, Symbol}}, Float64}}
 
 The changes to the stated inputs listed in the config's `[departures]` table, written as
-`group.field = factor` (for example `ldf.D_m = 2.0`), in the form `apply_departures`
-takes, sorted by group and field. An empty table gives no changes.
+`group.field = factor` (for example `ldf.D_m = 2.0`) or, for one component of a (CO2, N2)
+pair, `group.field.component = factor` (for example `isotherm.b_0.CO2 = 1.1`), in the form
+`apply_departures` takes, sorted by group, field and component. An empty table gives no
+changes.
 """
 function config_departures(config::AbstractDict)
     table = config_table(config, "departures")
-    changes = Pair{Tuple{Symbol, Symbol}, Float64}[]
+    changes = Pair{Union{Tuple{Symbol, Symbol}, Tuple{Symbol, Symbol, Symbol}}, Float64}[]
     for group in sort!(collect(keys(table)))
         fields = table[group]
         fields isa AbstractDict ||
             throw(ArgumentError("[departures] $group must be written group.field = factor (e.g. ldf.D_m = 2.0), got $group = $(repr(fields))"))
         for field in sort!(collect(keys(fields)))
-            factor = fields[field]
-            (factor isa Real && !(factor isa Bool)) ||
-                throw(ArgumentError("[departures] $group.$field must be a number (the factor), got $(repr(factor))"))
-            push!(changes, (Symbol(group), Symbol(field)) => Float64(factor))
+            entry = fields[field]
+            if entry isa AbstractDict
+                isempty(entry) && throw(
+                    ArgumentError(
+                        "[departures] $group.$field names no component and no factor; write $group.$field = factor, or $group.$field.CO2 = factor for a (CO2, N2) pair"
+                    )
+                )
+                for component in sort!(collect(keys(entry)))
+                    factor = number_factor(entry[component], "$group.$field.$component")
+                    push!(changes, (Symbol(group), Symbol(field), Symbol(component)) => factor)
+                end
+            else
+                push!(changes, (Symbol(group), Symbol(field)) => number_factor(entry, "$group.$field"))
+            end
         end
     end
     return changes

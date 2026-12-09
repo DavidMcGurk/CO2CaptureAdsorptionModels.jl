@@ -365,6 +365,20 @@ end
     @test TOML.parsefile(joinpath(run.directory, "provenance.toml"))["departures"] == []
 end
 
+@testset "PI38 (c): a component departure is recorded as group.field.component, a scalar one as before [decision 9; docs/plans/mpc-interface-and-training-data.md question 9]" begin
+    p = haghpanah2013_parameters()
+    _, departures = apply_departures(p, [(:isotherm, :b_0, :CO2) => 1.1, (:ldf, :D_m) => 2.0, (:isotherm, :q_sd, :CO2) => 0.9])
+    repository = test_repository(mktempdir())
+    run = test_start_run("x1", test_config(mktempdir()); root = mktempdir(), repository, start_time = T0, departures)
+    finish_run(run)
+    record = TOML.parsefile(joinpath(run.directory, "provenance.toml"))
+    @test record["departures"] == [
+        Dict("input" => "isotherm.b_0.CO2", "spec_value" => p.isotherm.b_0[1], "factor" => 1.1),
+        Dict("input" => "ldf.D_m", "spec_value" => p.ldf.D_m, "factor" => 2.0),
+        Dict("input" => "isotherm.q_sd.CO2", "spec_value" => p.isotherm.q_sd[1], "factor" => 0.9),
+    ]
+end
+
 @testset "R20: provenance.toml is replaced whole through a temporary file, which is never left behind [experiments rule; PR #14 review]" begin
     (; run) = fresh_run()
     path = joinpath(run.directory, "provenance.toml")

@@ -713,65 +713,208 @@ t_cycle(o::OperatingParameters) = o.t_press + o.t_ads + o.t_bd + o.t_evac
 const PARAMETER_GROUPS = fieldnames(Haghpanah2013Parameters)
 
 """
+Component names of the (CO2, N2) pairs, in the order of the pair fields.
+"""
+const COMPONENTS = (:CO2, :N2)
+
+"""
+Pair fields a departure may change, one component at a time. `ΔU_b` is left out because
+it also sets the heat of adsorption (D002); the N2 component of `q_sb` is refused as
+well, because it is also the reference concentration q_s,0; `ΔU_d` because the decision names these four
+(docs/plans/mpc-interface-and-training-data.md, question 9).
+"""
+const COMPONENT_DEPARTURE_FIELDS = ((:isotherm, :b_0), (:isotherm, :d_0), (:isotherm, :q_sb), (:isotherm, :q_sd))
+
+"""
+    component_index(component::Symbol) -> Int
+
+The position of `component` in the (CO2, N2) pairs.
+"""
+function component_index(component::Symbol)
+    k = findfirst(==(component), COMPONENTS)
+    k === nothing &&
+        throw(ArgumentError("unknown component $(repr(component)); expected one of $(join(COMPONENTS, ", "))"))
+    return k
+end
+
+"""
     Departure{T}
 
 One change of a stated input (decision 9): the scalar field `input = (group, field)` of a
-`Haghpanah2013Parameters`, its value before the change and the factor it was multiplied
-by.
+`Haghpanah2013Parameters`, or one component of a (CO2, N2) pair field, its value before
+the change and the factor it was multiplied by.
 
 # Fields
 - `input::Tuple{Symbol, Symbol}`: the group (`:isotherm`, `:column`, `:ldf`,
   `:operating` or `:energy`) and the field name.
+- `component::Union{Nothing, Symbol}`: `:CO2` or `:N2` for a pair field, `nothing` for a
+  scalar field.
 - `spec_value::T`: the value before the change, in the field's SI unit.
 - `factor::T`: the factor applied, 1.
 
-`Departure(input, spec_value, factor)` promotes the two numbers to a common type.
+`Departure(input, spec_value, factor)` promotes the two numbers to a common type; `input`
+is `(group, field)` or `(group, field, component)`.
 """
 struct Departure{T <: Real}
     input::Tuple{Symbol, Symbol}
+    component::Union{Nothing, Symbol}
     spec_value::T
     factor::T
-    function Departure{T}(input::Tuple{Symbol, Symbol}, spec_value::Real, factor::Real) where {T <: Real}
+    function Departure{T}(
+            input::Tuple{Symbol, Symbol}, component::Union{Nothing, Symbol}, spec_value::Real, factor::Real,
+        ) where {T <: Real}
         input[1] in PARAMETER_GROUPS ||
             throw(ArgumentError("departure group must be one of $(PARAMETER_GROUPS), got $(repr(input[1]))"))
-        return new{T}(input, spec_value, factor)
+        (component === nothing || component in COMPONENTS) ||
+            throw(ArgumentError("departure component must be one of $(COMPONENTS), got $(repr(component))"))
+        return new{T}(input, component, spec_value, factor)
     end
 end
 
+function Departure{T}(input::Tuple{Symbol, Symbol}, spec_value::Real, factor::Real) where {T <: Real}
+    return Departure{T}(input, nothing, spec_value, factor)
+end
+
+function Departure{T}(input::Tuple{Symbol, Symbol, Symbol}, spec_value::Real, factor::Real) where {T <: Real}
+    return Departure{T}((input[1], input[2]), input[3], spec_value, factor)
+end
+
 """
-    Departure(input::Tuple{Symbol, Symbol}, spec_value::Real, factor::Real) -> Departure
+    Departure(input::Union{Tuple{Symbol, Symbol}, Tuple{Symbol, Symbol, Symbol}}, spec_value::Real, factor::Real) -> Departure
 
 A departure with `spec_value` (SI unit of the field) and `factor` promoted to a common
 type.
 """
-function Departure(input::Tuple{Symbol, Symbol}, spec_value::Real, factor::Real)
+function Departure(
+        input::Union{Tuple{Symbol, Symbol}, Tuple{Symbol, Symbol, Symbol}}, spec_value::Real, factor::Real,
+    )
     return Departure{promote_type(typeof(spec_value), typeof(factor))}(input, spec_value, factor)
 end
 
 """
-    departure_input(p::Haghpanah2013Parameters, change::Pair) -> Tuple{Symbol, Symbol}
+    departure_name(input::Tuple{Symbol, Vararg{Symbol}}) -> String
 
-The `(group, field)` key of `change`, checked to name a scalar field of `p` that some
-equation reads: `energy.P_discharge` is refused (Eqs. (68)-(69) use P_atm).
+`"group.field"` or `"group.field.component"`, as written in a config and in provenance.
+"""
+departure_name(input::Tuple{Symbol, Vararg{Symbol}}) = join(input, '.')
+
+"""
+    departure_name(departure::Departure) -> String
+
+The name of the input `departure` changed.
+"""
+function departure_name(departure::Departure)
+    return departure.component === nothing ? departure_name(departure.input) :
+        departure_name((departure.input..., departure.component))
+end
+
+"""
+    departure_input(p::Haghpanah2013Parameters, change::Pair) -> Union{Tuple{Symbol, Symbol}, Tuple{Symbol, Symbol, Symbol}}
+
+The key of `change`, checked: `(group, field)` names a scalar field of `p` that some
+equation reads (`energy.P_discharge` is refused: Eqs. (68)-(69) use P_atm);
+`(group, field, component)` names a non-zero component of one of the pair fields in
+`COMPONENT_DEPARTURE_FIELDS`, other than `isotherm.q_sb.N2` (it is also q_s,0).
 """
 function departure_input(p::Haghpanah2013Parameters, change::Pair)
     input = first(change)
-    (input isa Tuple{Symbol, Symbol}) ||
-        throw(ArgumentError("a departure is (group, field) => factor, got key $(repr(input))"))
-    group, field = input
+    (input isa Tuple{Symbol, Symbol} || input isa Tuple{Symbol, Symbol, Symbol}) || throw(
+        ArgumentError(
+            "a departure is (group, field) => factor, or (group, field, component) => factor for a (CO2, N2) pair, got key $(repr(input))"
+        )
+    )
+    group, field = input[1], input[2]
     group in PARAMETER_GROUPS ||
         throw(ArgumentError("unknown parameter group $(repr(group)); expected one of $(PARAMETER_GROUPS)"))
     values = getfield(p, group)
     field in fieldnames(typeof(values)) ||
         throw(ArgumentError("unknown field $(repr(field)) of parameter group $(repr(group))"))
-    getfield(values, field) isa Real ||
-        throw(ArgumentError("$group.$field is a (CO2, N2) pair; departures change scalar fields only"))
-    input == (:energy, :P_discharge) && throw(
+    value = getfield(values, field)
+    if value isa Real
+        length(input) == 2 || throw(
+            ArgumentError("$group.$field is a scalar field; a departure on it names no component, got $(repr(input[3]))")
+        )
+        input == (:energy, :P_discharge) && throw(
+            ArgumentError(
+                "energy.P_discharge is read by no equation (Eqs. (68)-(69) and Mocca's ambient_pressure use P_atm), so a departure on it would have no effect"
+            )
+        )
+        return input
+    end
+    (group, field) == (:isotherm, :ΔU_b) && throw(
         ArgumentError(
-            "energy.P_discharge is read by no equation (Eqs. (68)-(69) and Mocca's ambient_pressure use P_atm), so a departure on it would have no effect"
+            "isotherm.ΔU_b also sets the heat of adsorption (D002: ΔH = ΔU_b − R T), so a departure on it is not a change of the isotherm alone; it is refused"
         )
     )
+    (group, field) in COMPONENT_DEPARTURE_FIELDS || throw(
+        ArgumentError(
+            "departures on (CO2, N2) pairs are limited to the isotherm fields b_0, d_0, q_sb, q_sd, got $group.$field"
+        )
+    )
+    length(input) == 3 || throw(
+        ArgumentError(
+            "$group.$field is a (CO2, N2) pair; a departure on it names one component, as ($(repr(group)), $(repr(field)), :CO2) => factor (in a config: $group.$field.CO2 = factor)"
+        )
+    )
+    component = input[3]
+    component in COMPONENTS || throw(
+        ArgumentError("unknown component $(repr(component)) of $group.$field; expected one of $(join(COMPONENTS, ", "))")
+    )
+    input == (:isotherm, :q_sb, :N2) && throw(
+        ArgumentError(
+            "isotherm.q_sb.N2 is also the reference concentration q_s,0 (Sec. 8.2), which scales the dimensionless loading x, so a departure on it is not a change of the isotherm alone; it is refused"
+        )
+    )
+    iszero(value[component_index(component)]) && throw(
+        ArgumentError("$(departure_name(input)) is zero, so a factor on it would have no effect")
+    )
     return input
+end
+
+"""
+    departure_value(p::Haghpanah2013Parameters, input::Tuple{Symbol, Symbol}) -> Real
+
+The scalar field of `p` that the checked key `input` names, in the field's SI unit.
+"""
+departure_value(p::Haghpanah2013Parameters, input::Tuple{Symbol, Symbol}) = getfield(getfield(p, input[1]), input[2])
+
+"""
+    departure_value(p::Haghpanah2013Parameters, input::Tuple{Symbol, Symbol, Symbol}) -> Real
+
+The component of a pair field of `p` that the checked key `input` names, in the field's
+SI unit.
+"""
+function departure_value(p::Haghpanah2013Parameters, input::Tuple{Symbol, Symbol, Symbol})
+    return getfield(getfield(p, input[1]), input[2])[component_index(input[3])]
+end
+
+"""
+    departed(value::Real, input::Tuple{Symbol, Symbol, Vararg{Symbol}}, inputs::AbstractVector, factors::AbstractVector{<:Real}) -> Real
+
+`value` times the factor of the change that names `input`, or `value` if none does.
+"""
+function departed(
+        value::Real, input::Tuple{Symbol, Symbol, Vararg{Symbol}}, inputs::AbstractVector,
+        factors::AbstractVector{<:Real},
+    )
+    k = findfirst(==(input), inputs)
+    return k === nothing ? value : value * factors[k]
+end
+
+"""
+    departed(value::Tuple{Real, Real}, input::Tuple{Symbol, Symbol}, inputs::AbstractVector, factors::AbstractVector{<:Real}) -> Tuple{Real, Real}
+
+The (CO2, N2) pair `value` of the field `input`, each component times the factor of the
+change that names it, if any.
+"""
+function departed(
+        value::Tuple{Real, Real}, input::Tuple{Symbol, Symbol}, inputs::AbstractVector,
+        factors::AbstractVector{<:Real},
+    )
+    return (
+        departed(value[1], (input..., COMPONENTS[1]), inputs, factors),
+        departed(value[2], (input..., COMPONENTS[2]), inputs, factors),
+    )
 end
 
 """
@@ -789,27 +932,27 @@ end
     apply_departures(p::Haghpanah2013Parameters, changes::AbstractVector{<:Pair}) -> Tuple{Haghpanah2013Parameters, Vector{<:Departure}}
 
 A copy of `p` in which each change `(group, field) => factor` has multiplied that scalar
-field by `factor`, and the list of departures, one per change in order. Each field may be
-named once. The new values pass through the validating constructors. An empty `changes`
-returns `p` and an empty list. Ref: decision 9 of docs/plans/haghpanah2013-reproduction.md
+field by `factor`, and each change `(group, field, component) => factor` that component
+(`:CO2` or `:N2`) of a pair field in `COMPONENT_DEPARTURE_FIELDS`, and the list of
+departures, one per change in order. Each field, or component of a field, may be named
+once. The new values pass through the validating constructors. An empty `changes` returns
+`p` and an empty list. Ref: decision 9 of docs/plans/haghpanah2013-reproduction.md
 """
 function apply_departures(p::Haghpanah2013Parameters, changes::AbstractVector{<:Pair})
     isempty(changes) && return p, Departure{number_type(p)}[]
     inputs = [departure_input(p, change) for change in changes]
     allunique(inputs) ||
-        throw(ArgumentError("each input may be changed once, got $(join(("$g.$f" for (g, f) in inputs), ", "))"))
+        throw(ArgumentError("each input may be changed once, got $(join(map(departure_name, inputs), ", "))"))
     factors = [departure_factor(change) for change in changes]
     T = promote_type(number_type(p), map(typeof, factors)...)
     departures = [
-        Departure{T}(input, getfield(getfield(p, input[1]), input[2]), factor)
+        Departure{T}(input, departure_value(p, input), factor)
             for (input, factor) in zip(inputs, factors)
     ]
     groups = map(PARAMETER_GROUPS) do group
         values = getfield(p, group)
         changed = map(fieldnames(typeof(values))) do field
-            k = findfirst(==((group, field)), inputs)
-            value = getfield(values, field)
-            k === nothing ? value : value * factors[k]
+            departed(getfield(values, field), (group, field), inputs, factors)
         end
         rebuild(values, T, changed)
     end
