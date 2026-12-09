@@ -23,6 +23,7 @@ include("haghpanah2013/isotherm.jl")
 include("haghpanah2013/builders.jl")
 include("haghpanah2013/records.jl")
 include("haghpanah2013/metrics.jl")
+include("haghpanah2013/faces.jl")
 include("haghpanah2013/extractors.jl")
 include("haghpanah2013/productivity_basis.jl")
 include("haghpanah2013/exit_velocity.jl")
@@ -46,6 +47,9 @@ export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
 # Experiment X1, the observables of the error budget.
 export value_at, slope_at, dimensionless_time, dimensional_time, dimensionless_temperature, dimensionless_loading
 export level_crossing, breakthrough_observables, cycle_observables, d001_performance
+# Experiment X1, the paper's bed-end face values and amounts (D008, D009).
+export face_velocity_valve, face_velocity_feed, danckwerts_face_y, danckwerts_face_T, inlet_face_temperature
+export face_concentration, paper_step_amounts, backflow_moles, outlet_moles
 # Analysis X2d, the productivity basis (M5).
 export adsorbent_volume, implied_CO2_per_cycle, implied_CO2_per_cycle_E3_printed, bound_pressure
 export adsorption_CO2_bound, N2_solid_bound, N2_inventory_bound, recovered_CO2_bound

@@ -3,9 +3,10 @@
 # one at a time, each after the first from the final state of the one before
 # (Mocca.restart_state), and writes per cycle the performance of Eqs. (60)-(72) with the
 # CO2 balance error of D001, Mocca's cycle change and the D001 CSS cycle so far (X1 plan
-# W3), and the bed profiles at the end of each step (V6) every profile_every cycles, of
-# the last cycle and of the D001 cycle (X1 plan M3). Each cycle's rows are appended as
-# soon as it is simulated (A2b W4).
+# W3), and the bed profiles at the end of each step (V6) and the bed-end flows of D008
+# and D009 (X1 plan W3, W5) every profile_every cycles, of the last cycle and of the D001
+# cycle (X1 plan M3, default 15). Each cycle's rows are appended as soon as it is
+# simulated (A2b W4).
 #
 #     julia --project experiments/cycle.jl experiments/configs/cycle.toml
 const SCRIPT_START = time()
@@ -32,9 +33,10 @@ one before, at `nonlinear_tolerance` (1), writing into `run`'s directory. After 
 cycle, its row of `performance.csv`, of `css.csv` (`CYCLE_CSS_HEADER`: the cycle change
 from the cycle's start to the restart of its end, and the D001 CSS cycle so far, X1 plan
 W3) and of `timing.csv` (the `@timed` cost of its `Mocca.simulate` call, A2b W3) are
-appended, and its rows of `step_end_profiles.csv` if the cycle number is a multiple of
-`profile_every`, the last cycle or the D001 CSS cycle, which is written in the cycle that
-reaches it (X1 plan, M3). `main` passes `Mocca.initial_state(process)`.
+appended, and its rows of `step_end_profiles.csv` and of `bed_end_flows.csv`
+(`bed_end_rows`, X1 plan W3, W5) if the cycle number is a multiple of `profile_every`,
+the last cycle or the D001 CSS cycle, which is written in the cycle that reaches it (X1
+plan, M3, default 15). `main` passes `Mocca.initial_state(process)`.
 """
 function plain_cycles(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, state0::AbstractDict;
@@ -45,6 +47,7 @@ function plain_cycles(
     create_output(run, "step_end_profiles.csv", csv_header(["cycle"; "step"; PROFILE_HEADER]))
     create_output(run, "css.csv", csv_header(CYCLE_CSS_HEADER))
     create_output(run, "timing.csv", csv_header(TIMING_HEADER))
+    create_output(run, "bed_end_flows.csv", csv_header(["cycle"; BED_END_FLOWS_HEADER]))
     css_column = findfirst(==("css_error_percent"), PERFORMANCE_HEADER)
     errors = Float64[]
     for cycle in 1:cycles
@@ -67,6 +70,7 @@ function plain_cycles(
                 foreach(append!, profiles[3:end], profile_columns(bed))
             end
             append_output(run, "step_end_profiles.csv", csv_rows(profiles))
+            append_output(run, "bed_end_flows.csv", bed_end_rows(cycle, result, process, p))
         end
         append_output(run, "timing.csv", timing_row(cycle, timed, length(result.timesteps), report_steps))
         state0 = state_end

@@ -60,6 +60,8 @@ if TIER in ("fast", "all")
         include("haghpanah2013/builders.jl")
         include("haghpanah2013/metrics.jl")
         include("haghpanah2013/fixtures_invariants.jl")
+        # X1 merge B, the paper's bed-end face values and amounts (EB14-EB19, EB26, EB27).
+        include("haghpanah2013/faces.jl")
         include("haghpanah2013/extractors.jl")
         # X1, the observables of the error budget (EB9-EB13, EB30).
         include("haghpanah2013/x1_observables.jl")
