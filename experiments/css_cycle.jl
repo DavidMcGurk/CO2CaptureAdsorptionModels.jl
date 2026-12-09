@@ -3,7 +3,8 @@
 # config, then `confirm_cycles` plain cycles from its steady state on Newton's own steps
 # and as many on the scheduled steps, and, if Newton's steps were frozen off the
 # schedule, the plain cycles of question 14 (b) on the scheduled steps. Writes the same
-# performance and profile rows as experiments/cycle.jl, and css.csv. Each cycle's rows are
+# performance and profile rows as experiments/cycle.jl, css.csv, and the bed-end flows of
+# the last cycle of performance.csv (X1 plan M26 (a), W5). Each cycle's rows are
 # appended as soon as it is simulated (A2b W4).
 #
 #     julia --project experiments/css_cycle.jl experiments/configs/css_cycle.toml
@@ -239,7 +240,7 @@ end
 
 The Newton route of X1 (plan Sec. 2.7) for `process`, built from `p` with the
 `css_cycle_settings` `settings`, writing into `run`'s directory `performance.csv`,
-`step_end_profiles.csv`, `css.csv` (`CSS_HEADER`) and `timing.csv`:
+`step_end_profiles.csv`, `css.csv` (`CSS_HEADER`), `timing.csv` and `bed_end_flows.csv`:
 
 1. Cycle 0: `Mocca.cyclic_steady_state` with the `[css]` settings and
    `nonlinear_tolerance`, `progress = false` (no printout; no computation changes). Its
@@ -258,7 +259,9 @@ The Newton route of X1 (plan Sec. 2.7) for `process`, built from `p` with the
    change is below `tol` (`converged`) or `fallback_max_cycles` have run (`cap`, where
    question 14 (a) applies); only the last one's profiles are written.
 
-Every other cycle's profiles are written, and the `steady` row of `css.csv` last.
+Every other cycle's profiles are written. Then `bed_end_flows.csv` (`bed_end_rows`, X1
+plan W5) for the last cycle written to `performance.csv`, cycle 2C or, after a fallback,
+its last cycle (M26 (a)), and the `steady` row of `css.csv` last.
 `solver_options` are passed on to every Mocca call; `main` passes none, so that every
 solver option not in the config stays at the package default (X1 plan, default 3), and
 EB20 uses it to force cuts. Return `(; result, frozen, fallback)`: Mocca's
@@ -276,6 +279,7 @@ function newton_route(
     create_output(run, "step_end_profiles.csv", csv_header(["cycle"; "step"; PROFILE_HEADER]))
     create_output(run, "css.csv", csv_header(CSS_HEADER))
     create_output(run, "timing.csv", csv_header(TIMING_HEADER))
+    create_output(run, "bed_end_flows.csv", csv_header(["cycle"; BED_END_FLOWS_HEADER]))
 
     timed = @timed Mocca.cyclic_steady_state(
         process; css.method, css.tol, css.handover, css.krylov, css.coarse_cells, css.max_cycles, css.warm_start,
@@ -305,6 +309,7 @@ function newton_route(
     end
     # The confirmation on the scheduled steps.
     state = Mocca.restart_state(process.model, result.state0)
+    final = nothing
     for k in 1:C
         cycle = @timed Mocca.simulate(
             process; state0 = state, nonlinear_tolerance = css.confirm_nonlinear_tolerance, solver_options...,
@@ -312,13 +317,13 @@ function newton_route(
         state = record_cycle(
             run, process, p, ncells, "confirm_scheduled", k, C + k, state, cycle, report_steps; profiles = true,
         ).state_end
+        final = (; cycle = C + k, steps = cycle.value)
     end
     # Question 14 (b): from the steady state, plain cycles on the scheduled steps.
     fallback = "none"
     if frozen
         fallback = "cap"
         state = Mocca.restart_state(process.model, result.state0)
-        final = nothing
         for k in 1:css.fallback_max_cycles
             cycle = @timed Mocca.simulate(process; state0 = state, nonlinear_tolerance, solver_options...)
             recorded = record_cycle(
@@ -332,6 +337,7 @@ function newton_route(
         end
         write_profiles(run, final.cycle, final.steps, p, ncells)
     end
+    append_output(run, "bed_end_flows.csv", bed_end_rows(final.cycle, final.steps, process, p))
     steady = (;
         cycle = 0, cycle_change = last(result.history), ministeps, report_steps, result.converged,
         result.iterations, frozen, fallback,

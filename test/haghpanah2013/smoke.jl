@@ -472,6 +472,10 @@ end
             @test sort!(unique(kept)) == expected
             # Each kept cycle once: its four step ends, ncells rows each.
             @test all(c -> count(==(c), kept) == 4 * ncells, expected)
+            # bed_end_flows.csv for the same cycles (X1 plan default 15, M3), five rows each.
+            bed_end_path = joinpath(directory, "bed_end_flows.csv")
+            @test isfile(bed_end_path)
+            isfile(bed_end_path) && @test smoke_csv_values(smoke_csv_table(bed_end_path), "cycle", Int) == repeat(expected; inner = 5)
             steps = [String(step) for step in keys(step_windows(p.operating))]
             step_column = findfirst(==("step"), profiles.header)
             @test [row[step_column] for row in profiles.rows if parse(Int, row[1]) == d001.cycle] == repeat(steps; inner = ncells)
@@ -854,5 +858,75 @@ end
             # On frozen steps, cuts included, each ministep with its report step's forces.
             eb20_confirmation_repeats_newton(directory, settings, checked.ministeps)
         end
+    end
+end
+
+# Columns of bed_end_flows.csv (X1 plan W3, W5, Sec. 2.8), fixed by EB21 (c) and EB21b: per
+# cycle, step and device, Mocca's amounts, the paper's integrand amounts of Eqs. (62)-(64),
+# the one-factor variants (a)-(e) of D008, D005 and D009 (M27), the backflow of D009 at Mocca's
+# composition, Mocca's amounts with the backflow at the end cell's composition, and the
+# cycle's purity and recovery with them (repeated on each row of the cycle).
+const EB21_BED_END_HEADER = [
+    "cycle", "step", "device",
+    "n_CO2_mocca_mol", "n_N2_mocca_mol", "n_CO2_paper_mol", "n_N2_paper_mol",
+    "n_CO2_a_mol", "n_N2_a_mol", "n_CO2_b_mol", "n_N2_b_mol", "n_CO2_c_mol", "n_N2_c_mol",
+    "n_CO2_d_mol", "n_N2_d_mol", "n_CO2_e_mol", "n_N2_e_mol", "n_backflow_mol", "n_CO2_backflow_mol",
+    "n_CO2_end_cell_mol", "n_N2_end_cell_mol", "purity_end_cell", "recovery_end_cell",
+]
+
+# The open (step, device) pairs of the cycle, in the order of the rows of one cycle.
+const EB21_BED_END_PAIRS = [
+    ("press", "V_feed"), ("ads", "V_feed"), ("ads", "V_product"), ("bd", "V_product"), ("evac", "V_extract"),
+]
+
+"""
+    eb21_bed_end_checks(directory::AbstractString, cycles::AbstractVector{<:Integer}) -> Nothing
+
+Check bed_end_flows.csv of the run in `directory`: its header, five rows for each of
+`cycles` in order (`EB21_BED_END_PAIRS`), and Mocca's amounts equal, as text, to the
+`n_CO2_press_mol`, `n_CO2_ads_mol`, `n_CO2_evac_mol` and `n_N2_evac_mol` of the same
+cycle in performance.csv, which the same sums produce.
+"""
+function eb21_bed_end_checks(directory::AbstractString, cycles::AbstractVector{<:Integer})
+    path = joinpath(directory, "bed_end_flows.csv")
+    @test isfile(path)
+    isfile(path) || return nothing
+    table = smoke_csv_table(path)
+    @test table.header == EB21_BED_END_HEADER
+    @test all(row -> length(row) == length(EB21_BED_END_HEADER), table.rows)
+    table.header == EB21_BED_END_HEADER || return nothing
+    @test [row[1] for row in table.rows] == string.(repeat(cycles; inner = length(EB21_BED_END_PAIRS)))
+    @test [(row[2], row[3]) for row in table.rows] == repeat(EB21_BED_END_PAIRS, length(cycles))
+    performance = smoke_csv_table(joinpath(directory, "performance.csv"))
+    column(t::NamedTuple, name::AbstractString) = findfirst(==(name), t.header)
+    for cycle in cycles
+        perf = only(row for row in performance.rows if row[1] == string(cycle))
+        rows = Dict((row[2], row[3]) => row for row in table.rows if row[1] == string(cycle))
+        mocca(pair::Tuple, name::AbstractString) = rows[pair][column(table, name)]
+        @test mocca(("press", "V_feed"), "n_CO2_mocca_mol") == perf[column(performance, "n_CO2_press_mol")]
+        @test mocca(("ads", "V_feed"), "n_CO2_mocca_mol") == perf[column(performance, "n_CO2_ads_mol")]
+        @test mocca(("evac", "V_extract"), "n_CO2_mocca_mol") == perf[column(performance, "n_CO2_evac_mol")]
+        @test mocca(("evac", "V_extract"), "n_N2_mocca_mol") == perf[column(performance, "n_N2_evac_mol")]
+    end
+    return nothing
+end
+
+@testset "EB21 (c): the cycle smoke run writes bed_end_flows.csv for the kept cycles, Mocca's amounts equal to performance.csv's [X1 plan W3, W5, Sec. 2.8, default 15; D008; D009]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    numerics = TOML.parsefile(joinpath(repository, "experiments", "configs", "cycle_smoke.toml"))
+    # profile_every = 1: every cycle's profiles are kept, so every cycle's bed-end rows.
+    @test numerics["outputs"]["profile_every"] == 1
+    @test haskey(SMOKE_RUNS, "cycle")
+    eb21_bed_end_checks(get(SMOKE_RUNS, "cycle", mktempdir()), 1:numerics["numerics"]["cycles"])
+end
+
+@testset "EB21b: the css_cycle smoke run writes bed_end_flows.csv for the last cycle of performance.csv, Mocca's amounts equal to its row [X1 plan M26 (a), W2, W5; D008; D009]" begin
+    @test haskey(SMOKE_RUNS, "css_cycle")
+    directory = get(SMOKE_RUNS, "css_cycle", mktempdir())
+    performance_path = joinpath(directory, "performance.csv")
+    @test isfile(performance_path)
+    if isfile(performance_path)
+        last_cycle = last(smoke_csv_values(smoke_csv_table(performance_path), "cycle", Int))
+        eb21_bed_end_checks(directory, [last_cycle])
     end
 end
