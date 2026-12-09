@@ -320,7 +320,7 @@ function x2c_settings(config::AbstractDict, repository::AbstractString)
     changes = config_departures(config)
     isempty(changes) || throw(
         ArgumentError(
-            "the x2c config's [departures] must be empty: X2c evaluates the stated inputs (decision 9), and the rounding corners are not departures; got $(join(["$group.$field" for ((group, field), _) in changes], ", "))",
+            "the x2c config's [departures] must be empty: X2c evaluates the stated inputs (decision 9), and the rounding corners are not departures; got $(join([join(first(change), '.') for change in changes], ", "))",
         ),
     )
 

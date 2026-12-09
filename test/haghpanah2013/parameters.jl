@@ -460,6 +460,97 @@ end
     @test length(departures) == 1
 end
 
+@testset "PI38 (a), (b): a departure on one component of an isotherm pair changes that component only [decision 9; docs/plans/mpc-interface-and-training-data.md question 9]" begin
+    p = haghpanah2013_parameters()
+    components = CO2CaptureAdsorptionModels.COMPONENTS
+    @test components == (:CO2, :N2)
+    @test String.(components) == CO2CaptureAdsorptionModels.COMPONENT_NAMES
+
+    # Every allowed (field, component) whose stated value is not zero, one at a time.
+    cases = [(:b_0, 1), (:b_0, 2), (:d_0, 1), (:q_sb, 1), (:q_sd, 1)]
+    for (field, index) in cases
+        changed, departures = apply_departures(p, [(:isotherm, field, components[index]) => 1.1])
+        @test parameter_entry(changed, (:isotherm, field, index)) == 1.1 * parameter_entry(p, (:isotherm, field, index))
+        for target in parameter_entries(p)
+            target == (:isotherm, field, index) && continue
+            @test parameter_entry(changed, target) == parameter_entry(p, target)
+        end
+        departure = only(departures)
+        @test departure.input == (:isotherm, field)
+        @test departure.component == components[index]
+        @test departure.spec_value == parameter_entry(p, (:isotherm, field, index))
+        @test departure.factor == 1.1
+    end
+    @test p == haghpanah2013_parameters()
+
+    # Both components of one field are two entries, each with its own factor, beside a
+    # scalar departure; the records keep the order of the changes.
+    changes = [(:isotherm, :b_0, :N2) => 0.5, (:ldf, :D_m) => 2.0, (:isotherm, :b_0, :CO2) => 1.1]
+    changed, departures = apply_departures(p, changes)
+    @test changed.isotherm.b_0 == (1.1 * p.isotherm.b_0[1], 0.5 * p.isotherm.b_0[2])
+    @test changed.ldf.D_m == 2 * p.ldf.D_m
+    for target in parameter_entries(p)
+        target in ((:isotherm, :b_0, 1), (:isotherm, :b_0, 2), (:ldf, :D_m, 0)) && continue
+        @test parameter_entry(changed, target) == parameter_entry(p, target)
+    end
+    @test [(d.input, d.component) for d in departures] ==
+        [((:isotherm, :b_0), :N2), ((:ldf, :D_m), nothing), ((:isotherm, :b_0), :CO2)]
+    @test [d.spec_value for d in departures] == [p.isotherm.b_0[2], p.ldf.D_m, p.isotherm.b_0[1]]
+    @test [d.factor for d in departures] == [0.5, 2.0, 1.1]
+
+    # The number type follows the factor, on the changed component and on the others.
+    big_changed, big_departures = apply_departures(p, [(:isotherm, :b_0, :CO2) => big"1.1"])
+    @test big_changed.isotherm.b_0 isa NTuple{2, BigFloat}
+    @test big_changed.isotherm.b_0 == (big"1.1" * p.isotherm.b_0[1], p.isotherm.b_0[2])
+    @test only(big_departures) isa Departure{BigFloat}
+    sensitivity = ForwardDiff.derivative(1.0) do factor
+        first(apply_departures(p, [(:isotherm, :q_sb, :CO2) => factor])).isotherm.q_sb[1]
+    end
+    @test sensitivity == p.isotherm.q_sb[1]
+
+    # A Departure built directly, as start_run accepts it.
+    direct = Departure((:isotherm, :b_0, :N2), p.isotherm.b_0[2], 2)
+    @test (direct.input, direct.component, direct.spec_value, direct.factor) == ((:isotherm, :b_0), :N2, p.isotherm.b_0[2], 2.0)
+    @test CO2CaptureAdsorptionModels.departure_name(direct) == "isotherm.b_0.N2"
+    scalar = Departure((:ldf, :D_m), p.ldf.D_m, 2.0)
+    @test scalar.component === nothing
+    @test CO2CaptureAdsorptionModels.departure_name(scalar) == "ldf.D_m"
+    err = thrown_by(() -> Departure((:isotherm, :b_0, :H2O), 1.0, 2.0))
+    @test err isa ArgumentError
+    @test occursin("H2O", err === nothing ? "" : sprint(showerror, err))
+end
+
+@testset "PI38 (d): departures that name a component wrongly, move the heat of adsorption or have no effect are refused [decision 9; docs/plans/mpc-interface-and-training-data.md question 9; D002]" begin
+    p = haghpanah2013_parameters()
+    # The stated N2 values that make a factor ineffective (Table 2: no second site for N2).
+    @test p.isotherm.d_0[2] == 0
+    @test p.isotherm.q_sd[2] == 0
+    @test CO2CaptureAdsorptionModels.q_s0(p) == p.isotherm.q_sb[2]
+    refused = (
+        "pair without a component" => ([(:isotherm, :b_0) => 1.1], ("isotherm.b_0", "component")),
+        "scalar with a component" => ([(:ldf, :D_m, :CO2) => 1.1], ("ldf.D_m", "scalar")),
+        "unknown component" => ([(:isotherm, :b_0, :H2O) => 1.1], ("isotherm.b_0", "H2O", "CO2, N2")),
+        "component named twice" => ([(:isotherm, :b_0, :CO2) => 1.1, (:isotherm, :b_0, :CO2) => 0.9], ("isotherm.b_0.CO2", "once")),
+        "ΔU_b" => ([(:isotherm, :ΔU_b, :CO2) => 1.1], ("isotherm.ΔU_b", "heat of adsorption", "D002")),
+        "ΔU_d" => ([(:isotherm, :ΔU_d, :CO2) => 1.1], ("isotherm.ΔU_d", "b_0, d_0, q_sb, q_sd")),
+        "ΔU_b without a component" => ([(:isotherm, :ΔU_b) => 1.1], ("isotherm.ΔU_b", "heat of adsorption", "D002")),
+        "ΔU_d without a component" => ([(:isotherm, :ΔU_d) => 1.1], ("isotherm.ΔU_d", "b_0, d_0, q_sb, q_sd")),
+        "negative factor" => ([(:isotherm, :b_0, :CO2) => -1.0], ("b_0", "m³ mol⁻¹")),
+        "q_sb of N2, which is q_s,0" => ([(:isotherm, :q_sb, :N2) => 1.1], ("isotherm.q_sb.N2", "q_s,0")),
+        "zero d_0 of N2" => ([(:isotherm, :d_0, :N2) => 1.1], ("isotherm.d_0.N2", "zero", "no effect")),
+        "zero q_sd of N2" => ([(:isotherm, :q_sd, :N2) => 1.1], ("isotherm.q_sd.N2", "zero", "no effect")),
+        "four-part key" => ([(:isotherm, :b_0, :CO2, :x) => 1.1], ("(group, field, component)",)),
+    )
+    for (label, (changes, fragments)) in refused
+        err = thrown_by(() -> apply_departures(p, changes))
+        @test err isa ArgumentError
+        message = err === nothing ? "" : sprint(showerror, err)
+        for fragment in fragments
+            @test (label, fragment, occursin(fragment, message)) == (label, fragment, true)
+        end
+    end
+end
+
 @testset "P9: gas density of Eq. (54) and heat Péclet number Pe_h at a given inlet-face state [haghpanah2013, Eq. (54); SI Table 1; U1; X1 plan M9]" begin
     # A Table 6 row, so that P_0 = P_H, T_0 = T_feed and v_0 = v_feed are not the base
     # case's round values, at a state other than the reference one.

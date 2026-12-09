@@ -163,8 +163,9 @@ end
 """
     departure_tables(departures::AbstractVector) -> Vector{Dict{String, Any}}
 
-One provenance table per departure, in order: `input` as `"group.field"`, `spec_value` in
-the field's SI unit and `factor`. Throws if an entry is not a `Departure`.
+One provenance table per departure, in order: `input` as `"group.field"`, or
+`"group.field.component"` for one component of a pair, `spec_value` in the field's SI unit
+and `factor`. Throws if an entry is not a `Departure`.
 """
 function departure_tables(departures::AbstractVector)
     for departure in departures
@@ -173,7 +174,7 @@ function departure_tables(departures::AbstractVector)
     end
     return Dict{String, Any}[
         Dict{String, Any}(
-            "input" => "$(departure.input[1]).$(departure.input[2])",
+            "input" => departure_name(departure),
             "spec_value" => departure.spec_value,
             "factor" => departure.factor,
         ) for departure in departures
@@ -287,7 +288,7 @@ the commit is on `origin/main` as of the last fetch, the SHA-256 of
 time, and the hardware, thread and job fields of `machine_provenance` (among them the
 run label `CCAM_RUN_LABEL` and batch name `CCAM_BATCH` when set). The `departures` from
 the stated inputs (decision 9, see `apply_departures`) are recorded as `[[departures]]`
-tables with `input = "group.field"`, `spec_value` and `factor`; the `departures` field is
+tables with `input = "group.field"` (or `"group.field.component"`), `spec_value` and `factor`; the `departures` field is
 an empty array when there are none. A `purpose`, such as `"cost probe, not a result"`
 for a run that measures cost only, is recorded as `purpose`; without one the key is
 absent.
