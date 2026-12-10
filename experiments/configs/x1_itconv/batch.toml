@@ -1,0 +1,38 @@
+# Batch of the six residual-record reruns (X1 addendum plan, question 2 (a)), and the 1e-8
+# plain run at N = 30, 1/8 s that gives sequence C30 its own solver floor (W8b question 5).
+# Concurrency 7: the outputs do not depend on it (K6); the plain (400, 1/8 s) run is the longest.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_itconv/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 7
+
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_fp_bt_n800_dt8_tol1e-6.toml"
+    replicates = 1
+    script = "experiments/breakthrough.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_fp_plain_n400_dt8_tol1e-6.toml"
+    replicates = 1
+    script = "experiments/cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_fp_newton_n400_dt8_tol1e-6.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_fp_newton_n30_dt1_tol1e-6.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_itconv/x1_tn_newton_n100_dt8_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/x1_floor/x1_c30_plain_n30_dt8_tol1e-8.toml"
+    replicates = 1
+    script = "experiments/cycle.jl"
