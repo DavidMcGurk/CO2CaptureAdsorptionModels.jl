@@ -28,6 +28,7 @@ include("haghpanah2013/extractors.jl")
 include("haghpanah2013/productivity_basis.jl")
 include("haghpanah2013/exit_velocity.jl")
 include("haghpanah2013/front_time.jl")
+include("refinement.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -60,5 +61,11 @@ export exit_velocity_summary, excluded_by_reading, rounding_corners
 # Analysis X2c, the stoichiometric time of the breakthrough and the capacity basis (E1).
 export capacity_basis_factor, stoichiometric_time, final_inventory_bounds, flow_ratio_bounds, interval_hull
 export exit_y_envelopes, exit_flow_ratio_bands, retained_time_bounds, retained_time_interval, excess_inflow_bounds
+
+# Refinement analysis of X1 (W7).
+export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error
+export extrapolated_relative_error, gci_fine, discretisation_error, classify_sequence, near_noise_floor
+export step_measure, step_measure_bounds, two_variable_error, pair_error, numerical_error_bar
+export iteration_error, iteration_error_small, one_third_check
 
 end
