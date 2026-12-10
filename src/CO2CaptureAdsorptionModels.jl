@@ -29,6 +29,13 @@ include("haghpanah2013/productivity_basis.jl")
 include("haghpanah2013/exit_velocity.jl")
 include("haghpanah2013/front_time.jl")
 include("refinement.jl")
+include("plant/state.jl")
+include("plant/stages.jl")
+include("plant/model.jl")
+# ledger.jl after model.jl: segment_ledger has a method on CycleModel; model.jl uses
+# SegmentRecord only inside function bodies.
+include("plant/ledger.jl")
+include("plant/inventory.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -61,6 +68,14 @@ export exit_velocity_summary, excluded_by_reading, rounding_corners
 # Analysis X2c, the stoichiometric time of the breakthrough and the capacity basis (E1).
 export capacity_basis_factor, stoichiometric_time, final_inventory_bounds, flow_ratio_bounds, interval_hull
 export exit_y_envelopes, exit_flow_ratio_bands, retained_time_bounds, retained_time_interval, excess_inflow_bounds
+# Plant interface (MPC study, stage 1).
+export BedState, DeviceState, PlantState, check_state, get_state, set_state, initial_plant_state
+export MOCCA_BOUNDS, MOLE_FRACTION_SUM_TOLERANCE, STATE_UNITS, CYCLE_STEPS, PLANT_DEVICES, step_index, device_index
+export CyclePosition, CycleDecision, FeedInput, DecisionBounds, nominal_decision, nominal_feed, check_decision
+export step_duration, step_grid, segment_steps, segment_stage
+export CycleNumerics, CycleModel, cycle_model, advance, advance_to, IncompleteSegment
+export SegmentRecord, Ledger, ledger_moles, segment_ledger, combine, cycle_outcome
+export bed_inventory, mean_temperatures, balance_residual, balance_bound
 
 # Refinement analysis of X1 (W7).
 export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error
