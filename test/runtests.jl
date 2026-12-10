@@ -53,6 +53,9 @@ if TIER in ("fast", "all")
         include("refinement.jl")
         # X1: the generated run and batch configs (EB22).
         include("x1_configs.jl")
+        # W22: the frozen-path check of tools/frozen_path_check.jl; uses the throwaway
+        # repositories of runs.jl.
+        include("frozen_path_check.jl")
         # The haghpanah2013 case (A2). fixtures.jl builds and simulates one breakthrough and
         # one cycle once; every Mocca-backed file below reuses them.
         include("haghpanah2013/fixtures.jl")
@@ -86,6 +89,12 @@ if TIER in ("fast", "all")
         # X2c, the stoichiometric time of the breakthrough and the capacity basis (H1, E1);
         # uses the smoke-run helpers of smoke.jl and X2b's rounding_corners.
         include("haghpanah2013/front_time.jl")
+        # The plant interface, stage 1 (PI1-PI21, PI39, PI40). plant/fixtures.jl builds the N = 10
+        # models and runs once and reuses the haghpanah2013 fixtures and restart helpers.
+        include("plant/state.jl")
+        include("plant/segments.jl")
+        include("plant/ledger.jl")
+        include("plant/inventory.jl")
     end
 end
 
