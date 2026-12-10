@@ -30,6 +30,14 @@ const CSS_HEADER = [
     "phase", "index", "cycle", "cycle_change", "ministeps", "report_steps", "converged", "iterations", "frozen", "fallback",
 ]
 
+"""
+    CSS_RESULT_FILES -> Vector{String}
+
+The outputs compared byte for byte with a kept run (`[convergence_log] kept_run`,
+`write_identity`): every output that does not record time.
+"""
+const CSS_RESULT_FILES = ["performance.csv", "css.csv", "step_end_profiles.csv", "bed_end_flows.csv"]
+
 # The entries of [numerics] and [css] (X1 plan W2); any other is refused.
 const NUMERICS_ENTRIES = ("ncells", "max_dt", "first_dt", "keep_step_pattern", "nonlinear_tolerance")
 const CSS_ENTRIES = (
@@ -264,14 +272,28 @@ plan W5) for the last cycle written to `performance.csv`, cycle 2C or, after a f
 its last cycle (M26 (a)), and the `steady` row of `css.csv` last.
 `solver_options` are passed on to every Mocca call; `main` passes none, so that every
 solver option not in the config stays at the package default (X1 plan, default 3), and
-EB20 uses it to force cuts. Return `(; result, frozen, fallback)`: Mocca's
+EB20 uses it to force cuts. With a convergence `log` (`start_convergence_log`), the
+confirmation cycles on Newton's own steps (cycles 1 to C) are recorded by
+`residual_hook` and appended to the residual files (window `:estimates`, X1 addendum plan
+W2, question 3 (a′)); window `:full` adds the confirmation cycles on the scheduled steps,
+the fallback cycles, and `Mocca.cyclic_steady_state` itself as cycle 0: one sink for all
+of its internal simulations (hand-over cycles, Newton's cycle map, and its coarse-grid
+copies), so cycle 0's ministeps are numbered and timed cumulatively across them and its
+summary rows pool both grids. Return `(; result, frozen, fallback)`: Mocca's
 `ProcessResult`, whether the steps were frozen, and the fallback's outcome.
 """
 function newton_route(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters,
-        settings::NamedTuple; solver_options::NamedTuple = NamedTuple(),
+        settings::NamedTuple; solver_options::NamedTuple = NamedTuple(), log::Union{Nothing, NamedTuple} = nothing,
     )
     (; ncells, nonlinear_tolerance, css) = settings
+    # Each call gets its own sink; without a log the options are passed as they are.
+    sink = NamedTuple[]
+    logged = (record::Bool) -> begin
+        empty!(sink)
+        (log === nothing || !record) ? solver_options : merge(solver_options, (; post_ministep_hook = residual_hook(sink)))
+    end
+    full = log !== nothing && log.settings.window == :full
     C = css.confirm_cycles
     forces, dt = Mocca.cycle_schedule(process)
     report_steps = length(dt)
@@ -281,10 +303,12 @@ function newton_route(
     create_output(run, "timing.csv", csv_header(TIMING_HEADER))
     create_output(run, "bed_end_flows.csv", csv_header(["cycle"; BED_END_FLOWS_HEADER]))
 
+    options = logged(full)
     timed = @timed Mocca.cyclic_steady_state(
         process; css.method, css.tol, css.handover, css.krylov, css.coarse_cells, css.max_cycles, css.warm_start,
-        progress = false, nonlinear_tolerance, solver_options...,
+        progress = false, nonlinear_tolerance, options...,
     )
+    full && append_convergence_log(run, log, 0, sink; iterations = true)
     result = timed.value
     ministeps = length(result.timesteps)
     frozen = frozen_steps(result.timesteps, dt)
@@ -299,24 +323,28 @@ function newton_route(
     step_forces = ministep_forces(forces, report_step_index(result.timesteps, dt))
     state = Mocca.restart_state(process.model, result.state0)
     for k in 1:C
+        options = logged(true)
         cycle = @timed simulate_steps(
             process, state, result.timesteps, step_forces;
-            nonlinear_tolerance = css.confirm_nonlinear_tolerance, solver_options,
+            nonlinear_tolerance = css.confirm_nonlinear_tolerance, solver_options = options,
         )
         state = record_cycle(
             run, process, p, ncells, "confirm_newton_steps", k, k, state, cycle, ministeps; profiles = true,
         ).state_end
+        log === nothing || append_convergence_log(run, log, k, sink; iterations = true)
     end
     # The confirmation on the scheduled steps.
     state = Mocca.restart_state(process.model, result.state0)
     final = nothing
     for k in 1:C
+        options = logged(full)
         cycle = @timed Mocca.simulate(
-            process; state0 = state, nonlinear_tolerance = css.confirm_nonlinear_tolerance, solver_options...,
+            process; state0 = state, nonlinear_tolerance = css.confirm_nonlinear_tolerance, options...,
         )
         state = record_cycle(
             run, process, p, ncells, "confirm_scheduled", k, C + k, state, cycle, report_steps; profiles = true,
         ).state_end
+        full && append_convergence_log(run, log, C + k, sink; iterations = true)
         final = (; cycle = C + k, steps = cycle.value)
     end
     # Question 14 (b): from the steady state, plain cycles on the scheduled steps.
@@ -325,10 +353,12 @@ function newton_route(
         fallback = "cap"
         state = Mocca.restart_state(process.model, result.state0)
         for k in 1:css.fallback_max_cycles
-            cycle = @timed Mocca.simulate(process; state0 = state, nonlinear_tolerance, solver_options...)
+            options = logged(full)
+            cycle = @timed Mocca.simulate(process; state0 = state, nonlinear_tolerance, options...)
             recorded = record_cycle(
                 run, process, p, ncells, "fallback", k, 2C + k, state, cycle, report_steps; profiles = false,
             )
+            full && append_convergence_log(run, log, 2C + k, sink; iterations = true)
             state, final = recorded.state_end, (; cycle = 2C + k, steps = cycle.value)
             if recorded.change < css.tol
                 fallback = "converged"
@@ -351,8 +381,9 @@ end
 
 Run the Newton route (`newton_route`) of the cycle set by the config at `config_path`
 (`seed`; `[case]`; `[numerics]` and `[css]`, checked by `css_cycle_settings`;
-`[execution]` `julia_threads`, `blas_threads`; `[departures]`) in a new run directory and
-return it. `load_timing.toml` holds the times at which the script started, had loaded
+`[execution]` `julia_threads`, `blas_threads`; `[departures]`; optionally
+`[convergence_log]`, `convergence_log_settings`) in a new run directory and return it.
+`load_timing.toml` holds the times at which the script started, had loaded
 its packages and had built the process.
 
 The config is checked, the thread settings applied (`apply_execution`) and the process
@@ -364,6 +395,8 @@ incomplete.
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
     settings = css_cycle_settings(config)
+    log_settings = convergence_log_settings(config)
+    kept = kept_run_directory(log_settings)
     (; ncells, max_dt, first_dt, keep_step_pattern) = settings
     p, departures = apply_departures(case_parameters(config), config_departures(config))
     apply_execution(config)
@@ -373,7 +406,10 @@ function main(config_path::AbstractString)
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.
     run = start_run("css_cycle", config_path; departures)
     write_load_timing(run, SCRIPT_START, LOADED, built)
-    newton_route(run, process, p, settings)
+    log = log_settings === nothing ? nothing : start_convergence_log(run, log_settings, "cycle")
+    newton_route(run, process, p, settings; log)
+    log === nothing || finish_convergence_log(run, log)
+    write_identity(run, kept, CSS_RESULT_FILES)
     finish_run(run)
     return run.directory
 end

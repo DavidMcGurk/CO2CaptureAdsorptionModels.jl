@@ -25,6 +25,14 @@ there is none).
 const CYCLE_CSS_HEADER = ["cycle", "cycle_change", "d001_cycle"]
 
 """
+    CYCLE_RESULT_FILES -> Vector{String}
+
+The outputs compared byte for byte with a kept run (`[convergence_log] kept_run`,
+`write_identity`): every output that does not record time.
+"""
+const CYCLE_RESULT_FILES = ["performance.csv", "css.csv", "step_end_profiles.csv", "bed_end_flows.csv"]
+
+"""
     plain_cycles(run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, state0::AbstractDict; ncells::Integer, cycles::Integer, profile_every::Integer, nonlinear_tolerance::Real) -> Nothing
 
 Run `cycles` cycles of `process`, built from `p` with `ncells` cells, one at a time from
@@ -37,10 +45,16 @@ appended, and its rows of `step_end_profiles.csv` and of `bed_end_flows.csv`
 (`bed_end_rows`, X1 plan W3, W5) if the cycle number is a multiple of `profile_every`,
 the last cycle or the D001 CSS cycle, which is written in the cycle that reaches it (X1
 plan, M3, default 15). `main` passes `Mocca.initial_state(process)`.
+
+With a convergence `log` (`start_convergence_log`), each cycle's ministeps are recorded by
+`residual_hook`, and those of the last cycle and of the D001 cycle (window `:estimates`)
+or of every cycle (`:full`) are appended to the residual files (X1 addendum plan W2,
+question 3).
 """
 function plain_cycles(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, state0::AbstractDict;
         ncells::Integer, cycles::Integer, profile_every::Integer, nonlinear_tolerance::Real,
+        log::Union{Nothing, NamedTuple} = nothing,
     )
     report_steps = length(Mocca.cycle_schedule(process)[2])
     create_output(run, "performance.csv", csv_header(["cycle"; PERFORMANCE_HEADER]))
@@ -52,7 +66,9 @@ function plain_cycles(
     errors = Float64[]
     for cycle in 1:cycles
         # One cycle at a time, so that only the last cycle's states are held (plan A2b).
-        timed = @timed Mocca.simulate(process; state0, nonlinear_tolerance)
+        sink = NamedTuple[]
+        hook = log === nothing ? (;) : (; post_ministep_hook = residual_hook(sink))
+        timed = @timed Mocca.simulate(process; state0, nonlinear_tolerance, hook...)
         result = timed.value
         performance = cycle_performance(result, process, p, ncells)
         append_output(run, "performance.csv", csv_rows(AbstractVector[[cycle], ([value] for value in performance)...]))
@@ -73,6 +89,10 @@ function plain_cycles(
             append_output(run, "bed_end_flows.csv", bed_end_rows(cycle, result, process, p))
         end
         append_output(run, "timing.csv", timing_row(cycle, timed, length(result.timesteps), report_steps))
+        # The window of question 3 (a): the last cycle and the D001 cycle, known once reached.
+        if log !== nothing && (log.settings.window == :full || cycle == cycles || cycle == d001_cycle)
+            append_convergence_log(run, log, cycle, sink; iterations = true)
+        end
         state0 = state_end
     end
     return nothing
@@ -84,7 +104,8 @@ end
 Run the cycle set by the config at `config_path` (`seed`; `[case]`; `[numerics]`
 `ncells`, `cycles`, and the solver settings `max_dt`, `first_dt` in s,
 `keep_step_pattern`, `nonlinear_tolerance`; `[outputs]` `profile_every`; `[execution]`
-`julia_threads`, `blas_threads`; `[departures]`) from the initial bed in a new run
+`julia_threads`, `blas_threads`; `[departures]`; optionally `[convergence_log]`,
+`convergence_log_settings`) from the initial bed in a new run
 directory (`plain_cycles`) and return it; the CSV files carry a `cycle` (or `index`)
 column. `load_timing.toml` holds the times at which the script started, had loaded its
 packages and had built the process.
@@ -102,6 +123,8 @@ function main(config_path::AbstractString)
     cycles = positive_integer(numerics, "cycles")
     (; max_dt, first_dt, keep_step_pattern, nonlinear_tolerance) = solver_settings(numerics)
     profile_every = positive_integer(config_table(config, "outputs"), "profile_every"; table_name = "outputs")
+    log_settings = convergence_log_settings(config)
+    kept = kept_run_directory(log_settings)
     p, departures = apply_departures(case_parameters(config), config_departures(config))
     apply_execution(config)
     process = cycle_process(p; ncells, max_dt, first_dt, keep_step_pattern)
@@ -110,7 +133,10 @@ function main(config_path::AbstractString)
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.
     run = start_run("cycle", config_path; departures)
     write_load_timing(run, SCRIPT_START, LOADED, built)
-    plain_cycles(run, process, p, Mocca.initial_state(process); ncells, cycles, profile_every, nonlinear_tolerance)
+    log = log_settings === nothing ? nothing : start_convergence_log(run, log_settings, "cycle")
+    plain_cycles(run, process, p, Mocca.initial_state(process); ncells, cycles, profile_every, nonlinear_tolerance, log)
+    log === nothing || finish_convergence_log(run, log)
+    write_identity(run, kept, CYCLE_RESULT_FILES)
     finish_run(run)
     return run.directory
 end

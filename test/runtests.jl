@@ -75,6 +75,7 @@ if TIER in ("fast", "all")
         include("haghpanah2013/restart.jl")
         include("haghpanah2013/chunks.jl")
         include("haghpanah2013/profiling.jl")
+        include("haghpanah2013/convergence_log.jl")
         # X2d, the productivity basis (M5); uses the smoke-run helpers of smoke.jl.
         include("haghpanah2013/productivity_basis.jl")
         # X2b, the steady-state exit velocity and the Darcy group (H3); uses the smoke-run
