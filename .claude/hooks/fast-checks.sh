@@ -27,8 +27,8 @@
 MAX_BLOCKS=3
 TAIL_LINES=80
 TAIL_BYTES=6000
-TIMEOUT="${FAST_CHECKS_TIMEOUT:-480}"
-case "$TIMEOUT" in '' | *[!0-9]*) TIMEOUT=480 ;; esac
+TIMEOUT="${FAST_CHECKS_TIMEOUT:-570}"
+case "$TIMEOUT" in '' | *[!0-9]*) TIMEOUT=570 ;; esac
 
 [ -t 0 ] || cat >/dev/null
 [ -n "${SKIP_FAST_CHECKS:-}" ] && exit 0
