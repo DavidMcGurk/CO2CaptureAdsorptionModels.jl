@@ -49,6 +49,8 @@ if TIER in ("fast", "all")
         include("launcher.jl")
         include("throughput_report.jl")
         include("reference_loader.jl")
+        # X1 refinement analysis (W7): src/refinement.jl on synthetic sequences and Celik Table 1.
+        include("refinement.jl")
         # X1: the generated run and batch configs (EB22).
         include("x1_configs.jl")
         # The haghpanah2013 case (A2). fixtures.jl builds and simulates one breakthrough and
