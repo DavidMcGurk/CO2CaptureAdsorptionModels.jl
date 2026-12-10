@@ -60,6 +60,14 @@ end
 Base.showerror(io::IO, e::IncompleteChunk) = print(io, "IncompleteChunk: ", e.message)
 
 """
+    BREAKTHROUGH_RESULT_FILES -> Vector{String}
+
+The outputs compared byte for byte with a kept run (`[convergence_log] kept_run`,
+`write_identity`): every output that does not record time.
+"""
+const BREAKTHROUGH_RESULT_FILES = ["exit.csv", "final_profiles.csv"]
+
+"""
     simulate_chunks(process::Mocca.Process, chunk_duration::Real, on_chunk::Function; nonlinear_tolerance::Real, simulate::Function = Mocca.simulate_process) -> Int
 
 Simulate `process` over its schedule `Mocca.cycle_schedule(process)` in chunks cut by
@@ -79,20 +87,24 @@ incomplete chunk throws `IncompleteChunk`, naming both sums in s, before
 `on_chunk(chunk)` is called with a NamedTuple of `index`, `report_steps` (its report-step
 lengths, s), `states` and `timesteps` (the simulator's states and step lengths, s, of the
 chunk only) and `timed` (the `@timed` result of the call). Only the current chunk's
-states are held.
+states are held. With a `sink`, it is emptied before each chunk and receives the chunk's
+ministeps through `residual_hook` (X1 addendum plan W2), for `on_chunk` to read.
 """
 function simulate_chunks(
         process::Mocca.Process, chunk_duration::Real, on_chunk::Function;
         nonlinear_tolerance::Real, simulate::Function = Mocca.simulate_process,
+        sink::Union{Nothing, AbstractVector} = nothing,
     )
     forces, dt = Mocca.cycle_schedule(process)
     ranges = chunk_ranges(dt, chunk_duration)
     state0 = Mocca.initial_state(process)
     for (index, range) in enumerate(ranges)
         report_steps = dt[range]
+        sink === nothing || empty!(sink)
+        hook = sink === nothing ? (;) : (; post_ministep_hook = residual_hook(sink))
         timed = @timed simulate(
             state0, process.model, report_steps, process.parameters, forces[range];
-            output_substates = true, info_level = -1, nonlinear_tolerance,
+            output_substates = true, info_level = -1, nonlinear_tolerance, hook...,
         )
         states, timesteps = timed.value
         (!isempty(timesteps) && isapprox(sum(timesteps), sum(report_steps))) || throw(
@@ -112,7 +124,8 @@ end
 Run the breakthrough set by the config at `config_path` (`seed`; `[case]`; `[numerics]`
 `ncells`, `duration` and `chunk_duration` in s, and the solver settings `max_dt`,
 `first_dt` in s, `keep_step_pattern`, `nonlinear_tolerance`; `[execution]`
-`julia_threads`, `blas_threads`; `[departures]`) in a new run directory and return it.
+`julia_threads`, `blas_threads`; `[departures]`; optionally `[convergence_log]`,
+`convergence_log_settings`) in a new run directory and return it.
 The run goes in chunks of `chunk_duration` (`simulate_chunks`; `chunk_duration =
 duration` gives one chunk). After each chunk its rows of `exit.csv` and of `timing.csv`
 are appended; at the end `final_profiles.csv` is written. `load_timing.toml` holds the
@@ -130,6 +143,8 @@ function main(config_path::AbstractString)
     duration = positive_real(numerics, "duration", "s")
     chunk_duration = positive_real(numerics, "chunk_duration", "s")
     (; max_dt, first_dt, keep_step_pattern, nonlinear_tolerance) = solver_settings(numerics)
+    log_settings = convergence_log_settings(config)
+    kept = kept_run_directory(log_settings)
     p, departures = apply_departures(case_parameters(config), config_departures(config))
     apply_execution(config)
     process = breakthrough_process(p; ncells, duration, max_dt, first_dt, keep_step_pattern)
@@ -143,6 +158,8 @@ function main(config_path::AbstractString)
     # The exit times continue from one chunk to the next, as cumulative sums of the steps.
     t_end = Ref(0.0)
     final_bed = Ref{Any}(nothing)
+    log = log_settings === nothing ? nothing : start_convergence_log(run, log_settings, "chunk")
+    sink = log === nothing ? nothing : NamedTuple[]
     function append_chunk(chunk::NamedTuple)
         result = SimulatedSteps(chunk.states, chunk.timesteps)
         columns = exit_columns(result, process, p; t_start = t_end[])
@@ -151,10 +168,14 @@ function main(config_path::AbstractString)
         append_output(run, "timing.csv", timing_row(chunk.index, chunk.timed, ministeps, report_steps))
         t_end[] = last(first(columns))
         final_bed[] = chunk.states[end][BED]
+        # Every chunk; per iteration only for window "full" or a rejected ministep (question 4).
+        log === nothing || append_convergence_log(run, log, chunk.index, sink; iterations = log.settings.window == :full)
         return nothing
     end
-    simulate_chunks(process, chunk_duration, append_chunk; nonlinear_tolerance)
+    simulate_chunks(process, chunk_duration, append_chunk; nonlinear_tolerance, sink)
     write_output(run, "final_profiles.csv", csv_text(PROFILE_HEADER, profile_columns(final_bed[])))
+    log === nothing || finish_convergence_log(run, log)
+    write_identity(run, kept, BREAKTHROUGH_RESULT_FILES)
     finish_run(run)
     return run.directory
 end

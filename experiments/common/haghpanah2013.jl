@@ -16,6 +16,7 @@ const CCAM = CO2CaptureAdsorptionModels
 
 # Base.include: the scripts are included into a bare Module() by the tests, which has no `include`.
 Base.include(@__MODULE__, joinpath(@__DIR__, "execution.jl"))
+Base.include(@__MODULE__, joinpath(@__DIR__, "convergence_log.jl"))
 
 """
     case_parameters(config::AbstractDict) -> Haghpanah2013Parameters
