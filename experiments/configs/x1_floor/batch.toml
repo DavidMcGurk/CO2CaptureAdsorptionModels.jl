@@ -1,0 +1,13 @@
+# The 1e-8 plain run at N = 30, 1/8 s alone (W8b question 5), for running it ahead of the
+# residual-record batch, which also lists it.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_floor/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1_floor/x1_c30_plain_n30_dt8_tol1e-8.toml"
+    replicates = 1
+    script = "experiments/cycle.jl"
