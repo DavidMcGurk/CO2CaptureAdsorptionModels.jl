@@ -6,10 +6,14 @@
 # from its finest level (labelled "not an error estimate"), Pe/(2N) and Pe_h/(2N), the step measures
 # and restart times of each level, the cuts and frozen steps, the D001 offsets, Newton
 # against plain cycling, the raw parts of the noise floor, each tolerance of a tolerance
-# set against the tightest (question 5 (c)), and the plant check of question 11. It
-# needs no method spec: no order, limit or error estimate is computed
-# (that is W8b). The reference file and the observable map are only read; nothing is
-# simulated, though the processes are built to read their schedules.
+# set against the tightest (question 5 (c)), and the plant check of question 11 (W8a);
+# and the refinement analysis (W8b; docs/plans/haghpanah2013-reproduction-x1-refinement.md)
+# from src/refinement.jl: observed orders, limits and errors per sequence, the
+# two-variable error at every pair of a combination, the corners, the distance of the
+# plain runs from the cyclic steady state, the iteration-error check, the bed-end
+# summaries and the comparison of replaced runs. The reference file and the observable map
+# are only read; nothing is simulated, though the processes are built to read their
+# schedules.
 #
 #     julia --project experiments/x1_report.jl experiments/configs/x1_report.toml
 # Base.include: the tests include this script into a bare Module(), which has no `include`.
@@ -170,10 +174,14 @@ const UNVERIFIED_NOTE = "discarded: step patterns not verified (a cycle read was
 # The entries of an x1_report config; any other is refused.
 const REPORT_ENTRIES = (
     "seed", "execution", "inputs", "sequences", "fixed_n", "corners", "newton_plain", "tolerance_sets", "noise_floor",
-    "peclet", "plant",
+    "peclet", "plant", "refinement", "combined", "bed_end", "bed_end_sequences", "replaced_runs",
 )
 const INPUTS_ENTRIES = ("observable_map", "reference_file")
-const SEQUENCE_ENTRIES = ("name", "variable", "runs")
+const SEQUENCE_ENTRIES = ("name", "variable", "runs", "noise_set")
+const REFINEMENT_ENTRIES = ("formal_order", "flag_factor")
+const COMBINED_ENTRIES = ("name", "space", "time")
+const BED_END_ENTRIES = ("runs",)
+const REPLACED_ENTRIES = ("name", "old", "new")
 const FIXED_N_ENTRIES = ("name", "runs")
 const CORNER_ENTRIES = ("name", "label", "run", "finest")
 const PAIR_ENTRIES = ("name", "newton", "plain")
@@ -372,7 +380,8 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
     isfile(inputs.observable_map) || throw(ArgumentError("[inputs] observable_map: no file $(repr(inputs.observable_map))"))
     parsed_map = TOML.parsefile(inputs.observable_map)
     reference = Dict(entry.id => entry for entry in load_reference(inputs.reference_file))
-    map = [
+    # NamedTuple[...]: a map without front widths would otherwise concatenate to Vector{Any}.
+    map = NamedTuple[
         [observable_row(row, reference) for row in get(parsed_map, "observables", Any[])];
         [front_width_row(row, reference) for row in get(parsed_map, "front_widths", Any[])]
     ]
@@ -383,7 +392,15 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
         variable = text_entry(table, "variable", "sequences")
         variable in ("ncells", "max_dt") ||
             throw(ArgumentError("[sequences] variable must be \"ncells\" or \"max_dt\", got $(repr(variable))"))
-        (; name = table["name"], variable, runs = run_id_list(table, "runs", "sequences"))
+        noise_set = haskey(table, "noise_set") ? text_entry(table, "noise_set", "sequences") : nothing
+        (; name = table["name"], variable, runs = run_id_list(table, "runs", "sequences"), noise_set)
+    end
+    bed_end_sequences = map_tables(config, "bed_end_sequences", SEQUENCE_ENTRIES) do table
+        variable = text_entry(table, "variable", "bed_end_sequences")
+        variable in ("ncells", "max_dt") ||
+            throw(ArgumentError("[bed_end_sequences] variable must be \"ncells\" or \"max_dt\", got $(repr(variable))"))
+        noise_set = haskey(table, "noise_set") ? text_entry(table, "noise_set", "bed_end_sequences") : nothing
+        (; name = table["name"], variable, runs = run_id_list(table, "runs", "bed_end_sequences"), noise_set)
     end
     fixed_n = map_tables(config, "fixed_n", FIXED_N_ENTRIES) do table
         (; name = table["name"], runs = run_id_list(table, "runs", "fixed_n"))
@@ -415,7 +432,66 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
     last_cycles = positive_integer(noise_floor, "last_cycles"; table_name = "noise_floor")
     peclet = peclet_settings(config_table(config, "peclet"))
     plant = haskey(config, "plant") ? plant_settings(config_table(config, "plant"), map) : nothing
-    return (; inputs, map, reference, sequences, fixed_n, corners, pairs, tolerance_sets, last_cycles, peclet, plant)
+    refinement = if haskey(config, "refinement")
+        table = config_table(config, "refinement")
+        check_known_entries(table, REFINEMENT_ENTRIES; table_name = "refinement")
+        (;
+            formal_order = positive_real(table, "formal_order", "1"; table_name = "refinement"),
+            flag_factor = positive_real(table, "flag_factor", "1"; table_name = "refinement"),
+        )
+    else
+        nothing
+    end
+    combined = map_tables(config, "combined", COMBINED_ENTRIES) do table
+        (; name = table["name"], space = text_entry(table, "space", "combined"), time = text_entry(table, "time", "combined"))
+    end
+    bed_end = if haskey(config, "bed_end")
+        table = config_table(config, "bed_end")
+        check_known_entries(table, BED_END_ENTRIES; table_name = "bed_end")
+        run_id_list(table, "runs", "bed_end")
+    else
+        String[]
+    end
+    replaced = map_tables(config, "replaced_runs", REPLACED_ENTRIES) do table
+        old, new = run_id_list(table, "old", "replaced_runs"), run_id_list(table, "new", "replaced_runs")
+        length(old) == length(new) ||
+            throw(ArgumentError("[replaced_runs] $(table["name"]): $(length(old)) old runs but $(length(new)) new ones"))
+        (; name = table["name"], old, new)
+    end
+    settings = (;
+        inputs, map, reference, sequences, fixed_n, corners, pairs, tolerance_sets, last_cycles, peclet, plant,
+        refinement, combined, bed_end, bed_end_sequences, replaced,
+    )
+    check_refinement_names(settings)
+    return settings
+end
+
+"""
+    check_refinement_names(settings::NamedTuple) -> Nothing
+
+An `ArgumentError` naming it for a `noise_set` that names no `[[tolerance_sets]]` entry,
+or a `[[combined]]` entry whose `space` is not an N sequence or whose `time` is not a
+`max_dt` sequence of `[[sequences]]`. W8b tables need `[refinement]`: a `noise_set`,
+`[[combined]]` or `[[bed_end_sequences]]` without it is refused.
+"""
+function check_refinement_names(settings::NamedTuple)
+    sets = Set(set.name for set in settings.tolerance_sets)
+    for sequence in [settings.sequences; settings.bed_end_sequences]
+        (sequence.noise_set === nothing || sequence.noise_set in sets) ||
+            throw(ArgumentError("sequence $(sequence.name): noise_set $(repr(sequence.noise_set)) names no [[tolerance_sets]] entry"))
+    end
+    variables = Dict(sequence.name => sequence.variable for sequence in settings.sequences)
+    for c in settings.combined
+        get(variables, c.space, nothing) == "ncells" ||
+            throw(ArgumentError("combined $(c.name): space $(repr(c.space)) is not an N sequence of [[sequences]]"))
+        get(variables, c.time, nothing) == "max_dt" ||
+            throw(ArgumentError("combined $(c.name): time $(repr(c.time)) is not a max_dt sequence of [[sequences]]"))
+    end
+    used = any(sequence -> sequence.noise_set !== nothing, settings.sequences) || !isempty(settings.combined) ||
+        !isempty(settings.bed_end_sequences)
+    (used && settings.refinement === nothing) &&
+        throw(ArgumentError("noise_set, [[combined]] and [[bed_end_sequences]] need a [refinement] table"))
+    return nothing
 end
 
 """
@@ -462,7 +538,8 @@ end
     listed_runs(settings::NamedTuple) -> Vector{String}
 
 Every run ID the settings name, once each, in the order of first mention: sequences,
-fixed-N lists, corners, pairs, tolerance sets, plant.
+fixed-N lists, corners, pairs, tolerance sets, plant, bed-end runs and sequences, and the
+new runs of `[[replaced_runs]]` (the old ones are only compared, `replaced_rows`).
 """
 function listed_runs(settings::NamedTuple)
     ids = String[]
@@ -472,6 +549,9 @@ function listed_runs(settings::NamedTuple)
     foreach(pair -> append!(ids, [pair.newton, pair.plain]), settings.pairs)
     foreach(set -> append!(ids, set.runs), settings.tolerance_sets)
     settings.plant === nothing || append!(ids, [settings.plant.runs; settings.plant.finest])
+    append!(ids, settings.bed_end)
+    foreach(sequence -> append!(ids, sequence.runs), settings.bed_end_sequences)
+    foreach(replaced -> append!(ids, replaced.new), settings.replaced)
     return unique(filter(!isempty, ids))
 end
 
@@ -529,7 +609,7 @@ the solver settings, `route`, the settings of its script that change the values 
 (a breakthrough's `duration` and `chunk_duration` in s; a plain run's `cycles`; the
 `[css]` entries of a Newton run other than `tol` and the confirmation cycles' settings),
 `css_tol` (a Newton run's `[css]` tol, 1, else `nothing`), `timing` (index, ministeps,
-report steps), and by script: the exit history and `duration`, `chunk_duration` (s); the
+report steps), `measures` (the cache of `level_measure`), and by script: the exit history and `duration`, `chunk_duration` (s); the
 performance and step-end profile tables, with the `css.csv` columns, `last_cycle` and the
 D001 cycle `d001_cycle` (or `nothing`) of a plain run; and the `css.csv` rows of a Newton
 run with `newton`, its steady row's outcome (`converged`, `iterations`, `last_change`, the
@@ -560,6 +640,8 @@ function load_run(root::AbstractString, id::AbstractString)
     run = (;
         id, script, p, point = point_label(config, departures), case_point = point_label(config, []),
         ncells = positive_integer(numerics, "ncells"), solver_settings(numerics)..., route, css_tol, timing,
+        # Filled by level_measure on first use (W8b).
+        measures = Dict{String, NamedTuple}(),
     )
     if script == "breakthrough"
         exit = Dict(name => parse.(Float64, values) for (name, values) in csv_columns(joinpath(directory, "exit.csv")))
@@ -577,7 +659,7 @@ function load_run(root::AbstractString, id::AbstractString)
             throw(ArgumentError("run $(repr(id)) has no performance row of its last cycle, $last_cycle"))
         d001 = d001_performance(performance)
         css = csv_columns(joinpath(directory, "css.csv"))
-        return (; run..., css, last_cycle, d001_cycle = d001 === nothing ? nothing : d001.cycle)
+        return (; run..., css, last_cycle, d001_cycle = d001 === nothing ? nothing : d001.cycle, bed_end = load_bed_end(directory))
     end
     css = csv_columns(joinpath(directory, "css.csv"))
     steady = findall(==("steady"), css["phase"])
@@ -597,7 +679,18 @@ function load_run(root::AbstractString, id::AbstractString)
         read_cycle = parse(Int, css["cycle"][read_row]), ministeps = parse(Int, css["ministeps"][read_row]),
         report_steps = parse(Int, css["report_steps"][k]),
     )
-    return (; run..., css, newton)
+    return (; run..., css, newton, bed_end = load_bed_end(directory))
+end
+
+"""
+    load_bed_end(directory::AbstractString) -> Union{Nothing, Dict{String, Vector{String}}}
+
+The columns of the run's `bed_end_flows.csv` (X1 plan W5), as text, or `nothing` for a run
+made before merge B, which has none.
+"""
+function load_bed_end(directory::AbstractString)
+    path = joinpath(directory, "bed_end_flows.csv")
+    return isfile(path) ? csv_columns(path) : nothing
 end
 
 """
@@ -1335,6 +1428,1011 @@ function plant_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDi
     return rows
 end
 
+# ---- W8b: the refinement analysis (src/refinement.jl) ------------------------------
+
+"""
+    REFINEMENT_HEADER -> Vector{String}
+
+Columns of `refinement.csv` (W8b): per sequence and observable, the levels used, finest
+first (N, or `max_dt` in s), their measures h (L/N in m, or the step measure τ in s,
+D013), the lower end of each level's τ interval and whether the level was cut (W7
+question 5), the values, and `classify_sequence`'s class, s, orders, order used, cap,
+limit, errors at every level (D015) and GCI; the solver noise floor used under celik2008
+U1, the tolerance set it comes from, the run it was measured at and whether it is
+borrowed (D016), with the flag of W7 question 3 for a borrowed floor; `p_fine_tau_min`
+and `p_fine_tau_max`, the bracket of the fine order over every combination of the cut
+levels at either end of their τ interval, and `class_tau_bracket`, the classes reached
+over those combinations where they differ from `class`; at the finest
+level, the local slope of a point entry (M12), its distance to the nearest exit front in
+front widths and the near-front flag (M34: diagnostics only, they change no class); and
+a note. Lists are space-separated.
+"""
+const REFINEMENT_HEADER = [
+    "sequence", "variable", "id", "unit", "levels", "h", "h_lower", "cut", "values", "class", "s", "p_fine", "p_coarse",
+    "p_used", "capped", "phi_o", "e_d", "gci", "e_ext", "noise", "noise_set", "noise_run", "borrowed",
+    "near_noise_floor", "p_fine_tau_min", "p_fine_tau_max", "class_tau_bracket", "slope", "front_distance",
+    "near_front", "note",
+]
+
+"""
+    TARGETS_HEADER -> Vector{String}
+
+Columns of `targets.csv` (W8b; X1 plan Secs. 2.4, 2.5, 2.7; W8b questions 1-4): per
+combination of an N sequence and a `max_dt` sequence sharing their finest point,
+reference entry, route and pair (N, `max_dt`) of their levels: the route (`newton`,
+`plain` or `breakthrough`; an entry read at the D001 cycle on a Newton combination has a
+`newton` row and a `plain` row), the run at that pair if any, whether the pair lies
+outside either fine triple (D015), the space and time errors of eca2019 Eq. (4) at the
+pair (`pair_error`), their signed sum and the bar of their magnitudes, the iterative
+errors (the solver part; on the plain route the distance to the cyclic steady state and
+its source), the D001 offset and |δ_iter| at the last plain cycle on the `plain` row of
+an entry read at the D001 cycle, the total bar (`target_bar`), the parts not measured
+(the bar is then a lower bound), whether it is at most atol/3 (`incomplete` where a part
+is missing), the entry's smallest pair meeting atol/3 or its miss over the complete bars
+(`one_third_check`, pairs ordered by N/max_dt, then N), and the corner run at that pair
+with its value and its residual against the prediction. A fixed-N entry has rows at its N
+from the time sequence at its N, or borrowed from the nearest of BT200, C30 and CT
+(`fixed_n_time_source`), with no space error. Every error in the entry's unit.
+"""
+const TARGETS_HEADER = [
+    "combined", "route", "id", "unit", "class", "atol", "ncells", "max_dt_s", "run", "outside_fine_triples", "e_space",
+    "e_time", "e_d", "bar_discretisation", "e_it_solver", "e_it_css", "e_it_css_source", "d001_offset",
+    "delta_iter_last", "bar", "missing_parts", "within_atol_over_3", "smallest_pair", "smallest_pair_met", "corner_run", "corner_value",
+    "corner_residual", "note",
+]
+
+"""
+    CORNERS_HEADER -> Vector{String}
+
+Columns of `corners.csv` (W8b; X1 plan Sec. 2.5): per `[[corners]]` entry and
+observable, the combination whose shared run is the corner's finest run, the corner's N
+and `max_dt`, its measured value, the value predicted by eca2019 Eq. (4) (φ_o plus the
+signed error at the pair), the residual, the bar at the pair, whether the pair lies
+outside either fine triple, and a note. No threshold (default 13).
+"""
+const CORNERS_HEADER = [
+    "corner", "label", "run", "finest", "combined", "id", "ncells", "max_dt_s", "value", "predicted", "residual", "bar",
+    "outside_fine_triples", "note",
+]
+
+"""
+    CSS_DISTANCE_HEADER -> Vector{String}
+
+Columns of `css_distance.csv` (W8b; X1 plan M31; W7 question 4): per plain run and
+performance observable read at the last cycle, the ratios λ of the last `window` cycle
+changes, λ_ave with each capped at 2, ε_iter and |δ_iter| of celik2008 Eqs. (A1)-(A3) at
+the last cycle, and, where the run has a Newton twin (`[[newton_plain]]`), the twin and
+the route difference (Newton value minus the last plain cycle's), the measured distance.
+"""
+const CSS_DISTANCE_HEADER = [
+    "run", "id", "cycle", "window", "lambda", "lambda_ave", "epsilon_iter", "delta_iter", "newton_twin",
+    "route_difference", "note",
+]
+
+"""
+    ITERATIVE_ERROR_HEADER -> Vector{String}
+
+Columns of `iterative_error_check.csv` (W8b; celik2008 Sec. 8.1, U3): per resolved
+refinement row and iterative error (`solver`: the noise floor; `css_delta_iter`: |δ_iter|
+of Eq. (A3) at the finest plain run; `css_route_difference`: its route difference to a
+Newton twin, written with no verdict until the user decides, F7), |δ|/|φ_1| against
+e_ext^21/10.
+"""
+const ITERATIVE_ERROR_HEADER = ["sequence", "id", "part", "delta", "phi_1", "e_ext", "ratio", "limit", "passes", "note"]
+
+"""
+    BED_END_HEADER -> Vector{String}
+
+Columns of `bed_end.csv` (W8b; D008, D009): per run with `bed_end_flows.csv`, cycle, step
+and device: Mocca's and the paper's amounts of each component (mol), variant (b) minus the
+paper's (the part of D008 (b) that vanishes under refinement, M30), the backflow (mol)
+and purity and recovery with the backflow at the end cell's composition.
+"""
+const BED_END_HEADER = [
+    "run", "cycle", "step", "device", "n_CO2_mocca_mol", "n_CO2_paper_mol", "n_CO2_b_minus_paper_mol", "n_N2_mocca_mol",
+    "n_N2_paper_mol", "n_N2_b_minus_paper_mol", "n_backflow_mol", "purity_end_cell", "recovery_end_cell",
+]
+
+"""
+    REPLACED_HEADER -> Vector{String}
+
+Columns of `replaced_runs.csv` (W8b question 7): per `[[replaced_runs]]` entry, pair of
+old and new runs and file both hold (except the run's own records), whether the file is
+byte for byte the same.
+"""
+const REPLACED_HEADER = ["name", "old_run", "new_run", "file", "identical"]
+
+# Records of a run that differ between any two runs: never compared by replaced_rows.
+const RUN_RECORDS = ("provenance.toml", "timing.csv", "load_timing.toml")
+
+"""
+    join_list(values::AbstractVector) -> String
+
+The `values` as one space-separated CSV field (`field` for each).
+"""
+join_list(values::AbstractVector) = join([field(value) for value in values], " ")
+
+"""
+    level_measure(run::NamedTuple, variable::AbstractString) -> NamedTuple
+
+The measure of `run` as a level of a sequence in `variable`: for `ncells`, h = L/N (m),
+with `lower = h`; for `max_dt`, the step measure τ (s, D013, `step_measure`): over a
+breakthrough's actual steps, the time differences of `exit.csv` (one row per accepted
+step), with `lower = τ`; over a cycle's scheduled steps, with `lower` the lower end of
+`step_measure_bounds` for the extra ministeps of the cycle read (W7 question 5), and
+`cut`, whether there are any.
+"""
+function level_measure(run::NamedTuple, variable::AbstractString)
+    return get!(() -> compute_level_measure(run, variable), run.measures, variable)
+end
+
+"""
+    compute_level_measure(run::NamedTuple, variable::AbstractString) -> NamedTuple
+
+`level_measure` before it is kept in `run.measures`: building a process to read its
+schedule is slow, and the report asks for each run's measure many times.
+"""
+function compute_level_measure(run::NamedTuple, variable::AbstractString)
+    if variable == "ncells"
+        h = run.p.column.L / run.ncells
+        return (; h, lower = h, cut = false)
+    end
+    if run.script == "breakthrough"
+        t = run.exit["t_s"]
+        τ = step_measure(diff([zero(first(t)); t]))
+        return (; h = τ, lower = τ, cut = false)
+    end
+    dt = run_schedule(run)
+    index = run.script == "cycle" ? run.last_cycle : run.newton.read_cycle
+    ministeps, report_steps = timing_counts(run, index)
+    # A Newton run's steady cycle counts against the schedule, not its frozen steps.
+    k = max(0, ministeps - (run.script == "cycle" ? report_steps : length(dt)))
+    lower, upper = step_measure_bounds(dt, k, run.max_dt)
+    return (; h = upper, lower, cut = k > 0)
+end
+
+"""
+    solver_noise(settings::NamedTuple, runs::AbstractDict, getter::Function, sequence::NamedTuple, id::AbstractString; same_steps::Function = (run, tighter, id) -> true) -> NamedTuple
+
+The solver part of the noise floor of observable `id` for `sequence` (celik2008 U1; W8b
+question 5): from its `noise_set`, |f(T*) - f(next tighter tolerance)| of the set's run at
+the sequence's nonlinear tolerance, read by `getter(run, id)` (a usable value or
+`nothing`), where `same_steps(run, tighter, id)` says the two step patterns are the same
+(`step_patterns`, for map rows, as noise floor part (i) of W8a).
+`noise` is `nothing` with a note where it cannot be measured; `borrowed` when the set's run
+is not a level of the sequence (D016).
+"""
+function solver_noise(
+        settings::NamedTuple, runs::AbstractDict, getter::Function, sequence::NamedTuple, id::AbstractString;
+        same_steps::Function = (run, tighter, id) -> true,
+    )
+    none = (; noise = nothing, set = something(sequence.noise_set, ""), run = "", borrowed = nothing)
+    sequence.noise_set === nothing && return (; none..., note = "no noise_set: U1 not applied")
+    set = only(filter(s -> s.name == sequence.noise_set, settings.tolerance_sets))
+    members = tolerance_set_runs(set, runs)
+    tolerance = runs[last(sequence.runs)].nonlinear_tolerance
+    k = findfirst(run -> run.nonlinear_tolerance == tolerance, members)
+    (k === nothing || k == length(members)) &&
+        return (; none..., note = "noise set $(set.name) has no run at $tolerance with a tighter one: U1 not applied")
+    run, tighter = members[k], members[k + 1]
+    borrowed = !(run.id in sequence.runs)
+    a, b = getter(run, id), getter(tighter, id)
+    # `nothing` (excluded or missing) or `missing` (the row does not apply to the set's runs).
+    (a isa Real && b isa Real) ||
+        return (; none..., run = run.id, borrowed, note = "no noise floor for $id in set $(set.name): U1 not applied")
+    same_steps(run, tighter, id) ||
+        return (; none..., run = run.id, borrowed, note = "noise set $(set.name): step patterns not the same for $id ($(DISCARDED_NOTE)): U1 not applied")
+    return (; noise = abs(a - b), set = set.name, run = run.id, borrowed, note = "")
+end
+
+"""
+    refinement_result(sequence::NamedTuple, levels::AbstractVector{<:NamedTuple}, getter::Function, id::AbstractString, noise::NamedTuple, refinement::NamedTuple) -> Union{Nothing, NamedTuple}
+
+The refinement of observable `id` over the `levels` (runs, coarse to fine) of `sequence`:
+`nothing` if fewer than three levels have it (`getter(run, id)` returns `missing` where
+it does not apply); else the usable values from the finest level down, stopping at the
+first level without one, classified by `classify_sequence` when there are at least three
+(`class = :missing_values` otherwise), with the noise floor `noise.noise` (0 with a note
+where it is not measured), the measures of `level_measure`, the flag of W7 question 3
+for a borrowed floor (`near_noise_floor`, factor `refinement.flag_factor`), and the
+bracket of the fine order over every combination of the cut levels at either end of their
+τ interval (`bracket`: min, max and the classes reached where they differ), with a note
+for combinations whose measures do not increase from the finest level.
+"""
+function refinement_result(
+        sequence::NamedTuple, levels::AbstractVector{<:NamedTuple}, getter::Function, id::AbstractString,
+        noise::NamedTuple, refinement::NamedTuple,
+    )
+    present = [run for run in levels if getter(run, id) !== missing]
+    length(present) >= 3 || return nothing
+    used = NamedTuple[]
+    for run in reverse(present)
+        value = getter(run, id)
+        value === nothing && break
+        push!(used, run)
+    end
+    values = Float64[getter(run, id) for run in used]
+    unit = sequence.variable == "ncells" ? "m" : "s"
+    measures = [level_measure(run, sequence.variable) for run in used]
+    base = (; used, values, measures, noise)
+    length(used) >= 3 || return (; base..., result = nothing, class = :missing_values, bracket = nothing, near = nothing, note = "fewer than three usable levels from the finest")
+    floor = something(noise.noise, 0.0)
+    note = noise.noise === nothing ? noise.note : ""
+    h = [m.h for m in measures]
+    result = classify_sequence(h, values; noise = floor, formal_order = refinement.formal_order, h_unit = unit)
+    bracket = nothing
+    cut = findall(m -> m.cut, measures)
+    if !isempty(cut)
+        # W7 question 5, bracketed (open decision 21): every cut level at either end of its τ interval.
+        orders, classes, skipped = Float64[], Set{Symbol}(), 0
+        for ends in Iterators.product(fill((:lower, :upper), length(cut))...)
+            h_c = [m.h for m in measures]
+            for (k, e) in zip(cut, ends)
+                e === :lower && (h_c[k] = measures[k].lower)
+            end
+            if !issorted(h_c; lt = <=)
+                skipped += 1
+                continue
+            end
+            c = classify_sequence(h_c, values; noise = floor, formal_order = refinement.formal_order, h_unit = unit)
+            push!(classes, c.class)
+            c.p_fine === nothing || push!(orders, c.p_fine)
+        end
+        others = sort!([string(c) for c in classes if c != result.class])
+        bracket = (;
+            min = isempty(orders) ? nothing : minimum(orders), max = isempty(orders) ? nothing : maximum(orders),
+            classes = isempty(others) ? "" : join([string(result.class); others], "/"),
+        )
+        skipped > 0 && (note = join_notes(note, "$skipped combination(s) of the τ interval ends do not increase from the finest: left out of the bracket"))
+    end
+    near = noise.borrowed === true && noise.noise !== nothing ? near_noise_floor(values, noise.noise; factor = refinement.flag_factor) : nothing
+    return (; base..., result, class = result.class, bracket, near, note)
+end
+
+"""
+    refinement_row(sequence::NamedTuple, id::AbstractString, unit::AbstractString, r::NamedTuple; front::NamedTuple) -> Vector{Any}
+
+The `refinement.csv` row of a `refinement_result` `r` of observable `id` (in `unit`), with
+the slope and front distance of `front_position` at the finest level. With `guard` (an
+entry read at the D001 cycle on the plain route, W8b question 3) the classification only:
+no limit, errors, GCI or e_ext, with a note.
+"""
+function refinement_row(
+        sequence::NamedTuple, id::AbstractString, unit::AbstractString, r::NamedTuple;
+        front::NamedTuple = (; slope = nothing, distance = nothing, near = nothing), guard::Bool = false,
+    )
+    levels = [sequence.variable == "ncells" ? run.ncells : run.max_dt for run in r.used]
+    x = r.result
+    get_field = (name::Symbol) -> (x === nothing || (guard && name in (:φ_o, :e_d, :gci, :e_ext))) ? nothing : getfield(x, name)
+    e_d = get_field(:e_d)
+    return Any[
+        sequence.name, sequence.variable, id, unit, join_list(levels), join_list([m.h for m in r.measures]),
+        join_list([m.lower for m in r.measures]), join_list([m.cut for m in r.measures]), join_list(r.values), string(r.class), get_field(:s), get_field(:p_fine), get_field(:p_coarse), get_field(:p_used),
+        x === nothing ? nothing : x.capped, get_field(:φ_o), e_d === nothing ? nothing : join_list(e_d), get_field(:gci),
+        get_field(:e_ext), r.noise.noise, r.noise.set, r.noise.run, r.noise.borrowed, r.near,
+        r.bracket === nothing ? nothing : r.bracket.min, r.bracket === nothing ? nothing : r.bracket.max,
+        r.bracket === nothing ? nothing : r.bracket.classes,
+        front.slope, front.distance, front.near, guard ? join_notes(r.note, D001_PLAIN_NOTE) : r.note,
+    ]
+end
+
+"""
+    front_position(run::NamedTuple, row::NamedTuple, settings::NamedTuple, values::AbstractDict) -> NamedTuple
+
+For map `row` at `run` (a sequence's finest level): `slope`, the local slope written by
+W8a (M12), and, for an exit entry at a time τ (`value_at_tau`, or the τ read for
+`tau_at_level`), `distance`, the smallest |τ - τ_c|/w over the exit fronts of the map's
+`[[front_widths]]` rows on the same column, τ_c the midpoint and w the width between the
+two levels of each, both read as their only crossing; and `near`, whether that distance is
+at most 1 ("about one front width", M12, M34). `nothing` where not applicable (a profile
+or performance entry, a front with no single crossing). Diagnostics only (M34).
+"""
+function front_position(run::NamedTuple, row::NamedTuple, settings::NamedTuple, values::AbstractDict)
+    v = get(values[run.id], row.id, nothing)
+    slope = v === nothing ? nothing : v.slope
+    (run.script == "breakthrough" && row.extract.kind in (:value_at_tau, :tau_at_level)) ||
+        return (; slope, distance = nothing, near = nothing)
+    τ = row.extract.kind === :value_at_tau ? row.extract.τ : (v === nothing ? nothing : v.value)
+    τ === nothing && return (; slope, distance = nothing, near = nothing)
+    t = run.exit["t_s"]
+    distances = Float64[]
+    for front in settings.map
+        (front.extract.kind === :front_width && front.extract.column == row.extract.column) || continue
+        y = CCAM.exit_series(run.exit, run.p, front.extract.column)
+        c_1, c_2 = (CCAM.level_crossing(t, y, level, :only) for level in front.extract.levels)
+        (c_1.t === nothing || c_2.t === nothing) && continue
+        τ_1, τ_2 = dimensionless_time(c_1.t, run.p), dimensionless_time(c_2.t, run.p)
+        w = abs(τ_2 - τ_1)
+        iszero(w) || push!(distances, abs(τ - (τ_1 + τ_2) / 2) / w)
+    end
+    isempty(distances) && return (; slope, distance = nothing, near = nothing)
+    distance = minimum(distances)
+    return (; slope, distance, near = distance <= 1)
+end
+
+"""
+    map_getter(values::AbstractDict) -> Function
+
+`(run, id) -> value`: the usable value of map row `id` at `run` (`usable`), `nothing`
+where it is excluded or missing, and `missing` where the row does not apply.
+"""
+map_getter(values::AbstractDict) = (run::NamedTuple, id::AbstractString) ->
+haskey(values[run.id], id) ? usable(values[run.id][id]) : missing
+
+"""
+    map_same_steps(values::AbstractDict) -> Function
+
+`(run, tighter, id) -> Bool`: whether the steps behind map row `id` at two runs of a
+tolerance set are the same (`step_patterns` gives `same`).
+"""
+map_same_steps(values::AbstractDict) = (run::NamedTuple, tighter::NamedTuple, id::AbstractString) ->
+step_patterns(run, values[run.id][id], tighter, values[tighter.id][id]) == "same"
+
+"""
+    bed_end_ids(run::NamedTuple) -> Vector{String}
+
+The bed-end observables of a run with `bed_end_flows.csv`: per step and device of its
+last cycle, `bed_end_b:<component>:<step>:<device>`, variant (b) minus the paper's amount
+(M30 (iii)).
+"""
+function bed_end_ids(run::NamedTuple)
+    flows = run.bed_end
+    flows === nothing && return String[]
+    cycle = maximum(parse.(Int, flows["cycle"]))
+    rows = findall(c -> parse(Int, c) == cycle, flows["cycle"])
+    return ["bed_end_b:$component:$(flows["step"][k]):$(flows["device"][k])" for k in rows for component in ("CO2", "N2")]
+end
+
+"""
+    bed_end_getter() -> Function
+
+`(run, id) -> value` for a bed-end observable of `bed_end_ids`: variant (b) minus the
+paper's amount (mol) at the run's last bed-end cycle, `missing` where the run has no
+such row.
+"""
+function bed_end_getter()
+    return (run::NamedTuple, id::AbstractString) -> begin
+        flows = get(run, :bed_end, nothing)
+        flows === nothing && return missing
+        _, component, step, device = split(id, ':')
+        cycle = maximum(parse.(Int, flows["cycle"]))
+        k = findfirst(j -> parse(Int, flows["cycle"][j]) == cycle && flows["step"][j] == step && flows["device"][j] == device, eachindex(flows["cycle"]))
+        k === nothing && return missing
+        parse(Float64, flows["n_$(component)_b_mol"][k]) - parse(Float64, flows["n_$(component)_paper_mol"][k])
+    end
+end
+
+"""
+    refinement_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict) -> Tuple{Vector{Vector{Any}}, Dict}
+
+The rows of `refinement.csv` and the results by (sequence, id): every map row over every
+`[[sequences]]` entry where at least three levels have it, then the bed-end observables
+over every sequence (`[[sequences]]` and `[[bed_end_sequences]]`) whose runs all have
+`bed_end_flows.csv`.
+"""
+function refinement_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict)
+    rows, results = Vector{Any}[], Dict{Tuple{String, String}, NamedTuple}()
+    getter = map_getter(values)
+    same = map_same_steps(values)
+    for sequence in settings.sequences
+        levels = [runs[id] for id in sequence.runs]
+        length(levels) >= 3 || continue
+        for row in settings.map
+            noise = solver_noise(settings, runs, getter, sequence, row.id; same_steps = same)
+            r = refinement_result(sequence, levels, getter, row.id, noise, settings.refinement)
+            r === nothing && continue
+            results[(sequence.name, row.id)] = r
+            front = isempty(r.used) ? (; slope = nothing, distance = nothing, near = nothing) :
+                front_position(first(r.used), row, settings, values)
+            # W8b question 3: on the plain route an entry read at the D001 cycle is classified, never extrapolated.
+            guard = row.cycle == "d001" && !isempty(r.used) && first(r.used).script == "cycle"
+            push!(rows, refinement_row(sequence, row.id, row.unit, r; front, guard))
+        end
+    end
+    bed_getter = bed_end_getter()
+    for sequence in settings.bed_end_sequences
+        isempty(sequence.runs) || check_sequence(sequence, [runs[id] for id in sequence.runs])
+    end
+    for sequence in [settings.sequences; settings.bed_end_sequences]
+        levels = [runs[id] for id in sequence.runs]
+        (length(levels) >= 3 && all(run -> get(run, :bed_end, nothing) !== nothing, levels)) || continue
+        for id in bed_end_ids(last(levels))
+            noise = solver_noise(settings, runs, (run, i) -> (v = bed_getter(run, i); v === missing ? nothing : v), sequence, id)
+            r = refinement_result(sequence, levels, bed_getter, id, noise, settings.refinement)
+            r === nothing && continue
+            results[(sequence.name, id)] = r
+            push!(rows, refinement_row(sequence, id, "mol", r))
+        end
+    end
+    return rows, results
+end
+
+"""
+    route_of(run::NamedTuple) -> String
+
+`breakthrough`, `plain` (cycle.jl) or `newton` (css_cycle.jl).
+"""
+route_of(run::NamedTuple) = run.script == "breakthrough" ? "breakthrough" : (run.script == "cycle" ? "plain" : "newton")
+
+"""
+    css_distance(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple) -> Union{Nothing, NamedTuple}
+
+The distance of the plain `run` from its cyclic steady state for the performance map
+`row` (W7 question 4; W8b question 4): `iteration_error` over its per-cycle values ending
+at its last cycle, with `last_cycles` ratios, and the route difference to a Newton twin
+(`[[newton_plain]]`) where there is one. `nothing` for a row with no per-cycle values (a
+profile, read only at kept cycles) or a run with too few cycles.
+"""
+function css_distance(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple)
+    (run.script == "cycle" && row.source == "performance" && row.cycle == "last" && applies(row, run)) || return nothing
+    window = settings.last_cycles
+    first_cycle = run.last_cycle - window - 1
+    first_cycle >= 1 || return nothing
+    φ = Float64[]
+    for c in first_cycle:run.last_cycle
+        v = only(cycle_observables(run.performance, run.profiles, run.p, [row.extract], c)).value
+        v === nothing && return nothing
+        push!(φ, v)
+    end
+    estimate = iteration_error(φ; window)
+    twin = findfirst(pair -> pair.plain == run.id, settings.pairs)
+    twin_id, route = nothing, nothing
+    if twin !== nothing
+        newton = runs[settings.pairs[twin].newton]
+        twin_id = newton.id
+        v = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
+        route = difference(v, last(φ))
+    end
+    return (; estimate..., cycle = run.last_cycle, window, twin = twin_id, route)
+end
+
+"""
+    css_distance_rows(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict) -> Vector{Vector{Any}}
+
+The rows of `css_distance.csv`: every plain run and performance row with a
+`css_distance`.
+"""
+function css_distance_rows(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict)
+    rows = Vector{Any}[]
+    for run in ordered, row in settings.map
+        d = css_distance(settings, runs, values, run, row)
+        d === nothing && continue
+        note = d.δ_iter === nothing ? "a ratio is undefined or 1: no estimate (celik2008 A1-A3)" : ""
+        push!(rows, Any[run.id, row.id, d.cycle, d.window, join_list(d.λ), d.λ_ave, d.ε_iter, d.δ_iter, d.twin, d.route, note])
+    end
+    return rows
+end
+
+"""
+    plain_css_error(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple) -> NamedTuple
+
+The distance of a plain run from its cyclic steady state for map `row`, as it enters the
+bar (W8b questions 3, 4): the route difference to its Newton twin where there is one,
+else |δ_iter| at its last cycle, labelled the estimate; `value = nothing` where neither
+exists (a profile row without a twin), or where the twin was read at a converged fallback
+cycle (P1), with `missing_name`, the name the bar gives the missing part.
+"""
+function plain_css_error(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple)
+    twin = findfirst(pair -> pair.plain == run.id, settings.pairs)
+    if twin !== nothing
+        newton = runs[settings.pairs[twin].newton]
+        # P1: a twin read at a converged fallback cycle is not at the steady state (D010).
+        at_fallback(newton) &&
+            return (; value = nothing, source = "twin $(newton.id) read at a fallback cycle", missing_name = "css (twin at fallback cycle)")
+        v = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
+        last_value = haskey(values[run.id], row.id) ? value_of(run_values(run, NamedTuple[row]; cycle = run.last_cycle), row.id) : nothing
+        d = difference(v, last_value)
+        d === nothing || return (; value = abs(d), source = "route difference to $(newton.id)", missing_name = "css")
+    end
+    d = css_distance(settings, runs, values, run, row)
+    (d === nothing || d.δ_iter === nothing) && return (; value = nothing, source = "not measured: lower bound only (no twin, no per-cycle values)", missing_name = "css")
+    return (; value = d.δ_iter, source = "delta_iter at cycle $(d.cycle) (estimate)", missing_name = "css")
+end
+
+"""
+    combination_levels(settings::NamedTuple, runs::AbstractDict, c::NamedTuple) -> NamedTuple
+
+The runs of `[[combined]]` entry `c`: the time sequence's runs, and the space sequence's
+runs coarse to fine up to the one at the time sequence's N, the shared point (W8b
+question 1: BN's triple ending at 800); an `ArgumentError` if the finest run of the time
+sequence is not a level of the space sequence.
+"""
+function combination_levels(settings::NamedTuple, runs::AbstractDict, c::NamedTuple)
+    space = only(filter(s -> s.name == c.space, settings.sequences))
+    time = only(filter(s -> s.name == c.time, settings.sequences))
+    shared = last(time.runs)
+    k = findfirst(==(shared), space.runs)
+    k === nothing && throw(ArgumentError("combined $(c.name): the finest run $shared of $(time.name) is not a level of $(space.name)"))
+    return (; space, time, space_runs = [runs[id] for id in space.runs[1:k]], time_runs = [runs[id] for id in time.runs], shared = runs[shared])
+end
+
+"""
+    pair_label(ncells::Integer, max_dt::Real) -> String
+
+The label `(N; max_dt s)` of a grid and step pair (a semicolon, since the outputs are
+read by splitting on commas).
+"""
+pair_label(ncells::Integer, max_dt::Real) = "($ncells; $max_dt s)"
+
+"""
+    find_pair_run(ordered::AbstractVector{<:NamedTuple}, shared::NamedTuple, ncells::Integer, max_dt::Real) -> Union{Nothing, NamedTuple}
+
+A run with the script, point, nonlinear tolerance and route settings of `shared` at N =
+`ncells` and `max_dt` (s), or `nothing`.
+"""
+function find_pair_run(ordered::AbstractVector{<:NamedTuple}, shared::NamedTuple, ncells::Integer, max_dt::Real)
+    k = findfirst(ordered) do run
+        run.script == shared.script && run.point == shared.point && run.nonlinear_tolerance == shared.nonlinear_tolerance &&
+            run.route == shared.route && run.css_tol == shared.css_tol && run.ncells == ncells && run.max_dt == max_dt
+    end
+    return k === nothing ? nothing : ordered[k]
+end
+
+"""
+    d001_parts(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, newton::NamedTuple, row::NamedTuple) -> NamedTuple
+
+For an entry read at the D001 cycle and the Newton run `newton`, the plain-route parts of
+its bar (W8b question 3): the D001 offset |f(D001 cycle) - f(Newton)| and |δ_iter| at
+the last plain cycle, from the plain twin of `newton` in `[[newton_plain]]`; `nothing`
+each without a twin or a value.
+"""
+function d001_parts(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, newton::NamedTuple, row::NamedTuple)
+    twin = findfirst(pair -> pair.newton == newton.id, settings.pairs)
+    twin === nothing && return (; offset = nothing, delta = nothing)
+    plain = runs[settings.pairs[twin].plain]
+    plain.d001_cycle === nothing && return (; offset = nothing, delta = nothing)
+    v_d001 = value_of(run_values(plain, NamedTuple[row]; cycle = plain.d001_cycle), row.id)
+    v_newton = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
+    offset = difference(v_d001, v_newton)
+    last_row = (; row..., cycle = "last")
+    d = css_distance(settings, runs, values, plain, last_row)
+    return (; offset = offset === nothing ? nothing : abs(offset), delta = (d === nothing || d.δ_iter === nothing) ? nothing : d.δ_iter)
+end
+
+# W8b question 3: no extrapolation of an entry read at the D001 cycle on the plain route.
+const D001_PLAIN_NOTE = "read at the D001 cycle on the plain route: never extrapolated (W8b question 3); its budget is the Newton combination's plain row"
+
+# Open decision 24: cut levels change no target.
+const CUT_TRIPLE_NOTE = "a level of the time triple was cut: τ at the upper end of its interval, the combined error gated on the class there; the bracket in refinement.csv is a diagnostic (open decision 24)"
+
+# Open decision 22: the two corner residuals use different τ.
+const CORNER_TAU_NOTE = "corner residual at the τ of the time sequence's run on the shared grid (open decision 18); corners.csv uses the corner run's own τ (open decision 22)"
+
+"""
+    fallback_part(run::Union{Nothing, NamedTuple}) -> Vector{Pair{String, Any}}
+
+The bar part a Newton level read at a converged fallback cycle lacks (D010,
+`FALLBACK_NOTE`): its distance from the cyclic steady state is not measured, so under the
+P1 placeholder it is named `css (fallback cycle)`; empty for any other run.
+"""
+fallback_part(run::Union{Nothing, NamedTuple}) =
+    (run !== nothing && at_fallback(run)) ? Pair{String, Any}["css (fallback cycle)" => nothing] : Pair{String, Any}[]
+
+"""
+    at_fallback(run::NamedTuple) -> Bool
+
+Whether `run` is a Newton run read at a converged fallback cycle (question 14 (b); D010).
+"""
+at_fallback(run::NamedTuple) = run.script == "css_cycle" && run.newton.fallback == "converged"
+
+"""
+    triple_fallback_part(results::AbstractVector) -> Vector{Pair{String, Any}}
+
+The bar part missing when a level of the fine triple of any `refinement_result` in
+`results` (`nothing` entries skipped) was read at a converged fallback cycle (P1): the
+limit and errors rest on it, so the distance from the cyclic steady state is not
+measured, named `css (fallback level in fine triple)`; empty otherwise.
+"""
+function triple_fallback_part(results::AbstractVector)
+    for r in results
+        r === nothing && continue
+        any(at_fallback, r.used[1:min(3, length(r.used))]) &&
+            return Pair{String, Any}["css (fallback level in fine triple)" => nothing]
+    end
+    return Pair{String, Any}[]
+end
+
+"""
+    target_bar(es::Union{Nothing, Real}, et::Union{Nothing, Real}, parts::AbstractVector{<:Pair}) -> NamedTuple
+
+The bar of a target row: `numerical_error_bar` of the space and time errors `es`, `et`
+at the pair and the iterative error, the sum of the measured `parts` (`name => value`,
+value `nothing` where not measured, each a magnitude). `bar` is the sum over the measured
+parts and `missing_parts` the names of the others: with any missing, `bar` is a lower
+bound and the row is incomplete (placeholder for F1/F3 until the user decides how
+unmeasured parts enter, plan Sec. 3 "Open for decision"). `nothing` without `et`.
+
+Ref: [eca2019, Eq. (4); Sec. 5.12; U4]
+"""
+function target_bar(es::Union{Nothing, Real}, et::Union{Nothing, Real}, parts::AbstractVector{<:Pair})
+    et === nothing && return (; bar = nothing, missing_parts = "")
+    measured = sum((last(part) for part in parts if last(part) !== nothing); init = 0.0)
+    missing_parts = join([first(part) for part in parts if last(part) === nothing], " ")
+    return (; bar = numerical_error_bar(something(es, 0.0), et, measured), missing_parts)
+end
+
+"""
+    third_status(bar::NamedTuple, atol::Real) -> Any
+
+The `within_atol_over_3` field of a target row: `nothing` without a bar, `"incomplete"`
+where a part of the bar was not measured (never `true` on a lower bound), else whether
+the bar is at most atol/3.
+"""
+third_status(bar::NamedTuple, atol::Real) =
+    bar.bar === nothing ? nothing : (!isempty(bar.missing_parts) ? "incomplete" : bar.bar <= atol / 3)
+
+"""
+    smallest_complete(labels::AbstractVector{<:AbstractString}, bars::AbstractVector{<:NamedTuple}, order::AbstractVector{<:Integer}, atol::Real) -> Union{Nothing, NamedTuple}
+
+`one_third_check` over the complete bars (no missing part) in `order`, or `nothing` if
+there are none: no pass is claimed on an incomplete bar.
+"""
+function smallest_complete(labels::AbstractVector{<:AbstractString}, bars::AbstractVector{<:NamedTuple}, order::AbstractVector{<:Integer}, atol::Real)
+    checked = [k for k in order if bars[k].bar !== nothing && isempty(bars[k].missing_parts)]
+    isempty(checked) && return nothing
+    return one_third_check(labels[checked], [bars[k].bar for k in checked], atol)
+end
+
+"""
+    fixed_n_time_source(settings::NamedTuple, runs::AbstractDict, row::NamedTuple, results::AbstractDict; route::AbstractString) -> Union{Nothing, NamedTuple}
+
+The time sequence that gives a fixed-N entry `row` its time error (X1 plan Sec. 2.4,
+default 23): a `max_dt` sequence whose runs are at the entry's N and where the entry has a
+refinement, on the entry's `route`, `borrowed = false`; else (F4 (b)) the nearest in N, among BT200, C30 and the
+CT sequences of the entry's route, that refines the limit observable read the same way
+(same source, kind, column, point, cycle and step or Z or τ, class `limit`) on the
+entry's `route` (`route_of` its runs), labelled
+`borrowed = true` with that observable's id. The choice of the matching limit observable
+is open for decision (plan Sec. 3).
+"""
+function fixed_n_time_source(settings::NamedTuple, runs::AbstractDict, row::NamedTuple, results::AbstractDict; route::AbstractString)
+    for sequence in settings.sequences
+        (sequence.variable == "max_dt" && route_of(runs[last(sequence.runs)]) == route) || continue
+        r = get(results, (sequence.name, row.id), nothing)
+        r === nothing || return (; sequence, result = r, borrowed = false, id = row.id)
+    end
+    strip_extract = (x::NamedTuple) -> Base.structdiff(x, (; id = nothing))
+    matches = [
+        other for other in settings.map if other.class == "limit" && other.source == row.source && other.point == row.point &&
+            other.cycle == row.cycle && strip_extract(other.extract) == strip_extract(row.extract)
+    ]
+    isempty(matches) && return nothing
+    candidates = NamedTuple[]
+    for sequence in settings.sequences
+        (sequence.variable == "max_dt" && sequence.name in ("BT200", "C30", "CT_plain", "CT_newton", "CT")) || continue
+        route_of(runs[last(sequence.runs)]) == route || continue
+        r = get(results, (sequence.name, first(matches).id), nothing)
+        r === nothing && continue
+        push!(candidates, (; sequence, result = r, borrowed = true, id = first(matches).id, ncells = runs[last(sequence.runs)].ncells))
+    end
+    isempty(candidates) && return nothing
+    return candidates[argmin([abs(c.ncells - row.ncells) for c in candidates])]
+end
+
+"""
+    target_rows(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, results::AbstractDict) -> Tuple{Vector{Vector{Any}}, Vector{Vector{Any}}}
+
+The rows of `targets.csv` and of `corners.csv` (W8b questions 1-4; X1 plan Secs. 2.4,
+2.5, 2.7):
+- for each `[[combined]]` entry and map row with an atol whose class is a grid-converged
+  limit: the two-variable error (`two_variable_error`) of its space study (on
+  `combination_levels`) and time study at every pair of their levels where the row is
+  read (`pair_error`), with the solver part and, on the plain route, the distance to the
+  cyclic steady state (`plain_css_error`) as the iterative error. On the Newton route an
+  entry read at the D001 cycle gets a second row, `route = plain`, adding the D001 offset
+  and |δ_iter| at the last plain cycle of the Newton run's plain twin (W8b question 3);
+- for each fixed-N row: the time error at its N (`fixed_n_time_source`), no space error,
+  the solver part and, at a plain run, its distance to the cyclic steady state (F4);
+- a part that was not measured leaves the bar a lower bound, named in `missing_parts`,
+  `within_atol_over_3 = "incomplete"`, and out of the one-third check (placeholder);
+- then each corner against the combination whose shared run is its finest run, or with
+  a note when no combination has it; a different Newton `tol` is noted.
+"""
+function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, results::AbstractDict)
+    rows, corner_rows = Vector{Any}[], Vector{Any}[]
+    refinement = settings.refinement
+    refinement === nothing && return rows, corner_rows
+    getter = map_getter(values)
+    same = map_same_steps(values)
+    two_by = Dict{Tuple{String, String}, NamedTuple}()
+    guarded = NamedTuple[]
+    for c in settings.combined
+        levels = combination_levels(settings, runs, c)
+        route = route_of(levels.shared)
+        space_seq = (; levels.space..., runs = [run.id for run in levels.space_runs])
+        τ_shared = level_measure(levels.shared, "max_dt").h
+        for row in settings.map
+            (row.atol === nothing || row.class != "limit" || !haskey(values[levels.shared.id], row.id)) && continue
+            space_noise = solver_noise(settings, runs, getter, space_seq, row.id; same_steps = same)
+            space = refinement_result(space_seq, levels.space_runs, getter, row.id, space_noise, refinement)
+            time = get(results, (levels.time.name, row.id), nothing)
+            # W8b question 3: an entry read at the D001 cycle is never extrapolated on the plain route,
+            # neither here nor at a corner (two_by is stored after this guard).
+            if route == "plain" && row.cycle == "d001"
+                push!(
+                    rows, Any[
+                        c.name, route, row.id, row.unit, row.class, row.atol, nothing, nothing, nothing, nothing, nothing, nothing,
+                        nothing, nothing, nothing, nothing, "", nothing, nothing, nothing, "", nothing, nothing, nothing, nothing,
+                        nothing, nothing, D001_PLAIN_NOTE,
+                    ],
+                )
+                push!(guarded, (; shared = levels.shared.id, combined = c.name, id = row.id))
+                continue
+            end
+            ok = space !== nothing && time !== nothing && space.result !== nothing && time.result !== nothing &&
+                space.class == :resolved && time.class == :resolved
+            two = ok ? two_variable_error(; space = space.result, time = time.result) : nothing
+            ok && (two_by[(c.name, row.id)] = (; two, levels))
+            triple_parts = triple_fallback_part([space, time])
+            cut_note = (time !== nothing && any(m -> m.cut, time.measures[1:min(3, length(time.measures))])) ? CUT_TRIPLE_NOTE : ""
+            space_triple = space === nothing ? Int[] : [run.ncells for run in space.used[1:min(3, length(space.used))]]
+            time_triple = time === nothing ? Float64[] : [run.max_dt for run in time.used[1:min(3, length(time.used))]]
+            # Pairs only at levels where the row is read (a near-feed profile point needs N ≥ its min_ncells).
+            pairs = [(s, t) for s in levels.space_runs for t in levels.time_runs if haskey(values[s.id], row.id) && haskey(values[t.id], row.id)]
+            routes = (route == "newton" && row.cycle == "d001") ? ("newton", "plain") : (route,)
+            for row_route in routes
+                entries = NamedTuple[]
+                for (s, t) in pairs
+                    ncells, max_dt = s.ncells, t.max_dt
+                    # The combination's own levels first: another sequence may hold a run with the same settings.
+                    run = something(
+                        find_pair_run([levels.space_runs; levels.time_runs], levels.shared, ncells, max_dt),
+                        find_pair_run(ordered, levels.shared, ncells, max_dt), Some(nothing),
+                    )
+                    outside = !(ncells in space_triple) || !(max_dt in time_triple)
+                    note = ok ? "" : "no combined error: space study $(space === nothing ? "missing" : space.class), time study $(time === nothing ? "missing" : time.class)"
+                    e, es, et = nothing, nothing, nothing
+                    if ok
+                        rh, rτ = levels.shared.ncells / ncells, level_measure(t, "max_dt").h / τ_shared
+                        e = pair_error(two, rh, rτ)
+                        es, et = two.e_space * rh^two.p_x, two.e_time * rτ^two.p_t
+                    end
+                    parts = Pair{String, Any}["solver" => space_noise.noise]
+                    css, d001 = (; value = nothing, source = ""), (; offset = nothing, delta = nothing)
+                    if route == "plain"
+                        css = run === nothing ? (; value = nothing, source = "no run at this pair") : plain_css_error(settings, runs, values, run, row)
+                        push!(parts, (css.value === nothing ? get(css, :missing_name, "css") : "css") => css.value)
+                    elseif row_route == "plain"
+                        d001 = run === nothing ? d001 : d001_parts(settings, runs, values, run, row)
+                        push!(parts, "d001_offset" => d001.offset, "delta_iter" => d001.delta)
+                    end
+                    route == "newton" && append!(parts, fallback_part(run))
+                    append!(parts, triple_parts)
+                    bar = target_bar(es, et, parts)
+                    push!(entries, (; ncells, max_dt, run, outside, e, es, et, solver = space_noise.noise, css, d001, bar, note))
+                end
+                labels = [pair_label(x.ncells, x.max_dt) for x in entries]
+                order = sortperm(collect(eachindex(entries)); by = k -> (entries[k].ncells / entries[k].max_dt, entries[k].ncells))
+                third = smallest_complete(labels, [x.bar for x in entries], order, row.atol)
+                for x in entries
+                    corner_value = x.run === nothing ? nothing : usable(values[x.run.id][row.id])
+                    is_corner = x.run !== nothing && any(corner -> corner.run == x.run.id, settings.corners)
+                    residual = (is_corner && x.e !== nothing && corner_value !== nothing) ? corner_value - (two.φ_o + x.e.e_d) : nothing
+                    note = join_notes(
+                        x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (placeholder, open for decision)",
+                        is_corner ? CORNER_TAU_NOTE : "", cut_note,
+                    )
+                    push!(
+                        rows, Any[
+                            c.name, row_route, row.id, row.unit, row.class, row.atol, x.ncells, x.max_dt, x.run === nothing ? nothing : x.run.id,
+                            x.outside, x.es, x.et, x.e === nothing ? nothing : x.e.e_d, x.e === nothing ? nothing : x.e.bar, x.solver,
+                            x.css.value, x.css.source, x.d001.offset, x.d001.delta, x.bar.bar, x.bar.missing_parts,
+                            third_status(x.bar, row.atol), third === nothing ? nothing : third.pair, third === nothing ? nothing : third.met,
+                            is_corner ? x.run.id : nothing, is_corner ? corner_value : nothing, residual, note,
+                        ],
+                    )
+                end
+            end
+        end
+    end
+    # Fixed-N entries: the time error at their N, no space error (X1 plan Sec. 2.4, default 23; F4),
+    # one set of rows per route on which the entry is read (W8b question 3).
+    for row in settings.map
+        (row.class == "fixed_n" && row.atol !== nothing) || continue
+        readers = [run for run in ordered if haskey(values[run.id], row.id)]
+        for route in unique(route_of.(readers))
+            at_n = filter(run -> route_of(run) == route, readers)
+            source = fixed_n_time_source(settings, runs, row, results; route)
+            entries = NamedTuple[]
+            if source === nothing
+                for run in at_n
+                    bar = target_bar(nothing, nothing, Pair{String, Any}[])
+                    push!(entries, (; run, max_dt = run.max_dt, et = nothing, outside = false, noise = nothing, css = (; value = nothing, source = ""), bar, note = "no time sequence at or near its N"))
+                end
+            else
+                r, x = source.result, source.result.result
+                label = source.borrowed ? "borrowed from $(source.sequence.name) ($(source.id))" : "fixed N: no space error"
+                for (k, level) in enumerate(r.used)
+                    et = (x === nothing || x.class != :resolved) ? nothing : x.e_d[k]
+                    # The source sequence's own level first (open decision 23), else the run at the entry's N
+                    # matching the level as find_pair_run does (route settings, tolerances).
+                    j = findfirst(at_n) do rr
+                        rr.max_dt == level.max_dt && rr.ncells == row.ncells && rr.nonlinear_tolerance == level.nonlinear_tolerance &&
+                            rr.css_tol == level.css_tol && rr.route == level.route && rr.script == level.script
+                    end
+                    run = any(rr -> rr.id == level.id, at_n) ? level : (j === nothing ? nothing : at_n[j])
+                    parts = Pair{String, Any}["solver" => r.noise.noise]
+                    css = (; value = nothing, source = "")
+                    if route == "plain"
+                        css = run === nothing ? (; value = nothing, source = "no run at this pair") : plain_css_error(settings, runs, values, run, row)
+                        push!(parts, (css.value === nothing ? get(css, :missing_name, "css") : "css") => css.value)
+                    elseif route == "newton"
+                        append!(parts, fallback_part(run))
+                    end
+                    append!(parts, triple_fallback_part([r]))
+                    bar = target_bar(nothing, et, parts)
+                    note = et === nothing ? "no time error: $(r.class)" : label
+                    push!(entries, (; run, max_dt = level.max_dt, et, outside = k > 3, noise = r.noise.noise, css, bar, note))
+                end
+            end
+            labels = [pair_label(row.ncells, x.max_dt) for x in entries]
+            order = sortperm(collect(eachindex(entries)); by = k -> (row.ncells / entries[k].max_dt, row.ncells))
+            third = smallest_complete(labels, [x.bar for x in entries], order, row.atol)
+            name = source === nothing ? "" : source.sequence.name
+            for x in entries
+                note = join_notes(x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (placeholder, open for decision)")
+                push!(
+                    rows, Any[
+                        name, route, row.id, row.unit, row.class, row.atol, row.ncells, x.max_dt, x.run === nothing ? nothing : x.run.id,
+                        x.outside, nothing, x.et, x.et, x.et === nothing ? nothing : abs(x.et), x.noise, x.css.value, x.css.source,
+                        nothing, nothing, x.bar.bar, x.bar.missing_parts, third_status(x.bar, row.atol),
+                        third === nothing ? nothing : third.pair, third === nothing ? nothing : third.met, nothing, nothing, nothing, note,
+                    ],
+                )
+            end
+        end
+    end
+    for corner in settings.corners
+        isempty(corner.run) && continue
+        run, finest = runs[corner.run], runs[corner.finest]
+        tol_note = run.css_tol == finest.css_tol ? "" : "Newton tol differs: $(run.css_tol) for $(run.id), $(finest.css_tol) for $(finest.id)"
+        matched = [(key, entry) for (key, entry) in two_by if entry.levels.shared.id == corner.finest]
+        for g in guarded
+            g.shared == corner.finest || continue
+            push!(
+                corner_rows, Any[
+                    corner.name, corner.label, run.id, corner.finest, g.combined, g.id, run.ncells, run.max_dt, nothing, nothing,
+                    nothing, nothing, nothing, join_notes(D001_PLAIN_NOTE, tol_note),
+                ],
+            )
+        end
+        if isempty(matched) && !any(g -> g.shared == corner.finest, guarded)
+            push!(
+                corner_rows, Any[
+                    corner.name, corner.label, run.id, corner.finest, nothing, nothing, run.ncells, run.max_dt, nothing, nothing,
+                    nothing, nothing, nothing, join_notes("no combination has $(corner.finest) as its shared run: no prediction", tol_note),
+                ],
+            )
+            continue
+        end
+        for ((name, id), entry) in matched
+            haskey(values[run.id], id) || continue
+            value = usable(values[run.id][id])
+            rh = entry.levels.shared.ncells / run.ncells
+            rτ = level_measure(run, "max_dt").h / level_measure(entry.levels.shared, "max_dt").h
+            e = pair_error(entry.two, rh, rτ)
+            predicted = entry.two.φ_o + e.e_d
+            space_triple = [r.ncells for r in entry.levels.space_runs[max(1, end - 2):end]]
+            time_triple = [r.max_dt for r in entry.levels.time_runs[max(1, end - 2):end]]
+            outside = !(run.ncells in space_triple) || !(run.max_dt in time_triple)
+            push!(
+                corner_rows, Any[
+                    corner.name, corner.label, run.id, corner.finest, name, id, run.ncells, run.max_dt, value, predicted,
+                    difference(value, predicted), e.bar, outside,
+                    join_notes(
+                        value === nothing ? excluded_note(values[run.id][id], run.id) : "", tol_note,
+                        "prediction at the corner run's own τ; targets.csv uses the time sequence's τ at that max_dt (open decision 22)",
+                    ),
+                ],
+            )
+        end
+    end
+    sort!(corner_rows; by = row -> (row[1], something(row[6], "")))
+    return rows, corner_rows
+end
+
+"""
+    iterative_error_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, results::AbstractDict) -> Vector{Vector{Any}}
+
+The rows of `iterative_error_check.csv` (celik2008 Sec. 8.1, U3): for each resolved
+refinement of a map row, the solver part of its noise floor against e_ext^21/10 on the
+finest level, and on a plain sequence the distance of its finest run from the cyclic
+steady state: |δ_iter| of celik2008 Eq. (A3), with the verdict, and, where the run has a
+Newton twin, the route difference beside it with no verdict (F7, open for decision).
+"""
+function iterative_error_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, results::AbstractDict)
+    rows = Vector{Any}[]
+    by_id = Dict(row.id => row for row in settings.map)
+    for ((name, id), r) in sort!(collect(results); by = first)
+        (r.result !== nothing && r.class == :resolved && haskey(by_id, id)) || continue
+        φ1, e_ext = first(r.values), r.result.e_ext
+        # (part, δ, verdict?, note): the verdict is given on the solver part and on Eq. (A3)'s δ_iter;
+        # the route difference is written beside it, with no verdict, until the user decides (F7).
+        parts = Any[("solver", r.noise.noise, true, r.noise.note)]
+        finest = first(r.used)
+        if finest.script == "cycle"
+            d = css_distance(settings, runs, values, finest, by_id[id])
+            if d !== nothing && d.route !== nothing
+                push!(parts, ("css_route_difference", abs(d.route), false, "route difference to $(d.twin); no verdict (open for decision)"))
+            end
+            δ = (d === nothing || d.δ_iter === nothing) ? nothing : d.δ_iter
+            push!(parts, ("css_delta_iter", δ, true, δ === nothing ? "no per-cycle estimate (celik2008 A1-A3)" : "celik2008 Eq. (A3) at cycle $(d.cycle)"))
+        end
+        for (part, δ, verdict, note) in parts
+            ratio = δ === nothing ? nothing : abs(δ) / abs(φ1)
+            passes = (δ === nothing || !verdict) ? nothing : iteration_error_small(δ, φ1, e_ext)
+            push!(rows, Any[name, id, part, δ, φ1, e_ext, ratio, e_ext / 10, passes, note])
+        end
+    end
+    return rows
+end
+
+"""
+    bed_end_rows(ordered::AbstractVector{<:NamedTuple}) -> Vector{Vector{Any}}
+
+The rows of `bed_end.csv`: every row of every listed run's `bed_end_flows.csv`.
+"""
+function bed_end_summary_rows(ordered::AbstractVector{<:NamedTuple})
+    rows = Vector{Any}[]
+    for run in ordered
+        flows = get(run, :bed_end, nothing)
+        flows === nothing && continue
+        number = (name::AbstractString, k::Integer) -> parse(Float64, flows[name][k])
+        for k in eachindex(flows["cycle"])
+            push!(
+                rows, Any[
+                    run.id, flows["cycle"][k], flows["step"][k], flows["device"][k], number("n_CO2_mocca_mol", k),
+                    number("n_CO2_paper_mol", k), number("n_CO2_b_mol", k) - number("n_CO2_paper_mol", k),
+                    number("n_N2_mocca_mol", k), number("n_N2_paper_mol", k), number("n_N2_b_mol", k) - number("n_N2_paper_mol", k),
+                    number("n_backflow_mol", k), flows["purity_end_cell"][k], flows["recovery_end_cell"][k],
+                ],
+            )
+        end
+    end
+    return rows
+end
+
+"""
+    replaced_rows(settings::NamedTuple, root::AbstractString) -> Vector{Vector{Any}}
+
+The rows of `replaced_runs.csv` (W8b question 7): for each `[[replaced_runs]]` entry and
+pair of old and new runs, every file both directories hold, except the run records
+`RUN_RECORDS`, compared byte for byte (`identity_rows`).
+"""
+function replaced_rows(settings::NamedTuple, root::AbstractString)
+    rows = Vector{Any}[]
+    for replaced in settings.replaced, (old, new) in zip(replaced.old, replaced.new)
+        old_dir, new_dir = joinpath(root, old), joinpath(root, new)
+        files = sort!(intersect(readdir(old_dir), readdir(new_dir)))
+        files = [file for file in files if isfile(joinpath(old_dir, file)) && !(file in RUN_RECORDS)]
+        for row in identity_rows(new_dir, old_dir, files)
+            push!(rows, Any[replaced.name, old, new, row.file, row.identical])
+        end
+    end
+    return rows
+end
+
+"""
+    refinement_outputs(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, root::AbstractString) -> Tuple
+
+The W8b outputs as `file => text` pairs; with no `[refinement]` table, each with its
+header only, but for `bed_end.csv` and `replaced_runs.csv`, which need no method.
+"""
+function refinement_outputs(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, root::AbstractString)
+    refined = settings.refinement !== nothing
+    rows, results = refined ? refinement_rows(settings, runs, values) : (Vector{Any}[], Dict{Tuple{String, String}, NamedTuple}())
+    targets, corners = refined ? target_rows(settings, runs, ordered, values, results) : (Vector{Any}[], Vector{Any}[])
+    return (
+        "refinement.csv" => table_text(REFINEMENT_HEADER, rows),
+        "targets.csv" => table_text(TARGETS_HEADER, targets),
+        "corners.csv" => table_text(CORNERS_HEADER, corners),
+        "css_distance.csv" => table_text(CSS_DISTANCE_HEADER, refined ? css_distance_rows(settings, runs, ordered, values) : Vector{Any}[]),
+        "iterative_error_check.csv" => table_text(ITERATIVE_ERROR_HEADER, refined ? iterative_error_rows(settings, runs, values, results) : Vector{Any}[]),
+        "bed_end.csv" => table_text(BED_END_HEADER, bed_end_summary_rows(ordered)),
+        "replaced_runs.csv" => table_text(REPLACED_HEADER, replaced_rows(settings, root)),
+    )
+end
+
 """
     main(config_path::AbstractString) -> String
 
@@ -1344,8 +2442,11 @@ new run directory and return it. The runs are read from the results root
 directory there is refused, naming every missing one, before the run directory is
 made. Writes `observables.csv`, `differences.csv`, `peclet.csv`, `steps.csv`,
 `cuts.csv`, `d001.csv`, `newton_vs_plain.csv`, `noise_floor.csv`,
-`tolerance_choice.csv` and `plant.csv` (each with its header, also when it has no rows), a copy of the observable map, and
-`inputs.toml` with the SHA-256 of the map and of the reference file.
+`tolerance_choice.csv` and `plant.csv` (W8a), and `refinement.csv`, `targets.csv`,
+`corners.csv`, `css_distance.csv`, `iterative_error_check.csv`, `bed_end.csv` and
+`replaced_runs.csv` (W8b; with their headers only without `[refinement]`), each with its
+header, also when it has no rows; a copy of the observable map, and `inputs.toml` with the
+SHA-256 of the map and of the reference file.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
@@ -1354,6 +2455,8 @@ function main(config_path::AbstractString)
     root = results_root()
     ids = listed_runs(settings)
     missing_ids = filter(id -> !isdir(joinpath(root, id)), ids)
+    old_ids = unique(reduce(vcat, [replaced.old for replaced in settings.replaced]; init = String[]))
+    missing_ids = [missing_ids; filter(id -> !isdir(joinpath(root, id)), old_ids)]
     isempty(missing_ids) || throw(ArgumentError("no run directory in $(repr(root)) for $(join(missing_ids, ", "))"))
     ordered = [load_run(root, id) for id in ids]
     runs = Dict(run.id => run for run in ordered)
@@ -1369,6 +2472,7 @@ function main(config_path::AbstractString)
         "noise_floor.csv" => table_text(NOISE_FLOOR_HEADER, noise_floor_rows(settings, runs, ordered, values)),
         "tolerance_choice.csv" => table_text(TOLERANCE_CHOICE_HEADER, tolerance_choice_rows(settings, runs, values)),
         "plant.csv" => table_text(PLANT_HEADER, plant_rows(settings, runs, values)),
+        refinement_outputs(settings, runs, ordered, values, root)...,
     )
 
     # The model is not run: the seed is recorded in the provenance and nothing draws from it.

@@ -44,3 +44,9 @@ last_cycles = 5
 Pbar = 1.0
 Tbar = 1.0
 label = "the reference state P̄ = T̄ = 1 at P_0 and T_0 (decision M9)"
+
+# Refinement analysis (W8b): the smoke sequences have one level each, so the W8b tables
+# hold their headers only; the table is here so that the smoke run reads it.
+[refinement]
+formal_order = 1.0
+flag_factor = 10.0
