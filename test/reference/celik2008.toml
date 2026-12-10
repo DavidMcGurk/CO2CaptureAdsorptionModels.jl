@@ -1,0 +1,199 @@
+# Reference values for docs/specs/celik2008.md, validation targets V1 to V15 (Table 1, p. 078001-2).
+#
+# Drafted by a script from the spec's verified rows; check each entry against the spec before entering it.
+# Notes:
+#   1. Every value is printed. Each tolerance is half a unit in the last printed digit.
+#   2. Relative errors and GCI are printed in %; the SI value is the printed value / 100 (spec Sec. 11).
+#   3. The inputs (N1-N3, phi1-phi3) are in the spec, Sec. 11.1-11.3; r is computed from N through Eq. (2) (A3).
+#   4. Columns 2 and 3: no unit is printed; Figure 1 plots the axial velocity in m/s (spec Sec. 11.2).
+#   5. V9 is excluded (spec A2).
+
+bibkey = "celik2008"
+spec = "docs/specs/celik2008.md"
+
+# ---- col1 ------------------------------------------------------------
+
+[[reference]]
+id = "v1-p-col1"
+quantity = "apparent order p, Eqs. (3a)-(3c)"
+conditions = "V1: Table 1, column 1: dimensionless reattachment length, monotonic convergence"
+value = 1.53
+unit = "1"
+rtol = 0.0
+atol = 0.005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 1.53, half the last printed digit"
+
+[[reference]]
+id = "v2-phi-ext21-col1"
+quantity = "extrapolated value phi_ext^21, Eq. (4)"
+conditions = "V2: Table 1, column 1: dimensionless reattachment length, monotonic convergence"
+value = 6.1685
+unit = "1"
+rtol = 0.0
+atol = 0.00005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 6.1685, half the last printed digit"
+
+[[reference]]
+id = "v3-ea21-col1"
+quantity = "approximate relative error e_a^21, Eq. (5)"
+conditions = "V3: Table 1, column 1: dimensionless reattachment length, monotonic convergence"
+value = 0.015
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 1.5%, half the last printed digit"
+
+[[reference]]
+id = "v4-eext21-col1"
+quantity = "extrapolated relative error e_ext^21, Eq. (6)"
+conditions = "V4: Table 1, column 1: dimensionless reattachment length, monotonic convergence"
+value = 0.017
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 1.7%, half the last printed digit"
+
+[[reference]]
+id = "v5-gci21-col1"
+quantity = "fine-grid convergence index GCI_fine^21, Eq. (7)"
+conditions = "V5: Table 1, column 1: dimensionless reattachment length, monotonic convergence"
+value = 0.022
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 2.2%, half the last printed digit"
+
+# ---- col2 ------------------------------------------------------------
+
+[[reference]]
+id = "v6-p-col2"
+quantity = "apparent order p, Eqs. (3a)-(3c)"
+conditions = "V6: Table 1, column 2: axial velocity at x/H = 8, y = 0.0526, p < 1"
+value = 0.75
+unit = "1"
+rtol = 0.0
+atol = 0.005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.75, half the last printed digit"
+
+[[reference]]
+id = "v7-phi-ext21-col2"
+quantity = "extrapolated value phi_ext^21, Eq. (4)"
+conditions = "V7: Table 1, column 2: axial velocity at x/H = 8, y = 0.0526, p < 1"
+value = 10.8801
+unit = "m/s"
+rtol = 0.0
+atol = 0.00005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 10.8801, half the last printed digit"
+
+[[reference]]
+id = "v8-ea21-col2"
+quantity = "approximate relative error e_a^21, Eq. (5)"
+conditions = "V8: Table 1, column 2: axial velocity at x/H = 8, y = 0.0526, p < 1"
+value = 0.006
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.6%, half the last printed digit"
+
+[[reference]]
+id = "v9-eext21-col2"
+quantity = "extrapolated relative error e_ext^21, Eq. (6)"
+conditions = "V9: Table 1, column 2: axial velocity at x/H = 8, y = 0.0526, p < 1"
+value = 0.009
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.9%, half the last printed digit"
+excluded = "celik2008 A2: Eq. (6) as printed does not give the printed 0.9% by ordinary rounding"
+
+[[reference]]
+id = "v10-gci21-col2"
+quantity = "fine-grid convergence index GCI_fine^21, Eq. (7)"
+conditions = "V10: Table 1, column 2: axial velocity at x/H = 8, y = 0.0526, p < 1"
+value = 0.011
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 1.1%, half the last printed digit"
+
+# ---- col3 ------------------------------------------------------------
+
+[[reference]]
+id = "v11-p-col3"
+quantity = "apparent order p, Eqs. (3a)-(3c)"
+conditions = "V11: Table 1, column 3: axial velocity at x/H = 8, y = 0.0526, oscillatory convergence"
+value = 1.51
+unit = "1"
+rtol = 0.0
+atol = 0.005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 1.51, half the last printed digit"
+
+[[reference]]
+id = "v12-phi-ext21-col3"
+quantity = "extrapolated value phi_ext^21, Eq. (4)"
+conditions = "V12: Table 1, column 3: axial velocity at x/H = 8, y = 0.0526, oscillatory convergence"
+value = 6.0269
+unit = "m/s"
+rtol = 0.0
+atol = 0.00005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 6.0269, half the last printed digit"
+
+[[reference]]
+id = "v13-ea21-col3"
+quantity = "approximate relative error e_a^21, Eq. (5)"
+conditions = "V13: Table 1, column 3: axial velocity at x/H = 8, y = 0.0526, oscillatory convergence"
+value = 0.007
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.7%, half the last printed digit"
+
+[[reference]]
+id = "v14-eext21-col3"
+quantity = "extrapolated relative error e_ext^21, Eq. (6)"
+conditions = "V14: Table 1, column 3: axial velocity at x/H = 8, y = 0.0526, oscillatory convergence"
+value = 0.004
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.4%, half the last printed digit"
+
+[[reference]]
+id = "v15-gci21-col3"
+quantity = "fine-grid convergence index GCI_fine^21, Eq. (7)"
+conditions = "V15: Table 1, column 3: axial velocity at x/H = 8, y = 0.0526, oscillatory convergence"
+value = 0.005
+unit = "1"
+rtol = 0.0
+atol = 0.0005
+source = "Table 1, p. 078001-2"
+obtained = "printed"
+tolerance_basis = "rounding: printed as 0.5%, half the last printed digit"
