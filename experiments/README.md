@@ -16,6 +16,7 @@ Each run makes its own directory under the results root (`results/`, or the dire
 | `css_cost_probe.jl` | cost of Mocca's Newton route to the cyclic steady state (no model result) | `css_cost_probe*.toml` |
 | `css_cycle.jl` | haghpanah2013 cycle to its cyclic steady state by Mocca's Newton route, with confirmation cycles on Newton's and on the scheduled steps (X1, D010) | `css_cycle*.toml` |
 | `launch.jl` | a batch of the above, one process per run | `benchmark/batches/*.toml` |
+| `cluster/slurm_array.jl`, `array_member.jl`, `array_check.jl` | the same as a Slurm job array on Myriad: job script, one array task, end-of-batch check (`cluster/README.md`) | `cluster/*.toml` |
 | `throughput_report.jl` | throughput, memory limit and X1 projection from batches in the results root, and one X1 batch config per set (M4) | `throughput_report.toml` |
 | `x1_report.jl` | raw X1 report over finished runs in the results root: observables (with the local slope at point entries, and the H7 front widths), differences between levels (not error estimates), Pe/(2N) and Pe_h/(2N) at the `[peclet]` state, steps, cuts, D001 offsets, Newton against plain, noise floor, each FP tolerance against the tightest (question 5 (c)), plant check (X1 W8a) | `x1_report*.toml` |
 

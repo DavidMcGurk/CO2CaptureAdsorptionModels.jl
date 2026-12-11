@@ -440,20 +440,33 @@ end
 
 Add the member's run directory, found in `directories` by its label, to its `record`,
 and return its provenance record (or `nothing`) with the problems found: a non-zero exit
-code or signal, and no run directory or more than one.
+code or signal, and no run directory or more than one (`member_directory!`).
 """
 function member_outcome!(record::AbstractDict, directories::AbstractDict)
     label = record["label"]
     problems = String[]
     (record["exitcode"] == 0 && record["termsignal"] == 0) ||
         push!(problems, "member $label: exit code $(record["exitcode"]), signal $(record["termsignal"])")
+    provenance, found = member_directory!(record, directories)
+    return provenance, append!(problems, found)
+end
+
+"""
+    member_directory!(record::AbstractDict, directories::AbstractDict) -> Tuple{Union{Dict{String, Any}, Nothing}, Vector{String}}
+
+Add the member's run directory, found in `directories` by the `label` of its `record`, to
+the record, and return its provenance record with no problem; or, if there is no run
+directory or more than one, `nothing` with the problem, naming the member. Used by the
+launcher and by `experiments/array_check.jl`.
+"""
+function member_directory!(record::AbstractDict, directories::AbstractDict)
+    label = record["label"]
     found = get(directories, label, String[])
     if length(found) == 1
         record["run_directory"] = only(found)
-        return TOML.parsefile(joinpath(only(found), "provenance.toml")), problems
+        return TOML.parsefile(joinpath(only(found), "provenance.toml")), String[]
     end
-    push!(problems, "member $label: $(length(found)) run directories record its label and the batch, not 1: $(join(found, ", "))")
-    return nothing, problems
+    return nothing, ["member $label: $(length(found)) run directories record its label and the batch, not 1: $(join(found, ", "))"]
 end
 
 """

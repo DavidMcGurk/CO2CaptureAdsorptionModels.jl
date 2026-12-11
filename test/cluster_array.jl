@@ -1,0 +1,349 @@
+# Tests TD12 and TD13 of docs/plans/mpc-interface-and-training-data.md (W14, Sec. 2.13):
+# the Slurm job array for Myriad. The array manifest, the member script
+# experiments/array_member.jl, the job-script generator experiments/cluster/slurm_array.jl,
+# the array-index variables of the provenance and experiments/array_check.jl. Everything
+# is written under mktempdir(), in the throwaway repositories of the launcher tests; each
+# script is included into a fresh module.
+#
+# Interfaces these tests fix, where the plan names none:
+# - A manifest is a TOML file with `seed`, a `[job]` table with `memory_bytes` (a whole
+#   number of MiB) and `walltime_s`, and `[[members]]` tables with `script`, `config` and
+#   `replicates`, as a launcher batch member. Array index k (from 1) is the k-th member of
+#   the launcher's `batch_plan` for one phase holding these members.
+# - The manifest is a git-tracked file inside the repository, as the launcher requires of
+#   member scripts and configs (`relative_file`).
+# - `write_array_manifest(path, seed, job, members)` writes one from a generated list of
+#   `(script, config, replicates)` tuples; `array_manifest(manifest, repository)` checks a
+#   parsed one and returns `(; job, members)`; `array_batch_name(path)` is the batch name
+#   (`CCAM_BATCH`) every member records.
+# - `array_task(manifest_path, index; repository, root)` returns `(; member, command)`.
+# - `job_script(manifest_path; repository, root, julia)` returns the job script's text.
+# - array_check's `check_array(manifest_path; repository, root)` returns its batch run directory,
+#   which holds `batch.toml` and `resubmit.txt` (the array indices to resubmit, as
+#   `sbatch --array` takes them).
+using CO2CaptureAdsorptionModels
+using TOML
+
+@isdefined(launcher_repository) || include("launcher.jl")
+
+"""
+    script_sandbox(path::AbstractString...) -> Module
+
+A fresh module with the script at `experiments/<path...>` included.
+"""
+function script_sandbox(path::AbstractString...)
+    sandbox = Module(gensym(:array))
+    Base.include(sandbox, joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", path...))
+    return sandbox
+end
+
+const MIB = 2^20
+const TEST_JOB = Dict{String, Any}("memory_bytes" => 4096 * MIB, "walltime_s" => 7200)
+const GENERATED_MEMBERS = [("stub.jl", "stub_a.toml", 2), ("stub.jl", "stub_b.toml", 1)]
+
+"""
+    array_repository(directory::AbstractString) -> String
+
+`launcher_repository(directory)` with a third member config, `stub_t2.toml`, that asks for
+two Julia threads, committed. Return `directory`.
+"""
+function array_repository(directory::AbstractString)
+    launcher_repository(directory)
+    write(joinpath(directory, "stub_t2.toml"), replace(STUB_CONFIG, "julia_threads = 1" => "julia_threads = 2"))
+    test_git(directory, ["add", "."])
+    test_git(directory, ["commit", "-q", "-m", "two-thread member"])
+    return directory
+end
+
+const MANIFEST_COUNT = Ref(0)
+
+"""
+    manifest_file(sandbox::Module, repository::AbstractString, members::AbstractVector{<:Tuple}; job::AbstractDict = TEST_JOB, name::Union{AbstractString, Nothing} = nothing, commit::Bool = true) -> String
+
+A manifest in `repository`, written by the sandbox's `write_array_manifest` with seed 1,
+`job` and `members`, and committed there if `commit`; return its path. Its file name is
+`name`, or a new `stub_array_<k>.toml`.
+"""
+function manifest_file(
+        sandbox::Module, repository::AbstractString, members::AbstractVector{<:Tuple};
+        job::AbstractDict = TEST_JOB, name::Union{AbstractString, Nothing} = nothing, commit::Bool = true,
+    )
+    path = joinpath(repository, something(name, "stub_array_$(MANIFEST_COUNT[] += 1).toml"))
+    Base.invokelatest(sandbox_global(sandbox, :write_array_manifest), path, 1, job, members)
+    if commit
+        test_git(repository, ["add", basename(path)])
+        test_git(repository, ["commit", "-q", "-m", "manifest " * basename(path)])
+    end
+    return path
+end
+
+"""
+    in_test_git(f::Function, root::AbstractString) -> Any
+
+`f()` with `RESULTS_ROOT = root` and the isolated git environment of `test_git`.
+"""
+in_test_git(f::Function, root::AbstractString) = withenv(f, "RESULTS_ROOT" => root, TEST_GIT_ENV...)
+
+"""
+    refusal(f::Function) -> Union{String, Nothing}
+
+The message of the `ArgumentError` that `f()` throws, or `nothing` if it returns.
+"""
+function refusal(f::Function)
+    try
+        f()
+        return nothing
+    catch caught
+        caught isa ArgumentError ? (return sprint(showerror, caught)) : rethrow()
+    end
+end
+
+@testset "TD12 (a): the array manifest equals the generated config list; each member's command and environment are the launcher's [MPC plan Sec. 2.13; experiments/launch.jl]" begin
+    sandbox = script_sandbox("array_member.jl")
+    launcher = launcher_sandbox()
+    repository = array_repository(mktempdir())
+    root = mktempdir()
+    path = manifest_file(sandbox, repository, GENERATED_MEMBERS; name = "stub_array.toml")
+
+    written = TOML.parsefile(path)
+    @test [(member["script"], member["config"], member["replicates"]) for member in get(written, "members", [])] ==
+        GENERATED_MEMBERS
+    @test get(written, "job", nothing) == TEST_JOB
+    @test get(written, "seed", nothing) == 1
+
+    plan = in_test_git(root) do
+        Base.invokelatest(sandbox_global(launcher, :batch_plan), batch_config(GENERATED_MEMBERS), repository)
+    end
+    expected = only(plan).members
+    manifest = in_test_git(root) do
+        Base.invokelatest(sandbox_global(sandbox, :array_manifest), written, repository)
+    end
+    @test [member.label for member in manifest.members] == ["stub_a-r1", "stub_a-r2", "stub_b-r1"]
+    @test manifest.members == expected
+
+    batch = call_sandbox(sandbox, :array_batch_name, path)
+    @test batch == "array_stub_array"
+    @testset "index $index, $(member.label)" for (index, member) in enumerate(expected)
+        task = in_test_git(root) do
+            Base.invokelatest(sandbox_global(sandbox, :array_task), path, index; repository, root)
+        end
+        launched = in_test_git(root) do
+            Base.invokelatest(sandbox_global(launcher, :member_command), member, repository, root, batch)
+        end
+        @test task.member == member
+        @test task.command.exec == launched.exec
+        @test task.command.env == launched.env
+    end
+
+    # Outside 1:N the index is refused, naming it; so is a dirty repository, naming it, as
+    # the launcher refuses one.
+    @testset "index $index refused" for index in (0, length(expected) + 1)
+        message = refusal(
+            () -> in_test_git(root) do
+                Base.invokelatest(sandbox_global(sandbox, :array_task), path, index; repository, root)
+            end
+        )
+        @test message !== nothing && occursin(string(index), message)
+    end
+    write(joinpath(repository, "untracked.jl"), "x = 1\n")
+    message = refusal(
+        () -> in_test_git(root) do
+            Base.invokelatest(sandbox_global(sandbox, :array_task), path, 1; repository, root)
+        end
+    )
+    @test message !== nothing && (occursin(repository, message) || occursin(realpath(repository), message))
+end
+
+@testset "TD12 (b): the job script, generated from the manifest header, holds the Myriad directives; a header without memory or walltime is refused [MPC plan Sec. 2.13, Sec. 11 of 2026-12-10]" begin
+    sandbox = script_sandbox("cluster", "slurm_array.jl")
+    repository = array_repository(mktempdir())
+    root = mktempdir()
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    script(path::AbstractString) = in_test_git(root) do
+        Base.invokelatest(sandbox_global(sandbox, :job_script), path; repository, root, julia)
+    end
+
+    path = manifest_file(sandbox, repository, GENERATED_MEMBERS)
+    text = script(path)
+    lines = split(text, '\n')
+    @test startswith(text, "#!/bin/bash\n")
+    # Myriad facts of 2026-12-10: QOS 1cpu72h for one core, node type D (Xeon Gold 6240),
+    # --mem always given; 4096 MiB and 7200 s from TEST_JOB; three tasks.
+    @testset "$directive" for directive in (
+            "#SBATCH --qos=1cpu72h", "#SBATCH --constraint=D", "#SBATCH --mem=4096M",
+            "#SBATCH --time=0-02:00:00", "#SBATCH --array=1-3", "#SBATCH --ntasks=1",
+            "#SBATCH --cpus-per-task=1",
+        )
+        @test count(==(directive), lines) == 1
+    end
+    @test count(line -> startswith(line, "#SBATCH --mem"), lines) == 1
+    @test "export JULIA_CPU_TARGET=cascadelake" in lines
+    @test "export RESULTS_ROOT=$(Base.shell_escape(root))" in lines
+    member_line = Base.shell_escape(
+        julia, "--startup-file=no", "--project=$repository", joinpath(repository, "experiments", "array_member.jl"), path,
+    ) * " \"\$SLURM_ARRAY_TASK_ID\""
+    @test count(line -> endswith(line, member_line), lines) == 1
+
+    # D-HH:MM:SS for a walltime over one day: 90061 s = 1 d 1 h 1 min 1 s; 3 days exactly.
+    @test "#SBATCH --time=1-01:01:01" in split(script(manifest_file(sandbox, repository, GENERATED_MEMBERS; job = merge(TEST_JOB, Dict("walltime_s" => 90061)))), '\n')
+    @test "#SBATCH --time=3-00:00:00" in split(script(manifest_file(sandbox, repository, GENERATED_MEMBERS; job = merge(TEST_JOB, Dict("walltime_s" => 259200)))), '\n')
+
+    refused = (
+        "no memory_bytes" => (delete!(copy(TEST_JOB), "memory_bytes"), GENERATED_MEMBERS, ["memory_bytes"]),
+        "no walltime_s" => (delete!(copy(TEST_JOB), "walltime_s"), GENERATED_MEMBERS, ["walltime_s"]),
+        "memory not whole MiB" => (merge(TEST_JOB, Dict("memory_bytes" => 4096 * MIB + 1)), GENERATED_MEMBERS, ["memory_bytes", string(4096 * MIB + 1)]),
+        "walltime above the QOS's 3 days" => (merge(TEST_JOB, Dict("walltime_s" => 259201)), GENERATED_MEMBERS, ["walltime_s", "259201"]),
+        "unknown job entry" => (merge(TEST_JOB, Dict("mem" => "4G")), GENERATED_MEMBERS, ["mem"]),
+        "member with two Julia threads" => (TEST_JOB, [("stub.jl", "stub_t2.toml", 1)], ["stub_t2", "julia_threads"]),
+    )
+    @testset "$case refused" for (case, (job, members, named)) in refused
+        message = refusal(() -> script(manifest_file(sandbox, repository, members; job)))
+        @test message !== nothing && all(name -> occursin(name, message), named)
+    end
+end
+
+@testset "TD12 (c): start_run records SLURM_ARRAY_JOB_ID and SLURM_ARRAY_TASK_ID when set, neither when not [MPC plan Sec. 2.13]" begin
+    repository = test_repository(mktempdir())
+    config = test_config(mktempdir())
+    variables = ("SLURM_ARRAY_JOB_ID" => "slurm_array_job_id", "SLURM_ARRAY_TASK_ID" => "slurm_array_task_id")
+    set = withenv("SLURM_ARRAY_JOB_ID" => "4242", "SLURM_ARRAY_TASK_ID" => "7") do
+        test_start_run("x1", config; root = mktempdir(), repository, start_time = T0)
+    end
+    record = TOML.parsefile(joinpath(set.directory, "provenance.toml"))
+    @test get(record, "slurm_array_job_id", nothing) == "4242"
+    @test get(record, "slurm_array_task_id", nothing) == "7"
+    unset = withenv((variable => nothing for (variable, _) in variables)...) do
+        test_start_run("x1", config; root = mktempdir(), repository, start_time = T0)
+    end
+    unset_record = TOML.parsefile(joinpath(unset.directory, "provenance.toml"))
+    @testset "$key absent" for (_, key) in variables
+        @test !haskey(unset_record, key)
+    end
+end
+
+@testset "W14: a manifest outside the repository or not tracked by git is refused by the member, the generator and the check, naming it [experiments/launch.jl relative_file; MPC plan Sec. 2.13]" begin
+    member = script_sandbox("array_member.jl")
+    generator = script_sandbox("cluster", "slurm_array.jl")
+    check = script_sandbox("array_check.jl")
+    repository = array_repository(mktempdir())
+    root = mktempdir()
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    outside = joinpath(mktempdir(), "outside_array.toml")
+    Base.invokelatest(sandbox_global(member, :write_array_manifest), outside, 1, TEST_JOB, GENERATED_MEMBERS)
+    untracked = manifest_file(member, repository, GENERATED_MEMBERS; name = "untracked_array.toml", commit = false)
+    users = (
+        "array_task" => path -> Base.invokelatest(sandbox_global(member, :array_task), path, 1; repository, root),
+        "job_script" => path -> Base.invokelatest(sandbox_global(generator, :job_script), path; repository, root, julia),
+        "check_array" => path -> Base.invokelatest(sandbox_global(check, :check_array), path; repository, root),
+    )
+    @testset "$user, $case" for (user, call) in users, (case, path, reason) in (
+                ("outside", outside, "outside the repository"), ("untracked", untracked, "not tracked"),
+            )
+        message = refusal(() -> in_test_git(() -> call(path), root))
+        @test message !== nothing && occursin(basename(path), message) && occursin(reason, message)
+    end
+    @test isempty(readdir(root))
+end
+
+"""
+    fabricated_run(root::AbstractString, label::AbstractString, batch::AbstractString; commit::AbstractString, dirty::Bool = false, finished::Bool = true) -> String
+
+A run directory `<root>/stub_<label>` with a provenance record as a member of `batch`
+would write it, recording `commit`, `dirty` and, if `finished`, an `end_time`. Return it.
+"""
+function fabricated_run(
+        root::AbstractString, label::AbstractString, batch::AbstractString;
+        commit::AbstractString, dirty::Bool = false, finished::Bool = true,
+    )
+    directory = mkpath(joinpath(root, "stub_" * label))
+    record = Dict{String, Any}(
+        "commit" => commit, "dirty" => dirty, "on_origin_main" => false, "seed" => 1,
+        "start_time" => "2026-12-11T00:00:00.000Z", "run_label" => label, "batch" => batch,
+    )
+    finished && (record["end_time"] = "2026-12-11T00:00:01.000Z")
+    open(io -> TOML.print(io, record), joinpath(directory, "provenance.toml"), "w")
+    return directory
+end
+
+@testset "TD13: array_check flags complete, unfinished, other-commit, dirty and missing members as the launcher's batch check does, and writes the resubmission list [MPC plan Sec. 2.13; experiments/launch.jl]" begin
+    sandbox = script_sandbox("array_check.jl")
+    launcher = launcher_sandbox()
+    repository = array_repository(mktempdir())
+    path = manifest_file(sandbox, repository, [("stub.jl", "stub_a.toml", 5)])
+    commit = test_git(repository, ["rev-parse", "HEAD"])
+    batch = call_sandbox(sandbox, :array_batch_name, path)
+    root = mktempdir()
+    fabricated_run(root, "stub_a-r1", batch; commit)
+    fabricated_run(root, "stub_a-r2", batch; commit, finished = false)
+    fabricated_run(root, "stub_a-r3", batch; commit = "f"^40)
+    fabricated_run(root, "stub_a-r4", batch; commit, dirty = true)
+    # stub_a-r5 has no run directory. A run of another batch with r5's label is not its.
+    fabricated_run(root, "stub_a-r5", "array_other"; commit)
+
+    directory = in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :check_array), path; repository, root), root)
+    record = TOML.parsefile(joinpath(directory, "batch.toml"))
+    problems = get(record, "problems", String[])
+
+    # The launcher's own check on the same run directories.
+    directories = call_sandbox(launcher, :member_run_directories, root, batch)
+    expected = String[]
+    records = Dict{String, Any}()
+    for k in 1:5
+        member = Dict{String, Any}("label" => "stub_a-r$k", "exitcode" => 0, "termsignal" => 0)
+        provenance, found = call_sandbox(launcher, :member_outcome!, member, directories)
+        append!(expected, found)
+        provenance === nothing || (records[member["label"]] = provenance)
+    end
+    append!(expected, call_sandbox(launcher, :batch_problems, commit, records))
+    @test problems == expected
+    @test get(record, "failed", nothing) === true
+    @test get(record, "commit", nothing) == commit
+    @test get(record, "batch", nothing) == batch
+
+    @test length(problems) == 4
+    @testset "$label: $reason" for (label, reason) in (
+            ("stub_a-r2", "end_time"), ("stub_a-r3", "commit"), ("stub_a-r4", "dirty"), ("stub_a-r5", "0 run directories"),
+        )
+        @test count(problem -> occursin(label, problem) && occursin(reason, problem), problems) == 1
+    end
+    @test !any(problem -> occursin("stub_a-r1", problem), problems)
+    @test read(joinpath(directory, "resubmit.txt"), String) == "2,3,4,5\n"
+    @test get(record, "resubmit", nothing) == [2, 3, 4, 5]
+
+    members = get(record, "members", [])
+    @test [get(member, "index", nothing) for member in members] == 1:5
+    @test [get(member, "label", nothing) for member in members] == ["stub_a-r$k" for k in 1:5]
+    @test realpath(members[1]["run_directory"]) == realpath(joinpath(root, "stub_stub_a-r1"))
+    @test members[1]["commit"] == commit && members[1]["dirty"] === false && haskey(members[1], "end_time")
+    @test !haskey(members[2], "end_time")
+    @test !haskey(members[5], "run_directory")
+
+    # Every member complete: the batch passes and nothing is to be resubmitted.
+    clean_root = mktempdir()
+    for k in 1:5
+        fabricated_run(clean_root, "stub_a-r$k", batch; commit)
+    end
+    clean = in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :check_array), path; repository, root = clean_root), clean_root)
+    clean_record = TOML.parsefile(joinpath(clean, "batch.toml"))
+    @test get(clean_record, "failed", nothing) === false
+    @test isempty(get(clean_record, "problems", ["missing"]))
+    @test read(joinpath(clean, "resubmit.txt"), String) == "\n"
+end
+
+@testset "W14 smoke: the dry-run manifest checks and gives a two-task job script on an empty results root [experiments rule; MPC plan Sec. 5]" begin
+    manifest = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "cluster", "smoke.toml")
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    root = mktempdir()
+    directory = withenv("RESULTS_ROOT" => root) do
+        Base.invokelatest(sandbox_global(script_sandbox("array_check.jl"), :check_array), manifest; repository, root)
+    end
+    record = TOML.parsefile(joinpath(directory, "batch.toml"))
+    @test [member["label"] for member in record["members"]] == ["cycle_smoke-r1", "css_cycle_smoke-r1"]
+    @test record["failed"] === true
+    @test read(joinpath(directory, "resubmit.txt"), String) == "1,2\n"
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    text = withenv("RESULTS_ROOT" => root) do
+        Base.invokelatest(sandbox_global(script_sandbox("cluster", "slurm_array.jl"), :job_script), manifest; repository, root, julia)
+    end
+    @test "#SBATCH --array=1-2" in split(text, '\n')
+end

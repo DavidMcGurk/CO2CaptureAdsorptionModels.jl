@@ -47,6 +47,9 @@ if TIER in ("fast", "all")
         # the launcher (PF13-PF15) and the throughput report (PF16).
         include("runs_parallel.jl")
         include("launcher.jl")
+        # W14 of the MPC plan: the Slurm job array, its member script, provenance and
+        # end-of-batch check (TD12, TD13); uses the throwaway repositories of launcher.jl.
+        include("cluster_array.jl")
         include("throughput_report.jl")
         include("reference_loader.jl")
         # X1 refinement analysis (W7): src/refinement.jl on synthetic sequences and Celik Table 1.

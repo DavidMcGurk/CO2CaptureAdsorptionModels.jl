@@ -1,0 +1,20 @@
+# Array manifest of the cluster dry run (MPC plan Sec. 5) and smoke manifest of
+# experiments/array_check.jl: the smoke configs of cycle.jl and css_cycle.jl as a two-task
+# array (experiments/cluster/README.md). Not a result.
+seed = 1
+
+# Per task. Not measured: generous for two smoke runs that load Mocca and may compile;
+# the dry run's maxrss_bytes and wall times are what later manifests are sized from.
+[job]
+memory_bytes = 8589934592   # 8 GiB
+walltime_s = 3600           # 1 h
+
+[[members]]
+script = "experiments/cycle.jl"
+config = "experiments/configs/cycle_smoke.toml"
+replicates = 1
+
+[[members]]
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/css_cycle_smoke.toml"
+replicates = 1
