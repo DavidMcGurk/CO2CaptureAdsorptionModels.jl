@@ -53,7 +53,7 @@ runs = [
 [[sequences]]
 name = "BT200"         # breakthrough, base, N = 200, max_dt = 1, 1/2, 1/4, 1/8 s
 variable = "max_dt"
-noise_set = "FP_breakthrough"
+noise_set = "FP_bt_n200"
 runs = [
     "breakthrough_20261208T012127.483Z_e63e91d",
     "breakthrough_20261208T012127.482Z_e63e91d",
@@ -309,6 +309,10 @@ runs = ["css_cycle_20261206T174330.180Z_4c77359", "css_cycle_20261206T174330.082
 [[tolerance_sets]]
 name = "FP_plain_n30"      # plain 500, base, (30, 1/8 s), 1e-6 (C30's finest level), 1e-8 (W8b question 5, amended)
 runs = ["cycle_20261207T222556.546Z_e63e91d", "cycle_20261210T183137.270Z_b98f7a2"]
+
+[[tolerance_sets]]
+name = "FP_bt_n200"        # breakthrough, base, (200, 1/8 s), 1e-6 (BT200's finest level), 1e-8 (W7 question 3: flagged near the borrowed floor, 2026-12-11)
+runs = ["breakthrough_20261207T231952.609Z_e63e91d", "breakthrough_20261211T093054.660Z_f79b715"]
 
 # Part (iii): the cycle changes of the last plain cycles (design choice C11: as many as
 # confirm_cycles).
