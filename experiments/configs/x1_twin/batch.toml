@@ -1,0 +1,12 @@
+# The Newton twin of C30's finest plain run (W8b P2 (b)).
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_twin/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1_twin/x1_c30_newton_n30_dt8.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
