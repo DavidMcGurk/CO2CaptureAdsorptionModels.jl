@@ -330,6 +330,65 @@ end
     @test read(joinpath(clean, "resubmit.txt"), String) == "\n"
 end
 
+@testset "W14: check_array writes a retry manifest of exactly the flagged members, under the next free <stem>_retry<n>, and none when all are complete [MPC plan Sec. 2.13; resubmission option (b), 2026-12-11]" begin
+    sandbox = script_sandbox("array_check.jl")
+    repository = array_repository(mktempdir())
+    job = merge(TEST_JOB, Dict("walltime_s" => 5400))
+    path = manifest_file(sandbox, repository, [("stub.jl", "stub_a.toml", 3), ("stub.jl", "stub_b.toml", 2)]; job)
+    stem = splitext(basename(path))[1]
+    commit = test_git(repository, ["rev-parse", "HEAD"])
+    batch = call_sandbox(sandbox, :array_batch_name, path)
+    root = mktempdir()
+    # Indices 1-5 are stub_a-r1, -r2, -r3, stub_b-r1, -r2: 1 unfinished, 3 missing, 5 dirty.
+    fabricated_run(root, "stub_a-r1", batch; commit, finished = false)
+    fabricated_run(root, "stub_a-r2", batch; commit)
+    fabricated_run(root, "stub_b-r1", batch; commit)
+    fabricated_run(root, "stub_b-r2", batch; commit, dirty = true)
+    check(manifest::AbstractString, results::AbstractString) =
+        in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :check_array), manifest; repository, root = results), results)
+
+    directory = check(path, root)
+    @test read(joinpath(directory, "resubmit.txt"), String) == "1,3,5\n"
+    record = TOML.parsefile(joinpath(directory, "batch.toml"))
+    retry_name = "$(stem)_retry1.toml"
+    @test get(record, "retry_manifest", nothing) == retry_name
+    retry_path = joinpath(directory, retry_name)
+    @test isfile(retry_path)
+    retry = TOML.parsefile(retry_path)
+    @test [(m["script"], m["config"], m["replicates"]) for m in get(retry, "members", [])] ==
+        [("stub.jl", "stub_a.toml", 2), ("stub.jl", "stub_b.toml", 1)]
+    @test get(retry, "job", nothing) == job
+    @test get(retry, "seed", nothing) == TOML.parsefile(path)["seed"]
+
+    # Committed beside the original, it is a manifest whose index k runs the k-th flagged member.
+    committed = joinpath(repository, retry_name)
+    cp(retry_path, committed)
+    test_git(repository, ["add", retry_name])
+    test_git(repository, ["commit", "-q", "-m", "retry manifest"])
+    original = in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :read_array_manifest), path, repository), root)
+    retried = in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :read_array_manifest), committed, repository), root)
+    @test [(m.script, m.config) for m in retried.members] == [(m.script, m.config) for m in original.members[[1, 3, 5]]]
+    @test retried.job == original.job
+    @test call_sandbox(sandbox, :array_batch_name, committed) != batch
+
+    # With <stem>_retry1.toml in the manifest's directory, the next check writes _retry2.
+    second = check(path, root)
+    @test get(TOML.parsefile(joinpath(second, "batch.toml")), "retry_manifest", nothing) == "$(stem)_retry2.toml"
+    @test isfile(joinpath(second, "$(stem)_retry2.toml"))
+
+    # Every member complete at the current commit (the retry manifest's commit moved HEAD):
+    # no retry manifest.
+    clean_root = mktempdir()
+    head = test_git(repository, ["rev-parse", "HEAD"])
+    for label in ("stub_a-r1", "stub_a-r2", "stub_a-r3", "stub_b-r1", "stub_b-r2")
+        fabricated_run(clean_root, label, batch; commit = head)
+    end
+    clean = check(path, clean_root)
+    @test get(TOML.parsefile(joinpath(clean, "batch.toml")), "failed", nothing) === false
+    @test !haskey(TOML.parsefile(joinpath(clean, "batch.toml")), "retry_manifest")
+    @test !any(name -> occursin("_retry", name), readdir(clean))
+end
+
 @testset "W14 smoke: the dry-run manifest checks and gives a two-task job script on an empty results root [experiments rule; MPC plan Sec. 5]" begin
     manifest = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "cluster", "smoke.toml")
     repository = pkgdir(CO2CaptureAdsorptionModels)

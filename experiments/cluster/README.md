@@ -68,7 +68,27 @@ When every task has ended:
 cd ~/ccam && RESULTS_ROOT=~/ccam-results julia --project experiments/array_check.jl experiments/configs/cluster/<manifest>.toml
 ```
 
-It writes `array_check_<manifest stem>_<stamp>_<commit>/` to the results root, with `batch.toml` (per member: run directory, commit, clean tree, `on_origin_main`, `end_time`; `failed` and `problems` as the launcher's batch check defines them) and `resubmit.txt`, the array indices of the members with a problem. It exits with code 1 if the batch failed. Exit codes and memory are not in it; `sacct` has them. Failed members can be resubmitted with `sbatch --array=$(cat <check directory>/resubmit.txt) job.sh` (the command line overrides the script's `--array`); a member that left an unfinished run directory then has two, which the check reports.
+It writes `array_check_<manifest stem>_<stamp>_<commit>/` to the results root, with `batch.toml` (per member: run directory, commit, clean tree, `on_origin_main`, `end_time`; `failed` and `problems` as the launcher's batch check defines them) and `resubmit.txt`, the array indices of the members with a problem. It exits with code 1 if the batch failed. Exit codes and memory are not in it; `sacct` has them.
+
+### Resubmitting failed members
+
+If any member has a problem, the check's run directory also holds a retry manifest, `<stem>_retry<n>.toml` (named in `batch.toml` as `retry_manifest`): the same `seed` and `[job]`, and exactly the members to resubmit, in order, so that its array index k runs the k-th of them. `n` is one more than the largest retry number already beside the manifest; a retry of a retry continues the sequence (`<stem>_retry2`, not `<stem>_retry1_retry1`). Its own stem gives it its own batch name, so a retried member never becomes a second run directory of the original batch. Replicate numbers restart from 1 in the retry's batch. Do not resubmit the original manifest with `--array=…`.
+
+On the Mac (or wherever commits are made), then on Myriad:
+
+```sh
+# Mac: copy the retry manifest beside the original, commit, merge to origin/main
+scp myriad-ng.rc.ucl.ac.uk:ccam-results/<check directory>/<stem>_retry<n>.toml experiments/configs/cluster/
+git add experiments/configs/cluster/<stem>_retry<n>.toml && git commit -m "Retry manifest for <stem>"
+# Myriad: move the clone to that commit, generate and submit as for any batch
+git -C ~/ccam fetch && git -C ~/ccam checkout --detach <commit on origin/main>
+mkdir -p ~/ccam-jobs/<stem>_retry<n> && cd ~/ccam-jobs/<stem>_retry<n>
+RESULTS_ROOT=~/ccam-results julia --project=$HOME/ccam ~/ccam/experiments/cluster/slurm_array.jl \
+    ~/ccam/experiments/configs/cluster/<stem>_retry<n>.toml > job.sh
+sbatch job.sh
+```
+
+Check the retry with `array_check.jl` on the retry manifest. The original batch's check stays as it was; the members' results are the complete ones of the original batch together with those of its retries.
 
 ## Copying back
 

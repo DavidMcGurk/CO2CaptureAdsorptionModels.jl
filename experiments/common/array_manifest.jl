@@ -81,15 +81,13 @@ directories by it. The prefix is added to every stem, also one that starts with
 array_batch_name(path::AbstractString) = "array_" * splitext(basename(path))[1]
 
 """
-    write_array_manifest(path::AbstractString, seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple}) -> String
+    array_manifest_text(seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple}) -> String
 
-Write a manifest to the new file `path` with `seed`, the `[job]` table `job` and one
-`[[members]]` table per `(script, config, replicates)` of the generated list `members`,
-in order, and return `path`. Throws if `path` exists. Nothing is checked here; the
+A manifest as TOML text with `seed`, the `[job]` table `job` and one `[[members]]` table
+per `(script, config, replicates)` of `members`, in order. Nothing is checked here; the
 manifest is checked where it is read.
 """
-function write_array_manifest(path::AbstractString, seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple})
-    ispath(path) && throw(ArgumentError("manifest file already exists: $(repr(path))"))
+function array_manifest_text(seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple})
     manifest = Dict{String, Any}(
         "seed" => seed, "job" => Dict{String, Any}(job),
         "members" => [
@@ -97,6 +95,17 @@ function write_array_manifest(path::AbstractString, seed::Integer, job::Abstract
                 for (script, config, replicates) in members
         ],
     )
-    open(io -> TOML.print(io, manifest; sorted = true), path, "w")
+    return sprint(io -> TOML.print(io, manifest; sorted = true))
+end
+
+"""
+    write_array_manifest(path::AbstractString, seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple}) -> String
+
+Write `array_manifest_text(seed, job, members)` to the new file `path`, for a generated
+list `members`, and return `path`. Throws if `path` exists.
+"""
+function write_array_manifest(path::AbstractString, seed::Integer, job::AbstractDict, members::AbstractVector{<:Tuple})
+    ispath(path) && throw(ArgumentError("manifest file already exists: $(repr(path))"))
+    write(path, array_manifest_text(seed, job, members))
     return path
 end
