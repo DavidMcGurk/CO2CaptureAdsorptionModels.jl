@@ -1,0 +1,12 @@
+# The 1e-8 breakthrough at N = 200, 1/8 s (BT200's own solver floor, W7 question 3).
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_floor/batch_bt200.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1_floor/x1_bt200_bt_n200_dt8_tol1e-8.toml"
+    replicates = 1
+    script = "experiments/breakthrough.jl"
