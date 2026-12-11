@@ -478,12 +478,14 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
         @test close(twin["route_difference"], last_value("nn80") - last_value("pn80"))
         checks = eb24_rows(tables["iterative_error_check.csv"], "sequence" => "CN_plain", "id" => "v5-purity")
         @test sort([row["part"] for row in checks]) == ["css_delta_iter", "css_route_difference", "solver"]
-        # F7: the verdict on Eq. (A3)'s δ_iter and on the solver part; the route difference has none.
+        # W8b P2 (b): with a Newton twin, the verdict on the route difference and on the solver
+        # part; Eq. (A3)'s δ_iter is written with no verdict.
         for row in checks
             ratio = parse(Float64, row["delta"]) / abs(parse(Float64, row["phi_1"]))
-            expected = row["part"] == "css_route_difference" ? "" : string(ratio <= parse(Float64, row["e_ext"]) / 10)
+            expected = row["part"] == "css_delta_iter" ? "" : string(ratio <= parse(Float64, row["e_ext"]) / 10)
             @test row["passes"] == expected
         end
+        @test occursin("route difference decides", only(r for r in checks if r["part"] == "css_delta_iter")["note"])
         @test close(only(r for r in checks if r["part"] == "css_delta_iter")["delta"], EB24_RHO^5 / (1 - EB24_RHO))
         # A missing solver floor (SP: its set's step patterns differ) gives no delta and no verdict.
         sp = only(eb24_rows(tables["iterative_error_check.csv"], "sequence" => "SP", "id" => "v5-purity", "part" => "solver"))

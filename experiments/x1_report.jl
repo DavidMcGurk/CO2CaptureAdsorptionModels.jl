@@ -1515,8 +1515,9 @@ const CSS_DISTANCE_HEADER = [
 Columns of `iterative_error_check.csv` (W8b; celik2008 Sec. 8.1, U3): per resolved
 refinement row and iterative error (`solver`: the noise floor; `css_delta_iter`: |δ_iter|
 of Eq. (A3) at the finest plain run; `css_route_difference`: its route difference to a
-Newton twin, written with no verdict until the user decides, F7), |δ|/|φ_1| against
-e_ext^21/10.
+Newton twin), |δ|/|φ_1| against e_ext^21/10. Where a Newton twin not read at a fallback
+cycle exists, the verdict is on the route difference and δ_iter is written with no verdict
+(W8b P2 (b), decided 2026-12-11; D017); otherwise on δ_iter.
 """
 const ITERATIVE_ERROR_HEADER = ["sequence", "id", "part", "delta", "phi_1", "e_ext", "ratio", "limit", "passes", "note"]
 
@@ -2337,8 +2338,9 @@ end
 The rows of `iterative_error_check.csv` (celik2008 Sec. 8.1, U3): for each resolved
 refinement of a map row, the solver part of its noise floor against e_ext^21/10 on the
 finest level, and on a plain sequence the distance of its finest run from the cyclic
-steady state: |δ_iter| of celik2008 Eq. (A3), with the verdict, and, where the run has a
-Newton twin, the route difference beside it with no verdict (F7, open for decision).
+steady state: where the run has a Newton twin not read at a fallback cycle, the route
+difference with the verdict and |δ_iter| of celik2008 Eq. (A3) beside it with none (W8b P2
+(b); D017); otherwise |δ_iter| with the verdict.
 """
 function iterative_error_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, results::AbstractDict)
     rows = Vector{Any}[]
@@ -2346,17 +2348,23 @@ function iterative_error_rows(settings::NamedTuple, runs::AbstractDict, values::
     for ((name, id), r) in sort!(collect(results); by = first)
         (r.result !== nothing && r.class == :resolved && haskey(by_id, id)) || continue
         φ1, e_ext = first(r.values), r.result.e_ext
-        # (part, δ, verdict?, note): the verdict is given on the solver part and on Eq. (A3)'s δ_iter;
-        # the route difference is written beside it, with no verdict, until the user decides (F7).
+        # (part, δ, verdict?, note): the verdict on the solver part, and on the route difference where a
+        # Newton twin not at a fallback cycle exists, else on Eq. (A3)'s δ_iter (W8b P2 (b); D017).
         parts = Any[("solver", r.noise.noise, true, r.noise.note)]
         finest = first(r.used)
         if finest.script == "cycle"
             d = css_distance(settings, runs, values, finest, by_id[id])
+            twin_decides = false
             if d !== nothing && d.route !== nothing
-                push!(parts, ("css_route_difference", abs(d.route), false, "route difference to $(d.twin); no verdict (open for decision)"))
+                twin_decides = !at_fallback(runs[d.twin])
+                note = twin_decides ? "route difference to $(d.twin) (W8b P2 (b): the verdict where a Newton twin exists)" :
+                    "twin $(d.twin) read at a fallback cycle: no verdict"
+                push!(parts, ("css_route_difference", abs(d.route), twin_decides, note))
             end
             δ = (d === nothing || d.δ_iter === nothing) ? nothing : d.δ_iter
-            push!(parts, ("css_delta_iter", δ, true, δ === nothing ? "no per-cycle estimate (celik2008 A1-A3)" : "celik2008 Eq. (A3) at cycle $(d.cycle)"))
+            note = δ === nothing ? "no per-cycle estimate (celik2008 A1-A3)" : "celik2008 Eq. (A3) at cycle $(d.cycle)"
+            twin_decides && (note = join_notes(note, "no verdict: the route difference decides (W8b P2 (b))"))
+            push!(parts, ("css_delta_iter", δ, !twin_decides, note))
         end
         for (part, δ, verdict, note) in parts
             ratio = δ === nothing ? nothing : abs(δ) / abs(φ1)
