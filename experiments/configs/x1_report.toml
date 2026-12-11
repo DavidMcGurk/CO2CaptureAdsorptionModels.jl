@@ -280,6 +280,11 @@ name = "TC_finest"     # Table 6 at 0.07 bar, (400, 1/8 s): TC's plain run and T
 newton = "css_cycle_20261207T093546.291Z_4c77359"
 plain = "cycle_20261207T180536.640Z_e63e91d"
 
+[[newton_plain]]
+name = "C30_n30_dt8"      # C30's finest plain run and its Newton twin (W8b P2 (b), 2026-12-11)
+newton = "css_cycle_20261211T121511.700Z_2e9715e"
+plain = "cycle_20261207T222556.546Z_e63e91d"
+
 # ---- Solver noise floor, part (i): FP, loosest tolerance first (question 5) ----
 # Levels 1e-6 and 1e-8, each against the tightest of its set, 1e-8, the reference of
 # question 5 (c) as amended by decision M22. The FP runs at 1e-10 are not listed: at
