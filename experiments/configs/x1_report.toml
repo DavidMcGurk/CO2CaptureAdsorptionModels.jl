@@ -5,14 +5,15 @@
 # Every set is entered: FP (2026-12-06/07), TC, TN, TT (2026-12-07) and CN, CT, CV, BF, BN,
 # BT, TR, C30, CC, BT200, TM, BC (2026-12-07/08), each run ID taken from its batch's
 # batch.toml by run label. TR, an after-freeze set in the plan (question 12 (b)), has a
-# sequence per Table 6 row; its runs have no bed_end_flows.csv (merge B), so D009's long
-# evacuation is not measured by them.
+# sequence per Table 6 row; since W8b question 7 these are the 9 Dec reruns on the merge-B
+# code, which write bed_end_flows.csv (D009's long evacuation; [[replaced_runs]] below).
 # The levels each list takes are those of the set named in its comment (plan Sec. 2.3;
 # tools/x1_levels.toml). FP's runs are entered (step 3); its runs at T* = 1e-6 (decision
 # M22) are also the finest levels of the sets that share their level, so the coarser
 # levels of those sets go before them. The H7 front widths are rows of the observable map
-# (decision M11); the distance to a front and the near-front flag wait for W8b (decision
-# M12).
+# (decision M11); refinement.csv writes the slope, the distance to the nearest exit front
+# in front widths and the near-front flag at each sequence's finest level, as diagnostics
+# (decisions M12, M34).
 seed = 1
 
 [execution]
@@ -29,6 +30,7 @@ reference_file = "test/reference/haghpanah2013.toml"
 [[sequences]]
 name = "BN"            # breakthrough, base, N = 100, 200, 400, 800 (then BF's 1600) at max_dt = 1/8 s
 variable = "ncells"
+noise_set = "FP_breakthrough"
 runs = [
     "breakthrough_20261207T231952.702Z_e63e91d",
     "breakthrough_20261207T231952.609Z_e63e91d",
@@ -40,6 +42,7 @@ runs = [
 [[sequences]]
 name = "BT"            # breakthrough, base, N = 800, max_dt = 1, 1/2, 1/4, 1/8 s
 variable = "max_dt"
+noise_set = "FP_breakthrough"
 runs = [
     "breakthrough_20261207T232508.221Z_e63e91d",
     "breakthrough_20261207T232508.251Z_e63e91d",
@@ -50,6 +53,7 @@ runs = [
 [[sequences]]
 name = "BT200"         # breakthrough, base, N = 200, max_dt = 1, 1/2, 1/4, 1/8 s
 variable = "max_dt"
+noise_set = "FP_breakthrough"
 runs = [
     "breakthrough_20261208T012127.483Z_e63e91d",
     "breakthrough_20261208T012127.482Z_e63e91d",
@@ -60,6 +64,7 @@ runs = [
 [[sequences]]
 name = "CN_plain"      # cycle, plain 500, base, N = 50, 100, 200, 400 at 1/8 s
 variable = "ncells"
+noise_set = "FP_plain"
 runs = [
     "cycle_20261207T211222.757Z_e63e91d",
     "cycle_20261207T211222.730Z_e63e91d",
@@ -70,6 +75,7 @@ runs = [
 [[sequences]]
 name = "CN_newton"     # cycle, Newton, base, N = 50, 100, 200, 400 at 1/8 s
 variable = "ncells"
+noise_set = "FP_newton"
 runs = [
     "css_cycle_20261207T214544.845Z_e63e91d",
     "css_cycle_20261207T214240.391Z_e63e91d",
@@ -80,6 +86,7 @@ runs = [
 [[sequences]]
 name = "CT_plain"      # cycle, plain 500, base, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s
 variable = "max_dt"
+noise_set = "FP_plain"
 runs = [
     "cycle_20261207T214839.582Z_e63e91d",
     "cycle_20261207T214839.569Z_e63e91d",
@@ -90,6 +97,7 @@ runs = [
 [[sequences]]
 name = "CT_newton"     # cycle, Newton, base, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s
 variable = "max_dt"
+noise_set = "FP_newton"
 runs = [
     "css_cycle_20261207T222400.867Z_e63e91d",
     "css_cycle_20261207T222139.518Z_e63e91d",
@@ -100,6 +108,7 @@ runs = [
 [[sequences]]
 name = "C30"           # cycle, plain 500, base, N = 30, max_dt = 1 (CC), 1/2, 1/4, 1/8 s (CV)
 variable = "max_dt"
+noise_set = "FP_plain_n30"
 runs = [
     "cycle_20261208T010926.798Z_e63e91d",
     "cycle_20261208T010357.754Z_e63e91d",
@@ -111,6 +120,7 @@ runs = [
 [[sequences]]
 name = "TN"            # cycle, Newton, Table 6 at 0.07 bar, N = 50, 100, 200, 400 at 1/8 s
 variable = "ncells"
+noise_set = "FP_newton_table6"
 runs = [
     "css_cycle_20261207T202822.886Z_e63e91d",
     "css_cycle_20261207T202412.158Z_e63e91d",
@@ -121,6 +131,7 @@ runs = [
 [[sequences]]
 name = "TT"            # cycle, Newton, Table 6 at 0.07 bar, N = 400, max_dt = 1, 1/2, 1/4, 1/8 s (TN's)
 variable = "max_dt"
+noise_set = "FP_newton_table6"
 runs = [
     "css_cycle_20261207T204041.125Z_e63e91d",
     "css_cycle_20261207T203713.415Z_e63e91d",
@@ -131,21 +142,23 @@ runs = [
 [[sequences]]
 name = "TR_pl0.02bar"  # cycle, Newton, Table 6 at 0.02 bar, N = 50, 100, 200, 400 at 1/8 s (set TR, question 12 (b))
 variable = "ncells"
+noise_set = "FP_newton_table6"
 runs = [
-    "css_cycle_20261208T004717.843Z_e63e91d",
-    "css_cycle_20261208T002806.968Z_e63e91d",
-    "css_cycle_20261208T000356.610Z_e63e91d",
-    "css_cycle_20261207T233108.772Z_e63e91d",
+    "css_cycle_20261209T170351.903Z_bb7da09",
+    "css_cycle_20261209T164414.542Z_bb7da09",
+    "css_cycle_20261209T161949.609Z_bb7da09",
+    "css_cycle_20261209T154637.588Z_bb7da09",
 ]
 
 [[sequences]]
 name = "TR_pl0.1bar"   # cycle, Newton, Table 6 at 0.1 bar, N = 50, 100, 200, 400 at 1/8 s (set TR, question 12 (b))
 variable = "ncells"
+noise_set = "FP_newton_table6"
 runs = [
-    "css_cycle_20261208T005827.275Z_e63e91d",
-    "css_cycle_20261208T004041.890Z_e63e91d",
-    "css_cycle_20261208T001905.905Z_e63e91d",
-    "css_cycle_20261207T235124.802Z_e63e91d",
+    "css_cycle_20261209T171459.721Z_bb7da09",
+    "css_cycle_20261209T165700.635Z_bb7da09",
+    "css_cycle_20261209T163455.993Z_bb7da09",
+    "css_cycle_20261209T160714.782Z_bb7da09",
 ]
 
 # ---- Fixed-N runs, not refinement levels (plan Sec. 2.3): read into observables.csv only ----
@@ -293,6 +306,10 @@ runs = ["css_cycle_20261207T093546.291Z_4c77359", "css_cycle_20261207T094913.086
 name = "FP_newton_k1"      # Newton, base, (30, 1 s), 1e-6, 1e-8
 runs = ["css_cycle_20261206T174330.180Z_4c77359", "css_cycle_20261206T174330.082Z_4c77359"]
 
+[[tolerance_sets]]
+name = "FP_plain_n30"      # plain 500, base, (30, 1/8 s), 1e-6 (C30's finest level), 1e-8 (W8b question 5, amended)
+runs = ["cycle_20261207T222556.546Z_e63e91d", "cycle_20261210T183137.270Z_b98f7a2"]
+
 # Part (iii): the cycle changes of the last plain cycles (design choice C11: as many as
 # confirm_cycles).
 [noise_floor]
@@ -323,3 +340,67 @@ runs = [
 ]
 finest = "css_cycle_20261207T093546.291Z_4c77359"
 margin = ""
+
+# ---- Refinement analysis (W8b; docs/plans/haghpanah2013-reproduction-x1-refinement.md) ----
+# formal_order: the order of the scheme, upwind in space and backward Euler in time (X1
+# plan Sec. 2.1), at which an observed order is capped (M33, D014). flag_factor: a sequence
+# whose floor is borrowed is flagged when its smallest difference is within this many
+# floors (W7 question 3, approved test list). Each [[sequences]] entry names its solver
+# floor's tolerance set in noise_set (W8b question 5).
+[refinement]
+formal_order = 1.0
+flag_factor = 10.0
+
+# The pairs of an N sequence and a max_dt sequence sharing their finest point (W8b
+# question 1): (400, 1/8 s) for the cycles, (800, 1/8 s) for the breakthrough, where BN's
+# grid study ends at 800 and its 1600 level is only in BN's own refinement row. TR, C30
+# and BT200 are one-variable only.
+[[combined]]
+name = "C_plain"
+space = "CN_plain"
+time = "CT_plain"
+
+[[combined]]
+name = "C_newton"
+space = "CN_newton"
+time = "CT_newton"
+
+[[combined]]
+name = "C_table6"
+space = "TN"
+time = "TT"
+
+[[combined]]
+name = "C_breakthrough"
+space = "BN"
+time = "BT"
+
+# Bed-end runs of CN_newton on the merge-B code (W8b question 6 (b)), refined for variant
+# (b) of D008 only; CN_newton's refinement runs above are not switched. Filled by script
+# from batch_x1_cn_newton_rerun_20261210T185339.925Z_b98f7a2 (N = 50, 100, 200 at 1/8 s)
+# and batch_batch_20261210T183114.971Z_b98f7a2 (the FP Newton rerun at (400, 1/8 s)), by
+# run label, coarse to fine.
+[[bed_end_sequences]]
+name = "CN_newton_bed_end"
+variable = "ncells"
+noise_set = "FP_newton"
+runs = [
+    "css_cycle_20261210T185404.555Z_b98f7a2",
+    "css_cycle_20261210T185404.520Z_b98f7a2",
+    "css_cycle_20261210T185404.491Z_b98f7a2",
+    "css_cycle_20261210T183139.043Z_b98f7a2",
+]
+
+# The TR runs of 7-8 Dec replaced by the 9 Dec reruns of
+# batch_x1_tr_20261209T154615.929Z_bb7da09 (W8b question 7), IDs read from its batch.toml
+# by run label, in the same order; replaced_runs.csv compares the files both hold byte for
+# byte.
+[[replaced_runs]]
+name = "TR_pl0.02bar"
+old = ["css_cycle_20261208T004717.843Z_e63e91d", "css_cycle_20261208T002806.968Z_e63e91d", "css_cycle_20261208T000356.610Z_e63e91d", "css_cycle_20261207T233108.772Z_e63e91d"]
+new = ["css_cycle_20261209T170351.903Z_bb7da09", "css_cycle_20261209T164414.542Z_bb7da09", "css_cycle_20261209T161949.609Z_bb7da09", "css_cycle_20261209T154637.588Z_bb7da09"]
+
+[[replaced_runs]]
+name = "TR_pl0.1bar"
+old = ["css_cycle_20261208T005827.275Z_e63e91d", "css_cycle_20261208T004041.890Z_e63e91d", "css_cycle_20261208T001905.905Z_e63e91d", "css_cycle_20261207T235124.802Z_e63e91d"]
+new = ["css_cycle_20261209T171459.721Z_bb7da09", "css_cycle_20261209T165700.635Z_bb7da09", "css_cycle_20261209T163455.993Z_bb7da09", "css_cycle_20261209T160714.782Z_bb7da09"]

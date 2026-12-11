@@ -74,6 +74,32 @@ const EB_REPORT_HEADERS = Dict(
         "run", "ncells", "max_dt_s", "id", "role", "value", "finest_value", "difference", "atol", "atol_over_3",
         "ratio_to_atol", "within_atol_over_3", "margin", "ratio_to_margin", "note",
     ],
+    "refinement.csv" => [
+        "sequence", "variable", "id", "unit", "levels", "h", "h_lower", "cut", "values", "class", "s", "p_fine",
+        "p_coarse", "p_used", "capped", "phi_o", "e_d", "gci", "e_ext", "noise", "noise_set", "noise_run", "borrowed",
+        "near_noise_floor", "p_fine_tau_min", "p_fine_tau_max", "class_tau_bracket", "slope", "front_distance",
+        "near_front", "note",
+    ],
+    "targets.csv" => [
+        "combined", "route", "id", "unit", "class", "atol", "ncells", "max_dt_s", "run", "outside_fine_triples", "e_space",
+        "e_time", "e_d", "bar_discretisation", "e_it_solver", "e_it_css", "e_it_css_source", "d001_offset",
+        "delta_iter_last", "bar", "missing_parts", "within_atol_over_3", "smallest_pair", "smallest_pair_met",
+        "corner_run", "corner_value", "corner_residual", "note",
+    ],
+    "corners.csv" => [
+        "corner", "label", "run", "finest", "combined", "id", "ncells", "max_dt_s", "value", "predicted", "residual", "bar",
+        "outside_fine_triples", "note",
+    ],
+    "css_distance.csv" => [
+        "run", "id", "cycle", "window", "lambda", "lambda_ave", "epsilon_iter", "delta_iter", "newton_twin",
+        "route_difference", "note",
+    ],
+    "iterative_error_check.csv" => ["sequence", "id", "part", "delta", "phi_1", "e_ext", "ratio", "limit", "passes", "note"],
+    "bed_end.csv" => [
+        "run", "cycle", "step", "device", "n_CO2_mocca_mol", "n_CO2_paper_mol", "n_CO2_b_minus_paper_mol", "n_N2_mocca_mol",
+        "n_N2_paper_mol", "n_N2_b_minus_paper_mol", "n_backflow_mol", "purity_end_cell", "recovery_end_cell",
+    ],
+    "replaced_runs.csv" => ["name", "old_run", "new_run", "file", "identical"],
     "tolerance_choice.csv" => [
         "set", "run", "nonlinear_tolerance", "compared_run", "compared_tolerance", "id", "value", "compared_value",
         "difference", "atol", "atol_over_30", "within_atol_over_30", "step_patterns", "newton_converged",
@@ -281,13 +307,15 @@ eb33_excluded(run::NamedTuple) = run.route === :newton && (!eb33_converged(run) 
     eb33_performance(run::NamedTuple, cycle::Integer, column::AbstractString, header::AbstractVector{<:AbstractString}) -> Float64
 
 The synthetic `performance.csv` value of `column` in `cycle` of `run`: the column's index
-plus cycle/8 plus the run's offset, plus 0.5 on the Newton route and the run's extra for
+plus cycle/8 (or, for a plain run with a field `rho`, minus rho^cycle) plus the run's offset, plus 0.5 on the Newton route and the run's extra for
 the column; a plain run's `css_error_percent` is its error of that cycle.
 """
 function eb33_performance(run::NamedTuple, cycle::Integer, column::AbstractString, header::AbstractVector{<:AbstractString})
     run.route === :plain && column == "css_error_percent" && return run.errors[cycle]
     newton = run.route === :newton ? 0.5 : 0.0
-    return findfirst(==(column), header) + cycle / 8 + run.offset + newton + get(run.extra, column, 0.0)
+    # Optional `rho` (W8b's EB24): a plain run approaching its steady value geometrically.
+    trend = (run.route === :plain && haskey(run, :rho)) ? -run.rho^cycle : cycle / 8
+    return findfirst(==(column), header) + trend + run.offset + newton + get(run.extra, column, 0.0)
 end
 
 """
