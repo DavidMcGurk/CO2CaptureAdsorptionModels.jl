@@ -7,11 +7,13 @@ const CONFIG_COPY = "config.toml"
 const PROVENANCE_RECORD = "provenance.toml"
 
 # Environment variables recorded in the provenance under these keys when they are set:
-# the CPU target of the package images, the BLAS thread count, the scheduler's job IDs,
-# and the run label and batch name the launcher sets.
+# the CPU target of the package images, the BLAS thread count, the scheduler's job IDs
+# (for a Slurm job array also the array's job ID and the task's index), and the run label
+# and batch name the launcher and the array member set.
 const ENVIRONMENT_PROVENANCE = (
     "JULIA_CPU_TARGET" => "julia_cpu_target", "OPENBLAS_NUM_THREADS" => "openblas_num_threads",
-    "SLURM_JOB_ID" => "slurm_job_id", "SLURM_ARRAY_TASK_ID" => "slurm_array_task_id",
+    "SLURM_JOB_ID" => "slurm_job_id", "SLURM_ARRAY_JOB_ID" => "slurm_array_job_id",
+    "SLURM_ARRAY_TASK_ID" => "slurm_array_task_id",
     "PBS_JOBID" => "pbs_jobid", "LSB_JOBID" => "lsb_jobid",
     "CCAM_RUN_LABEL" => "run_label", "CCAM_BATCH" => "batch",
 )

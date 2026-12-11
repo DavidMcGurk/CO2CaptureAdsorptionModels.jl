@@ -231,6 +231,11 @@ end
         false
     end
     @test x2c_loaded
+    # The array manifests of the Slurm wrapper (W14 of the MPC plan; [job] and [[members]],
+    # no [phases]) are checked by its own reader, read_array_manifest, which also expands
+    # the members with the launcher's batch_plan.
+    array = Module(gensym(:array_check))
+    Base.include(array, joinpath(root, "experiments", "array_check.jl"))
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -248,6 +253,7 @@ end
     css_configs = String[]
     x1_report_configs = String[]
     batch_configs = String[]
+    array_manifests = String[]
     run_lists = String[]
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
@@ -260,6 +266,12 @@ end
             # test/runs.jl, as in PF15, so that variables a git hook sets do not redirect it.
             @test launcher_loaded && !isempty(withenv(() -> call_sandbox(launcher, :batch_plan, config, root), TEST_GIT_ENV...))
             push!(batch_configs, relpath(file, root))
+            continue
+        end
+        if haskey(config, "job") && haskey(config, "members")
+            manifest = withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...)
+            @test !isempty(manifest.members)
+            push!(array_manifests, relpath(file, root))
             continue
         end
         if occursin(joinpath("x1", "run_list"), file)
@@ -344,6 +356,7 @@ end
         "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
     )
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
+    @test array_manifests == [joinpath("experiments", "configs", "cluster", "smoke.toml")]
     @test x1_report_configs == joinpath.("experiments", "configs", ["x1_report.toml", "x1_report_smoke.toml"])
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
     # is committed: the throughput report writes them into its run directory (M4).
