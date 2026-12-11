@@ -372,13 +372,14 @@ end
     fp_files = filter(name -> startswith(name, "x1_fp_") && endswith(name, ".toml"), readdir(output))
     @test length(fp_files) == 15
     @test [count(name -> occursin("_$(route)_", name), fp_files) for route in ("bt", "plain", "newton")] == [3, 3, 9]
-    # 68 distinct runs with the options BF, TM and TR (plan Sec. 2.3), each listed once for
+    # 74 distinct runs: 68 with the options BF, TM and TR, and 6 of set CTF (plan Sec. 2.3, as
+    # amended 2026-12-11), each listed once for
     # the throughput report, also while T* is not decided.
-    @test length(TOML.parsefile(joinpath(output, "run_list", "x1_runs.toml"))["x1_runs"]) == 68
+    @test length(TOML.parsefile(joinpath(output, "run_list", "x1_runs.toml"))["x1_runs"]) == 74
     # The output directory must be empty, so that no stale config survives a regeneration.
     @test_throws ArgumentError generate(levels_path, output)
 
-    # With T* filled in (a test value, not a decision), every set's configs appear: 68
+    # With T* filled in (a test value, not a decision), every set's configs appear: 74
     # distinct runs with the options BF, TM and TR (plan Sec. 2.3), and still no batch (M4).
     synthetic = deepcopy(levels)
     synthetic["T_star"] = 1.0e-8
@@ -386,7 +387,7 @@ end
     open(io -> TOML.print(io, synthetic), synthetic_path, "w")
     synthetic_output = mktempdir()
     generate(synthetic_path, synthetic_output)
-    @test count(endswith(".toml"), readdir(synthetic_output)) == 68
+    @test count(endswith(".toml"), readdir(synthetic_output)) == 74
     @test !ispath(joinpath(synthetic_output, "batches"))
     # M4: a set's concurrency is no longer a level-file entry; it is refused, named.
     with_concurrency = deepcopy(levels)
@@ -409,7 +410,7 @@ end
 # M22 and M23 (2026-12-07): T* = 1e-6, chosen by question 5 (c) as amended by M22 (1e-6 against
 # 1e-8). Expected values are the decided ones of the plan, not output of the generator:
 # T* = 1e-6 (M22) in every config outside FP; confirmation at T* except in TC, at 1e-8
-# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 68 distinct runs written
+# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 74 distinct runs written
 # (plan Sec. 2.3), the 5 FP runs at T* listed also by the sets that share their level.
 @testset "M22: T* = 1e-6 in the level file and in every committed X1 config outside FP; confirmation per default 6 (M23) and M15 [X1 plan, question 5 (c) amended by M22; default 6 amended by M23; M15; Sec. 2.3]" begin
     root = pkgdir(CO2CaptureAdsorptionModels)
@@ -417,7 +418,7 @@ end
     @test levels["T_star"] == 1.0e-6
     directory = joinpath(root, "experiments", "configs", "x1")
     files = sort!(filter(endswith(".toml"), readdir(directory)))
-    @test length(files) == 68
+    @test length(files) == 74
     @testset "$file" for file in files
         config = TOML.parsefile(joinpath(directory, file))
         tolerance = config["numerics"]["nonlinear_tolerance"]
@@ -434,7 +435,7 @@ end
         end
     end
     entries = TOML.parsefile(joinpath(directory, "run_list", "x1_runs.toml"))["x1_runs"]
-    @test length(entries) == 68
+    @test length(entries) == 74
     # Every run is decided, so every entry names its script and committed config, and no
     # run at T* is left as a comment naming its FP twin, nor does the header introduce such
     # a list.
