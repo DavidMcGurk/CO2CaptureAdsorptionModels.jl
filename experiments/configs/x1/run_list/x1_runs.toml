@@ -805,6 +805,96 @@ script = "experiments/css_cycle.jl"
 config = "experiments/configs/x1/x1_tt_newton_n400_dt4_pl0.07bar.toml"
 
 [[x1_runs]]
+stem = "x1_ctf_plain_n400_dt16"
+sets = ["CTF"]
+kind = "cycle"
+parameter_set = "base"
+ncells = 400
+cycles = 500
+max_dt = 0.0625   # s
+first_dt = 0.003125   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/cycle.jl"
+config = "experiments/configs/x1/x1_ctf_plain_n400_dt16.toml"
+
+[[x1_runs]]
+stem = "x1_ctf_newton_n400_dt16"
+sets = ["CTF"]
+kind = "css"
+parameter_set = "base"
+ncells = 400
+max_dt = 0.0625   # s
+first_dt = 0.003125   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_ctf_newton_n400_dt16.toml"
+
+[[x1_runs]]
+stem = "x1_ctf_plain_n400_dt32"
+sets = ["CTF"]
+kind = "cycle"
+parameter_set = "base"
+ncells = 400
+cycles = 500
+max_dt = 0.03125   # s
+first_dt = 0.0015625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/cycle.jl"
+config = "experiments/configs/x1/x1_ctf_plain_n400_dt32.toml"
+
+[[x1_runs]]
+stem = "x1_ctf_newton_n400_dt32"
+sets = ["CTF"]
+kind = "css"
+parameter_set = "base"
+ncells = 400
+max_dt = 0.03125   # s
+first_dt = 0.0015625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_ctf_newton_n400_dt32.toml"
+
+[[x1_runs]]
+stem = "x1_ctf_newton_n400_dt16_pl0.07bar"
+sets = ["CTF"]
+kind = "css"
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+ncells = 400
+max_dt = 0.0625   # s
+first_dt = 0.003125   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_ctf_newton_n400_dt16_pl0.07bar.toml"
+
+[[x1_runs]]
+stem = "x1_ctf_newton_n400_dt32_pl0.07bar"
+sets = ["CTF"]
+kind = "css"
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+ncells = 400
+max_dt = 0.03125   # s
+first_dt = 0.0015625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_ctf_newton_n400_dt32_pl0.07bar.toml"
+
+[[x1_runs]]
 stem = "x1_tc_newton_n100_dt4_csstol1e-8_pl0.07bar"
 sets = ["TC"]
 kind = "css"

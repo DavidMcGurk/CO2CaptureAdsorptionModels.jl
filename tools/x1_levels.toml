@@ -245,6 +245,19 @@ levels = [
     { ncells = 400, max_dt = 0.125 },
 ]
 
+[[sets]]
+name = "CTF"
+status = "approved"
+purpose = "finer steps for the cycle time sequences (2026-12-11): the evacuation CO2 amount converges in time only below 1/8 s (exploratory probe), so CT and TT get 1/16 and 1/32 s at N = 400"
+routes = ["plain", "newton"]
+points = ["base"]
+levels = [
+    { ncells = 400, max_dt = 0.0625 },
+    { ncells = 400, max_dt = 0.03125 },
+    { routes = ["newton"], points = ["table6_007"], ncells = 400, max_dt = 0.0625 },
+    { routes = ["newton"], points = ["table6_007"], ncells = 400, max_dt = 0.03125 },
+]
+
 # Newton at the MPC acceptance tol 1e-8 and at tol 1e-9 (the corner), confirmed at 1e-8
 # (default 6 as amended by M23: 1e-10 cuts steps at (100, 1/4 s)); plain 500-cycle runs for the D001 offset (plan Sec. 2.7).
 [[sets]]
