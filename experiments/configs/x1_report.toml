@@ -2,11 +2,13 @@
 # docs/plans/haghpanah2013-reproduction-x1-error-budget.md, W8a, Sec. 2.3-2.7, 5). Run IDs
 # (directory names under results/) are entered as the X1 batches finish (plan Sec. 5,
 # steps 3, 4 and 7), coarse to fine; an empty list or "" is a placeholder and is skipped.
-# Every set is entered: FP (2026-12-06/07), TC, TN, TT (2026-12-07) and CN, CT, CV, BF, BN,
-# BT, TR, C30, CC, BT200, TM, BC (2026-12-07/08), each run ID taken from its batch's
-# batch.toml by run label. TR, an after-freeze set in the plan (question 12 (b)), has a
-# sequence per Table 6 row; since W8b question 7 these are the 9 Dec reruns on the merge-B
-# code, which write bed_end_flows.csv (D009's long evacuation; [[replaced_runs]] below).
+# Every set is entered: FP (2026-12-06/07), TC, TN, TT (2026-12-07), CN, CT, CV, BF, BN,
+# BT, TR, C30, CC, BT200, TM, BC (2026-12-07/08) and CTF (2026-12-11), each run ID taken
+# from its batch's batch.toml by run label. CTF's fine-time sequences are separate from
+# [[combined]]; the combined pairs retain their shared point at (400, 1/8 s) (W8b Q1).
+# TR, an after-freeze set in the plan (question 12 (b)), has a sequence per Table 6 row;
+# since W8b question 7 these are the 9 Dec reruns on the merge-B code, which write
+# bed_end_flows.csv (D009's long evacuation; [[replaced_runs]] below).
 # The levels each list takes are those of the set named in its comment (plan Sec. 2.3;
 # tools/x1_levels.toml). FP's runs are entered (step 3); its runs at T* = 1e-6 (decision
 # M22) are also the finest levels of the sets that share their level, so the coarser
@@ -106,6 +108,26 @@ runs = [
 ]
 
 [[sequences]]
+name = "CTF_plain"     # cycle, plain 500, base, N = 400, max_dt = 1/8, 1/16, 1/32 s
+variable = "max_dt"
+noise_set = "FP_plain"
+runs = [
+    "cycle_20261206T174328.774Z_4c77359",
+    "cycle_20261211T190534.144Z_5a6b325",
+    "cycle_20261211T190534.272Z_5a6b325",
+]
+
+[[sequences]]
+name = "CTF_newton"   # cycle, Newton, base, N = 400, max_dt = 1/8, 1/16, 1/32 s
+variable = "max_dt"
+noise_set = "FP_newton"
+runs = [
+    "css_cycle_20261207T093031.499Z_4c77359",
+    "css_cycle_20261211T190536.156Z_5a6b325",
+    "css_cycle_20261211T190536.111Z_5a6b325",
+]
+
+[[sequences]]
 name = "C30"           # cycle, plain 500, base, N = 30, max_dt = 1 (CC), 1/2, 1/4, 1/8 s (CV)
 variable = "max_dt"
 noise_set = "FP_plain_n30"
@@ -137,6 +159,16 @@ runs = [
     "css_cycle_20261207T203713.415Z_e63e91d",
     "css_cycle_20261207T203143.754Z_e63e91d",
     "css_cycle_20261207T093546.291Z_4c77359",
+]
+
+[[sequences]]
+name = "TTF"            # cycle, Newton, Table 6 at 0.07 bar, N = 400, max_dt = 1/8, 1/16, 1/32 s
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+runs = [
+    "css_cycle_20261207T093546.291Z_4c77359",
+    "css_cycle_20261211T190536.131Z_5a6b325",
+    "css_cycle_20261211T190536.168Z_5a6b325",
 ]
 
 [[sequences]]

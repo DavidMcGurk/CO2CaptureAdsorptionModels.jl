@@ -1163,6 +1163,38 @@ end
     end
 end
 
+@testset "CTF fine-time sequences stay separate from combined pairs [X1 refinement W8b Q1]" begin
+    config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "x1_report.toml"))
+    fine_sequences = filter(
+        sequence -> startswith(sequence["name"], "CTF") || sequence["name"] == "TTF",
+        config["sequences"],
+    )
+    @test [
+        (sequence["name"], sequence["variable"], sequence["noise_set"], sequence["runs"]) for sequence in fine_sequences
+    ] == [
+        (
+            "CTF_plain", "max_dt", "FP_plain",
+            ["cycle_20261206T174328.774Z_4c77359", "cycle_20261211T190534.144Z_5a6b325", "cycle_20261211T190534.272Z_5a6b325"],
+        ),
+        (
+            "CTF_newton", "max_dt", "FP_newton",
+            ["css_cycle_20261207T093031.499Z_4c77359", "css_cycle_20261211T190536.156Z_5a6b325", "css_cycle_20261211T190536.111Z_5a6b325"],
+        ),
+        (
+            "TTF", "max_dt", "FP_newton_table6",
+            ["css_cycle_20261207T093546.291Z_4c77359", "css_cycle_20261211T190536.131Z_5a6b325", "css_cycle_20261211T190536.168Z_5a6b325"],
+        ),
+    ]
+    @test [
+        (combined["name"], combined["space"], combined["time"]) for combined in config["combined"]
+    ] == [
+        ("C_plain", "CN_plain", "CT_plain"),
+        ("C_newton", "CN_newton", "CT_newton"),
+        ("C_table6", "TN", "TT"),
+        ("C_breakthrough", "BN", "BT"),
+    ]
+end
+
 @testset "M6: V6 rows of the map are read at Z = 0.01 and 0.05 only at N ≥ 100, at Z = 0.025 only at N ≥ 200, each where Z N is a face, fixed-N runs included [X1 plan default 9, decision M6]" begin
     sandbox = eb_report_sandbox()
     repository = pkgdir(CO2CaptureAdsorptionModels)
