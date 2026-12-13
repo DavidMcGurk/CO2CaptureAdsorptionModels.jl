@@ -1,8 +1,8 @@
 # Tests TD2-TD5, TD10, TD11, TD17 and TD18 of docs/plans/mpc-interface-and-training-data.md,
 # Sec. 4: the training-data generator experiments/mpc_training.jl (W11) with its smoke
 # configs, and the state files of src/plant/state_io.jl. The simulated runs are shared as
-# agreed on 2026-12-11: one nominal 3-cycle run serves TD2, TD3 (first root), TD4, TD10 and
-# TD18; separate runs only for the mismatch config, TD3's second root and other seed, TD5's
+# agreed on 2026-12-11: one nominal 3-cycle run serves TD2, TD3 (first root), TD4, TD10,
+# the beta column check (plan question 27) and TD18; separate runs only for the mismatch config, TD3's second root and other seed, TD5's
 # two 2-cycle runs and TD17. Every run writes under mktempdir() with RESULTS_ROOT; nothing
 # is written in the repository. Expected values come from the plan's rules, the package's
 # own verified functions (the protocol of PI22, the ledger of PI16-PI21, the excitation of
@@ -669,6 +669,20 @@ end
             N = td_settings(run.config).ncells
             @test td_identical(td_state(run.directory, k, "cycle_end", N), td_state(run.directory, k + 1, "cycle_start", N))
         end
+    end
+end
+
+@testset "cycles.csv beta: the stream-total formula on the row's own ledger columns, bit for bit [formal statement, Prediction model; plan question 27]" begin
+    cycles = td_table(td_nominal_run().directory, "cycles.csv")
+    @test "beta" in cycles.header
+    @test length(cycles.rows) >= 2
+    for k in 1:length(cycles.rows)
+        row = only(td_rows(cycles, k))
+        n_CO2 = (device, step) -> parse(Float64, row["n_CO2_$(device)_$(step)_mol"])
+        # The order of operations of cycle_outcome, so that the two agree to the bit.
+        n_fed = n_CO2(FEED_DEVICE, :press) + n_CO2(FEED_DEVICE, :ads)
+        beta = (n_fed - n_CO2(EXTRACT_DEVICE, :evac) - n_CO2(PRODUCT_DEVICE, :ads) - n_CO2(PRODUCT_DEVICE, :bd)) / n_fed
+        @test parse(Float64, row["beta"]) === beta
     end
 end
 

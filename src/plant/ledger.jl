@@ -236,28 +236,33 @@ stream totals of the formal statement's end-of-cycle function h_cyc:
 - `n_fed`: the CO2 of `n_press` and `n_ads`, mol;
 - `Pu`, `Re`: purity and recovery (1), the formal statement's names for the values of the
   Haghpanah-layer functions `purity` and `recovery`, Eqs. (60), (61);
+- `beta`: the bed's CO2 change per CO2 fed (1), the MPC-layer output l = beta, from the
+  CO2 stream totals as the formal statement (Prediction model) defines it:
+  beta = Delta N_bed / n_fed = (n_fed - n_evac - n_raff - n_bd) / n_fed. Not a Haghpanah
+  equation (plan question 27); its inventory form differs from it by r_CO2 / n_fed
+  (plant-interface derivation, INV-5);
 - `E_press`, `E_ads`, `E_bd`, `E_evac`, `E_total`: J; `E_T`: J kg⁻¹, Eq. (70);
 - `t_cycle`: the realised cycle time, the sum of the step durations, s;
 - `productivity`: mol m⁻³ s⁻¹, Eq. (71) on the bed volume (M5 (a)) and the realised
   `t_cycle`.
 Errors are those of `purity`, `recovery`, `E_T` and `productivity`.
-Ref: [haghpanah2013, Eqs. (60), (61), (70), (71); E3, M4, M5 (a), U9]
+Ref: [haghpanah2013, Eqs. (60), (61), (70), (71); E3, M4, M5 (a), U9]; beta: formal statement, Prediction model (plan question 27)
 """
 function cycle_outcome(ledger::Ledger, p::Haghpanah2013Parameters)
     c, e = p.column, p.energy
     n_press = ledger_moles(ledger, FEED_DEVICE, :press)
     n_ads = ledger_moles(ledger, FEED_DEVICE, :ads)
+    n_raff = ledger_moles(ledger, PRODUCT_DEVICE, :ads)
+    n_bd = ledger_moles(ledger, PRODUCT_DEVICE, :bd)
     n_evac = ledger_moles(ledger, EXTRACT_DEVICE, :evac)
+    n_fed = n_press[1] + n_ads[1]
     E_total = sum(ledger.E)
     t_realised = sum(ledger.duration)
     return (;
-        n_press, n_ads,
-        n_raff = ledger_moles(ledger, PRODUCT_DEVICE, :ads),
-        n_bd = ledger_moles(ledger, PRODUCT_DEVICE, :bd),
-        n_evac,
-        n_fed = n_press[1] + n_ads[1],
+        n_press, n_ads, n_raff, n_bd, n_evac, n_fed,
         Pu = purity(n_evac),
         Re = recovery(n_evac[1], n_press[1], n_ads[1]),
+        beta = (n_fed - n_evac[1] - n_raff[1] - n_bd[1]) / n_fed,
         E_press = ledger.E[step_index(:press)], E_ads = ledger.E[step_index(:ads)],
         E_bd = ledger.E[step_index(:bd)], E_evac = ledger.E[step_index(:evac)],
         E_total,

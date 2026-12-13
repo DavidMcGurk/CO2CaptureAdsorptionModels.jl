@@ -92,7 +92,9 @@ the cycle's start), the plan that ended adsorption (`decision_source`, 0 for the
 plan) and whether rules 4 or 5 moved the stop (`upper_bound`, `merged`); the ledger
 (`LEDGER_COLUMNS`); the purity `Pu` and recovery `Re` (1, `cycle_outcome`; the run's
 `css_performance.csv` of the Newton route keeps the Haghpanah names `purity` and
-`recovery` for the same quantities); the CO2 and N2 balance residuals and their bound
+`recovery` for the same quantities); `beta`, the bed's CO2 change per CO2 fed from the
+stream totals, (n_fed - n_evac - n_raff - n_bd) / n_fed of CO2 (1, `cycle_outcome`; the
+formal statement's output l = beta, plan question 27); the CO2 and N2 balance residuals and their bound
 without the rounding term (mol); and the feed statistics over
 the cycle's segments, weighted by their durations: mean, minimum and maximum of y_feed (1)
 and of v_feed (m s⁻¹).
@@ -101,7 +103,7 @@ const CYCLES_HEADER = [
     "cycle", "warmup", "class", "t_run_start_s", "t_run_end_s", "t_press_realised_s", "t_ads_realised_s",
     "t_bd_realised_s", "t_evac_realised_s",
     "t_ads_committed_s", "P_I_committed_Pa", "decision_fixed_t_run_s", "decision_source", "upper_bound", "merged",
-    LEDGER_COLUMNS..., "Pu", "Re", "residual_CO2_mol", "residual_N2_mol", "bound_mol",
+    LEDGER_COLUMNS..., "Pu", "Re", "beta", "residual_CO2_mol", "residual_N2_mol", "bound_mol",
     "y_feed_mean", "y_feed_min", "y_feed_max", "v_feed_mean_m_s", "v_feed_min_m_s", "v_feed_max_m_s",
 ]
 
@@ -622,7 +624,7 @@ function write_cycle(
             Any[
                 k; warmup; excited.class; record.t_run; record.t_run_end; durations.press; durations.ads; durations.bd;
                 durations.evac; decision.t_ads; decision.P_I; record.t_run; record.source; record.upper_bound; record.merged;
-                ledger_values(record.ledger); outcome.Pu; outcome.Re; record.residual[1]; record.residual[2];
+                ledger_values(record.ledger); outcome.Pu; outcome.Re; outcome.beta; record.residual[1]; record.residual[2];
                 record.bound; feed_statistics(segments)
             ],
         ),

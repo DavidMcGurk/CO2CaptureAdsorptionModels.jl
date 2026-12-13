@@ -3,7 +3,9 @@
 # records; PI20 on the nominal cycle of the shared plant fixture. Expected values are one
 # pass of the existing functions over the concatenated records (PI19), `cycle_performance`
 # on the same states (PI20) and closed forms written here from the spec's equations
-# (PI21). Nothing is written.
+# (PI21). Then beta = Delta N_bed / n_fed from the stream totals on a hand-built ledger
+# against its exact value, and the type stability of `cycle_outcome` (plan question 27).
+# Nothing is written.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 
@@ -347,4 +349,31 @@ end
         # At and below P_f throughout: zero.
         @test E_of([below, e.P_f, below, e.P_f, below]) == 0
     end
+end
+
+@testset "beta from stream totals: hand-built ledger [formal statement, Prediction model; plan question 27]" begin
+    p = haghpanah2013_parameters()
+    # Test inputs (CO2, N2), mol: n_fed = 0.25 + 0.75 = 1, n_evac = 0.5, n_raff = 0.25 and
+    # n_bd = 0.125 of CO2, so beta = (1 - 0.5 - 0.25 - 0.125) / 1 = 0.125. Dyadic values:
+    # every difference and the quotient are exact in binary floating point, so tolerance 0.
+    moles = (
+        (FEED_DEVICE, :press, (0.25, 0.5)), (FEED_DEVICE, :ads, (0.75, 2.0)), (PRODUCT_DEVICE, :ads, (0.25, 2.25)),
+        (PRODUCT_DEVICE, :bd, (0.125, 0.125)), (EXTRACT_DEVICE, :evac, (0.5, 0.0625)),
+    )
+    n = zeros(2, length(PLANT_DEVICES), length(CYCLE_STEPS))
+    for (device, step, (n_CO2, n_N2)) in moles
+        n[1, device_index(device), step_index(step)] = n_CO2
+        n[2, device_index(device), step_index(step)] = n_N2
+    end
+    # Test inputs: step energies (J) and durations (s), positive so that E_T and productivity are defined.
+    outcome = cycle_outcome(Ledger(n, [0.0, 1.0e3, 2.0e3, 4.0e3], [15.0, 30.0, 30.0, 40.0]), p)
+    @test outcome.n_fed === 1.0
+    @test outcome.beta === 0.125
+end
+
+@testset "cycle_outcome is type-stable with its beta field, on the nominal fixture cycle [julia-code rules, Style: @inferred]" begin
+    (; p, model, records) = plant_fixtures()
+    ledger = combine([segment_ledger(model, record) for record in records])
+    outcome = @inferred cycle_outcome(ledger, p)
+    @test outcome.beta isa Float64
 end

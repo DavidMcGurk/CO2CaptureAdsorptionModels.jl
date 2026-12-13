@@ -3,7 +3,9 @@
 # docs/derivations/plant-interface.md) against its closed form and against Mocca's, the
 # per-cycle balance residual (INV-5) within its bound (INV-6), the additivity of segment
 # ledgers and of segment balance residuals, and the mean temperatures against their
-# closed form. On the shared N = 10 fixtures of test/plant/fixtures.jl. Nothing is written.
+# closed form; and, on each PI18 cycle, beta from the stream totals against its inventory
+# form within B_k / n_fed (plan question 27). On the shared N = 10 fixtures of
+# test/plant/fixtures.jl. Nothing is written.
 using CO2CaptureAdsorptionModels
 using Mocca: Mocca
 
@@ -41,6 +43,43 @@ function inventory_synthetic_step(p::Haghpanah2013Parameters, step::Symbol, P_bo
         t_start = sum(dt[1:(first(ks) - 1)]),
     )
     return (; parts = [segment(1:3), segment(4:5), segment(6:9)], whole = segment(1:9))
+end
+
+"""
+    inventory_beta_forms(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> NamedTuple
+
+`(; stream, inventory, bound)`, all in 1, for the cycle the segment records `records`
+cover from the state `start` to the state `stop`: beta from the stream totals
+(`cycle_outcome`); its inventory form, the CO2 of `stop` minus that of `start` (gas plus
+adsorbed, `bed_inventory`; INV-1, INV-4) over n_fed; and B_k / n_fed, with B_k the
+`balance_bound` at the model's nonlinear tolerance (INV-6).
+"""
+function inventory_beta_forms(
+        model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
+    )
+    outcome = cycle_outcome(combine([segment_ledger(model, record) for record in records]), model.p)
+    first_inventory, last_inventory = bed_inventory(model, start), bed_inventory(model, stop)
+    dN_bed = (last_inventory.gas[1] + last_inventory.adsorbed[1]) - (first_inventory.gas[1] + first_inventory.adsorbed[1])
+    B_k = balance_bound(records, model.numerics.nonlinear_tolerance)
+    return (; stream = outcome.beta, inventory = dN_bed / outcome.n_fed, bound = B_k / outcome.n_fed)
+end
+
+"""
+    inventory_beta_checks(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> Nothing
+
+The beta assertions on one cycle (`inventory_beta_forms`): the stream and inventory forms
+differ by r_CO2 / n_fed (INV-5), so by at most B_k / n_fed (INV-6). B_k alone, as the
+approved test list states it: the rounding term B_fp (1e-12 mol) is left out.
+"""
+function inventory_beta_checks(
+        model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
+    )
+    @testset "beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
+        forms = inventory_beta_forms(model, records, start, stop)
+        @test forms.bound > 0
+        @test abs(forms.stream - forms.inventory) <= forms.bound
+    end
+    return nothing
 end
 
 @testset "PI16: bed inventory of a uniform state against its closed form [plant-interface derivation, INV-1; X2a derivation Sec. 4.1; haghpanah2013, Eq. (A.2); E1 (a); D005]" begin
@@ -99,6 +138,7 @@ end
         balance = plant_balance(model, collect(records), states[1], states[end])
         @test abs(balance.residual[1]) <= balance.bound
         @test abs(balance.residual[2]) <= balance.bound
+        inventory_beta_checks(model, collect(records), states[1], states[end])
     end
 
     @testset "balance_bound against the bound of C1 on the nominal cycle [fixtures_invariants.jl, fixture_balance_bound]" begin
@@ -123,6 +163,7 @@ end
         balance = plant_balance(own, cycle_records, start, stop)
         @test abs(balance.residual[1]) <= balance.bound
         @test abs(balance.residual[2]) <= balance.bound
+        inventory_beta_checks(own, cycle_records, start, stop)
     end
 
     @testset "feed that changes between segments" begin
@@ -142,6 +183,7 @@ end
         balance = plant_balance(own, cycle_records, start, stop)
         @test abs(balance.residual[1]) <= balance.bound
         @test abs(balance.residual[2]) <= balance.bound
+        inventory_beta_checks(own, cycle_records, start, stop)
     end
 end
 
