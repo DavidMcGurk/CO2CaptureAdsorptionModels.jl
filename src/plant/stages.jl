@@ -70,10 +70,11 @@ its canonical form. Positions compare and hash on `cycle`, `step` and `elapsed` 
 `elapsed` by value, so a position with and without a decision are `==`, hash alike and
 find each other as `Dict` keys.
 
-A segment of `:ads`, `:bd` or `:evac` fixes the decision: the position `advance` and
-`advance_to` return carries it, across step boundaries within the cycle. A `:press`
-segment passes the start's decision through, and the start of the next cycle carries
-none. Plan Sec. 2.11 and the decision of 2026-12-09; D011.
+A segment of `:bd` or `:evac` fixes the decision: the position `advance` and
+`advance_to` return carries it, across step boundaries within the cycle. A `:press` or
+`:ads` segment passes the start's decision through (none if the start carries none), so
+the plan may be revised during adsorption, and the start of the next cycle carries none.
+Plan Secs. 2.4, 2.11 and the decisions of 2026-12-09 and 2026-12-11 (PI40); D011.
 
     CyclePosition(cycle::Integer, step::Symbol, elapsed::Real) -> CyclePosition
     CyclePosition(cycle::Integer, step::Symbol, elapsed::Real, decision::CycleDecision) -> CyclePosition

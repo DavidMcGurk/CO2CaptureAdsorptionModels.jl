@@ -157,8 +157,9 @@ end
 Energy of the segment `record`, J, in the form `cycle_performance` uses for its step:
 pressurisation, blowdown and evacuation on the face flow F/c_up of the step's open device
 (feed, product, extract) and its boundary-side port pressure (feed `P_in`, product and
-extract `P_out`; Eqs. (57)-(59)); adsorption on Q = ε A v_feed of the segment's own
-`feed_input` (v̄ = 1, Eq. (14); D012) and the inlet face pressure of Eq. (36) from the
+extract `P_out`; Eqs. (57)-(59)); adsorption on Q = ε A v_feed with the `v_feed` of the
+segment's own `feed_input`, replacing Eq. (14)'s v̄ = 1 by v̄ = v_feed/v₀ (v₀ the reference velocity, Table 3; D012),
+and the inlet face pressure of Eq. (36) from the
 first-cell pressure `P_1`, on a grid of `ncells` cells. Right-endpoint sums over the
 ministeps `record.Δt` (D007).
 Ref: [haghpanah2013, Eqs. (14), (36), (66)-(69); E4 (b), E5 (a), U8 (a)]; D007; D008; D012

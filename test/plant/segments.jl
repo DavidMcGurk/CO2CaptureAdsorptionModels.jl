@@ -936,7 +936,7 @@ end
     @test advance(model, state, position, 1.0, decision, feed)[2] == CyclePosition(1, :press, 2.0)
 end
 
-@testset "PI40: one decision per cycle, held in the position [plan Sec. 2.11, B3, TD5; D011; decision of 2026-12-09]" begin
+@testset "PI40: one decision per cycle, fixed by the first blowdown segment and held in the position [plan Sec. 2.11, B3, TD5; D011; decisions of 2026-12-09 and 2026-12-11]" begin
     (; p, states, state0, feed) = plant_fixtures()
     o = p.operating
     # Test inputs inside `plant_bounds`: the nominal decision d; d′ with both values
@@ -962,9 +962,11 @@ end
         end
     end
 
-    # 3 s of adsorption under d from the fixture's end of pressurisation; (d)-(g) and (i)
-    # start from here.
-    state_c, position_c, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 3.0, d, feed)
+    # 3 s of adsorption under d from the fixture's end of pressurisation; (b) and (i) start
+    # from here.
+    state_a, position_a, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 3.0, d, feed)
+    # 3 s of blowdown under d from the fixture's end of adsorption; (c)-(g) start from here.
+    state_c, position_c, _ = advance(model, states[3], CyclePosition(1, :bd, 0.0), 3.0, d, feed)
 
     @testset "(a) constructor, equality and hash" begin
         @test CyclePosition(1, :press, 0.0).decision === nothing
@@ -977,7 +979,7 @@ end
         @test Dict(with => 1)[without] == 1
     end
 
-    @testset "(b) pressurisation does not fix the decision" begin
+    @testset "(b) pressurisation and adsorption do not fix the decision" begin
         state, position, _ = advance(model, state0, CyclePosition(1, :press, 0.0), 2.0, d, feed)
         @test position == CyclePosition(1, :press, 2.0)
         @test position.decision === nothing
@@ -991,10 +993,28 @@ end
         refused = refusal(() -> advance(model, state0, carrying, 2.0, d′, feed))
         test_names_both(refused.message, d, d′)
         @test refused.ministeps == 0
+        # Two adsorption segments under different plans are both accepted, and neither
+        # leaves a decision in the position.
+        @test position_a == CyclePosition(1, :ads, 3.0)
+        @test position_a.decision === nothing
+        empty!(rows)
+        _, position, _ = advance(model, state_a, position_a, 1.0, d′, feed)
+        @test length(rows) > 0
+        @test position == CyclePosition(1, :ads, 4.0)
+        @test position.decision === nothing
+        # As in pressurisation, an adsorption start that carries a decision passes it
+        # through and refuses another one.
+        carrying = CyclePosition(1, :ads, 0.0, d)
+        _, position, _ = advance(model, states[2], carrying, 2.0, d, feed)
+        @test position == CyclePosition(1, :ads, 2.0)
+        @test position.decision === d
+        refused = refusal(() -> advance(model, states[2], carrying, 2.0, d′, feed))
+        test_names_both(refused.message, d, d′)
+        @test refused.ministeps == 0
     end
 
-    @testset "(c) adsorption fixes the decision" begin
-        @test position_c == CyclePosition(1, :ads, 3.0)
+    @testset "(c) blowdown fixes the decision" begin
+        @test position_c == CyclePosition(1, :bd, 3.0)
         @test position_c.decision === d
     end
 
@@ -1021,14 +1041,12 @@ end
         @test accepted.message === nothing && accepted.ministeps == 0
     end
 
-    # Adsorption, blowdown and evacuation of cycle 1 under d, each run to its end; (g), (h).
-    state_bd, position_bd, _ = advance(model, state_c, position_c, o.t_ads - 3.0, d, feed)
-    state_evac, position_evac, _ = advance(model, state_bd, position_bd, o.t_bd, d, feed)
+    # Blowdown from (c)'s position and evacuation of cycle 1 under d, each run to its end;
+    # (g), (h).
+    state_evac, position_evac, _ = advance(model, state_c, position_c, o.t_bd - 3.0, d, feed)
     state_next, position_next, _ = advance(model, state_evac, position_evac, o.t_evac, d, feed)
 
-    @testset "(g) carried across step boundaries" begin
-        @test position_bd == CyclePosition(1, :bd, 0.0)
-        @test position_bd.decision === d
+    @testset "(g) carried from blowdown into evacuation" begin
         @test position_evac == CyclePosition(1, :evac, 0.0)
         @test position_evac.decision === d
     end
@@ -1044,10 +1062,10 @@ end
     end
 
     @testset "(i) a position built without a decision accepts another one" begin
-        hand_built = CyclePosition(1, :ads, 3.0)
+        hand_built = CyclePosition(1, :bd, 3.0)
         @test hand_built == position_c
         _, position, _ = advance(model, state_c, hand_built, 1.0, d′, feed)
-        @test position == CyclePosition(1, :ads, 4.0)
+        @test position == CyclePosition(1, :bd, 4.0)
         @test position.decision === d′
     end
 
@@ -1057,6 +1075,15 @@ end
             decision = CycleDecision(t_ads, o.P_I)
             _, position, _ = advance(model, states[2], start, 2.0, decision, feed)
             @test position == CyclePosition(1, :ads, 2.0)
+            @test position.decision === nothing
+        end
+        @test start.decision === nothing
+        # The same pair in blowdown, P_I = $(o.P_I) Pa and $(1.5 * o.P_I) Pa: each carries its own.
+        start = CyclePosition(1, :bd, 0.0)
+        for P_I in (o.P_I, 1.5 * o.P_I)
+            decision = CycleDecision(o.t_ads, P_I)
+            _, position, _ = advance(model, states[3], start, 2.0, decision, feed)
+            @test position == CyclePosition(1, :bd, 2.0)
             @test position.decision === decision
         end
         @test start.decision === nothing
@@ -1079,5 +1106,19 @@ end
         _, reached, _ = advance_to(model, states[4], CyclePosition(1, :evac, 0.0), next_cycle, d, feed)
         @test reached == next_cycle
         @test reached.decision === nothing
+    end
+
+    @testset "(l) an adsorption segment under the initial plan, then one under a revised plan from τ₂ + d" begin
+        # PI12's case (test inputs): the initial plan d until 6 s, the revised plan d′ from
+        # there; the step ends at d′.t_ads.
+        state, position, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 6.0, d, feed)
+        @test position == CyclePosition(1, :ads, 6.0)
+        @test position.decision === nothing
+        empty!(rows)
+        _, position, record = advance(model, state, position, d′.t_ads - 6.0, d′, feed)
+        @test length(rows) > 0
+        @test position == CyclePosition(1, :bd, 0.0)
+        @test position.decision === nothing
+        @test record.t_end == d′.t_ads
     end
 end

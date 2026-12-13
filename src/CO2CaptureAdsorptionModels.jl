@@ -36,6 +36,12 @@ include("plant/model.jl")
 # SegmentRecord only inside function bodies.
 include("plant/ledger.jl")
 include("plant/inventory.jl")
+include("plant/timing.jl")
+include("plant/measurement.jl")
+include("plant/feed.jl")
+include("plant/excitation.jl")
+include("plant/driver.jl")
+include("plant/state_io.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -76,6 +82,17 @@ export step_duration, step_grid, segment_steps, segment_stage
 export CycleNumerics, CycleModel, cycle_model, advance, advance_to, IncompleteSegment
 export SegmentRecord, Ledger, ledger_moles, segment_ledger, combine, cycle_outcome
 export bed_inventory, mean_temperatures, balance_residual, balance_bound
+export DecisionTiming, single_decision_timing, no_decision_timing, check_timing, earliest_stop, next_decision_time
+export PlanRecord, admit_plan, latest_accepted, plan_in_force, merge_boundaries, resolve_stop
+export MeasurementSet, Measurement, MeasurementSeries, signal_names, measure, measurement_series
+export FeedTrajectory, constant_feed, table_feed, feed_at, hold_times, segment_feed, FeedDesign
+export ar1_coefficient, ar1_noise, correlated_innovations, feed_innovations, load_schedule, load_at, load_relation
+export feed_trajectory, accepted_feed_trajectory
+export ExcitationPolicy, ExcitationBlock, ExcitationSchedule, EXCITATION_CLASSES, baseline_decision, class_counts
+export space_filling_count, excitation_schedule, excited_decision
+export CyclePolicy, NominalPolicy, PrecommittedPolicy, SingleDecision, initial_plan, plan
+export Observation, RecordedPoint, CycleRecord, run_cycle
+export write_states, read_state
 
 # Refinement analysis of X1 (W7).
 export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error

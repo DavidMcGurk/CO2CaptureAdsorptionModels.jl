@@ -27,13 +27,16 @@ end
 The model's own `post_ministep_hook` (Jutul config option, called after every ministep,
 accepted or not). Per call it holds the requested report steps `steps` (s), the
 accepted ministep lengths `accepted` (s), the time `t_local` (s) into the current report
-step and the number `completed` of report steps completed. `user` is the user's hook or
+step, the number `completed` of report steps completed and, for each completed report
+step, the number `ends` of accepted ministeps up to its end (so the state at the end of
+report step k is Mocca's state after ministep `ends[k]`). `user` is the user's hook or
 `nothing`.
 """
 mutable struct MinistepClock{T <: Real}
     const user::Any
     const steps::Vector{T}
     const accepted::Vector{T}
+    const ends::Vector{Int}
     t_local::T
     completed::Int
 end
@@ -43,7 +46,7 @@ end
 
 A clock with no report steps around the user's hook `user` (`nothing` for none).
 """
-MinistepClock{T}(user::Any) where {T <: Real} = MinistepClock{T}(user, T[], T[], zero(T), 0)
+MinistepClock{T}(user::Any) where {T <: Real} = MinistepClock{T}(user, T[], T[], Int[], zero(T), 0)
 
 """
     reset!(clock::MinistepClock, steps::AbstractVector{<:Real}) -> MinistepClock
@@ -53,6 +56,7 @@ MinistepClock{T}(user::Any) where {T <: Real} = MinistepClock{T}(user, T[], T[],
 function reset!(clock::MinistepClock, steps::AbstractVector{<:Real})
     append!(empty!(clock.steps), steps)
     empty!(clock.accepted)
+    empty!(clock.ends)
     clock.t_local = zero(clock.t_local)
     clock.completed = 0
     return clock
@@ -64,8 +68,9 @@ end
 Calls the user's hook, if any, with the same arguments and takes the `(done, report)`
 it returns. If the ministep is accepted, records its length `dt` (s) and advances the
 report-step clock as Jutul does (Jutul src/simulator/simulator.jl:353-355): `t_local`
-grows by `dt`, and once it reaches the current report step that step is completed and
-`t_local` restarts at zero. Returns `(done, report)` unchanged.
+grows by `dt`, and once it reaches the current report step that step is completed, the
+number of accepted ministeps is recorded in `ends` and `t_local` restarts at zero.
+Returns `(done, report)` unchanged.
 """
 function (clock::MinistepClock)(
         done::Bool, report::AbstractDict, sim::Any, dt::Real, forces::Any, max_iter::Integer, cfg::AbstractDict,
@@ -79,6 +84,7 @@ function (clock::MinistepClock)(
         k = clock.completed + 1
         if k <= length(clock.steps) && clock.t_local >= clock.steps[k]
             clock.completed = k
+            push!(clock.ends, length(clock.accepted))
             clock.t_local = zero(clock.t_local)
         end
     end
@@ -488,12 +494,12 @@ end
 The position `t_end` (s) into the step of `position`, or the start of the next step
 (after `:evac`, the pressurisation of the next cycle) if `t_end == D`, the step's
 duration (s), after a segment run under `decision`. It carries `decision` after a
-segment of `:ads`, `:bd` or `:evac`; after `:press`, `decision` if `position` carries
-one (equal to it by `check_cycle_decision`) and none otherwise; at the start of the
-next cycle, none.
+segment of `:bd` or `:evac`; after `:press` or `:ads`, `decision` if `position` carries
+one (equal to it by `check_cycle_decision`) and none otherwise, so that re-planning can
+revise the decision during adsorption; at the start of the next cycle, none.
 """
 function next_position(position::CyclePosition, t_end::Real, D::Real, decision::CycleDecision{W}) where {W <: Real}
-    carried = position.step === :press && position.decision === nothing ? nothing : decision
+    carried = position.step in (:press, :ads) && position.decision === nothing ? nothing : decision
     t_end < D && return CyclePosition{typeof(t_end), W}(position.cycle, position.step, t_end, carried)
     k = step_index(position.step)
     k == length(CYCLE_STEPS) &&
@@ -502,20 +508,56 @@ function next_position(position::CyclePosition, t_end::Real, D::Real, decision::
 end
 
 """
-    advance_until(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput) -> Tuple{PlantState, CyclePosition, SegmentRecord}
+    advance_sampled(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput, samples::AbstractVector{<:Real}) -> Tuple{PlantState, CyclePosition, SegmentRecord, Vector{<:PlantState}}
 
 One segment from `position` to `t_end` (s, step-local): `simulate_segment`, then the
 state after its last ministep, the next position (`next_position`, with the decision it
-carries) and the segment's record.
+carries), the segment's record and the plant states at the step-local times `samples`
+(s), each of which must be the end of one of the segment's report steps (`step_grid`,
+compared exactly). The sampled states are read from the ministep states Mocca returned
+for the one call, at the ministep that completed the report step (the model's
+ministep hook); nothing more is simulated. `ArgumentError` naming the time, the segment
+and the step for a sample time that is not a report-step end of the segment; the errors
+of `simulate_segment`.
+"""
+function advance_sampled(
+        model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision,
+        feed::FeedInput, samples::AbstractVector{<:Real},
+    )
+    steps = simulate_segment(model, state, position, t_end, decision, feed)
+    ends = copy(model.hook.ends)
+    (; max_dt, first_dt, min_dt) = model.numerics
+    grid = step_grid(position.elapsed, t_end; max_dt, first_dt, min_dt)
+    length(ends) == length(grid) && last(ends) == length(steps.states) ||
+        error("the ministep hook recorded $(length(ends)) report-step ends for $(length(grid)) report steps")
+    sampled = PlantState{eltype(model.V_f)}[]
+    for t in samples
+        k = findfirst(==(t), grid)
+        k === nothing && throw(
+            ArgumentError(
+                "sample time $(with_unit(t, "s")) is not a report-step end of the segment from " *
+                    "$(with_unit(position.elapsed, "s")) to $(with_unit(t_end, "s")) of step $(position.step)",
+            ),
+        )
+        push!(sampled, get_state(model, steps.states[ends[k]]))
+    end
+    D = step_duration(model.p.operating, position.step, decision)
+    record = segment_record(model, position, t_end, steps, decision, feed)
+    return get_state(model, last(steps.states)), next_position(position, t_end, D, decision), record, sampled
+end
+
+"""
+    advance_until(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput) -> Tuple{PlantState, CyclePosition, SegmentRecord}
+
+One segment from `position` to `t_end` (s, step-local): `advance_sampled` with no sample
+time, without the empty list of sampled states.
 """
 function advance_until(
         model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision,
         feed::FeedInput,
     )
-    steps = simulate_segment(model, state, position, t_end, decision, feed)
-    D = step_duration(model.p.operating, position.step, decision)
-    record = segment_record(model, position, t_end, steps, decision, feed)
-    return get_state(model, last(steps.states)), next_position(position, t_end, D, decision), record
+    state, position, record, _ = advance_sampled(model, state, position, t_end, decision, feed, typeof(t_end)[])
+    return state, position, record
 end
 
 """
