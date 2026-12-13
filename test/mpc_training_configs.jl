@@ -173,9 +173,9 @@ load relation at each hold start; `(; t, y_feed, flow_factor)`, nothing checked.
 function td1_trajectory(rng::StableRNG, design::FeedDesign)
     n = ceil(Int, design.duration / design.hold)
     times, loads = load_schedule(rng, design)
-    ε₁, ε₂ = feed_innovations(rng, n, design.ρ)
-    x_y = ar1_noise(design.σ_y * ε₁[1], ε₁[2:n], design.σ_y, exp(-design.hold / design.θ_y))
-    x_f = ar1_noise(design.σ_f * ε₂[1], ε₂[2:n], design.σ_f, exp(-design.hold / design.θ_f))
+    eps_1, eps_2 = feed_innovations(rng, n, design.rho)
+    x_y = ar1_noise(design.sigma_y * eps_1[1], eps_1[2:n], design.sigma_y, exp(-design.hold / design.corr_time_y))
+    x_f = ar1_noise(design.sigma_f * eps_2[1], eps_2[2:n], design.sigma_f, exp(-design.hold / design.corr_time_f))
     t = [(k - 1) * design.hold for k in 1:n]
     relation = [load_relation(design, load_at(times, loads, s)) for s in t]
     return (; t, y_feed = first.(relation) .+ x_y, flow_factor = last.(relation) .+ x_f)
@@ -226,10 +226,10 @@ function td1_check_generated(design::AbstractDict, directory::AbstractString)
 
     factors = td1_mismatch(design)
     @test Dict(plant["name"] => plant["departures"] for plant in run_list["plants"]) == factors
-    case, numerics, decisions = design["case"], design["numerics"], design["decisions"]
+    case, numerics, decision_offsets = design["case"], design["numerics"], design["decision_offsets"]
     row = table6_operating(case["P_L"])
-    t_ads_bounds = case["t_ads"] .+ decisions["t_ads_offset"]
-    P_I_bounds = row.P_I .+ decisions["P_I_offset"]
+    t_ads_bounds = case["t_ads"] .+ decision_offsets["t_ads_offset"]
+    P_I_bounds = row.P_I .+ decision_offsets["P_I_offset"]
     max_dt = numerics["max_dt"]
     seeds_by_name = Dict{String, Int}()
     stems_by_name = Dict(run.run["name"] => run.stem for run in expected)
@@ -300,7 +300,7 @@ function td1_check_generated(design::AbstractDict, directory::AbstractString)
                 "states_cycles_per_file" => design["run"]["states_cycles_per_file"],
             )
             @test entry["cycles"] == cycles
-            @test config["decisions"] == Dict(
+            @test config["decision_bounds"] == Dict(
                 "t_ads_min" => t_ads_bounds[1], "t_ads_max" => t_ads_bounds[2], "P_I_min" => P_I_bounds[1],
                 "P_I_max" => P_I_bounds[2],
             )
@@ -319,8 +319,8 @@ function td1_check_generated(design::AbstractDict, directory::AbstractString)
                 "duration" => cycles * (row.t_press + t_ads_bounds[2] + row.t_bd + row.t_evac) + hold,
                 "load_range" => class["load_range"], "level_dwell" => family["level_dwell"], "ramp_rate" => ramp,
                 "load_table" => family["load_table"], "y_table" => family["y_table"], "flow_table" => family["flow_table"],
-                "sigma_y" => noise ? family["sigma_y"] : 0.0, "theta_y" => family["theta_y"],
-                "sigma_f" => noise ? family["sigma_f"] : 0.0, "theta_f" => family["theta_f"], "rho" => family["rho"],
+                "sigma_y" => noise ? family["sigma_y"] : 0.0, "corr_time_y" => family["corr_time_y"],
+                "sigma_f" => noise ? family["sigma_f"] : 0.0, "corr_time_f" => family["corr_time_f"], "rho" => family["rho"],
                 "y_range" => class["y_range"], "flow_range" => class["flow_range"],
             )
             @test feed == (constant ? Dict("kind" => "constant") : parametric)

@@ -17,23 +17,23 @@ const EXCITATION_CLASSES = (:small, :medium, :full)
     ExcitationPolicy{V <: Real}
 
 The excitation of one run: `feedback` (`false` for a space-filling run, whose every block
-is of class `:full` and which has no baseline rule); the baseline rule's gain `K` (s per
-unit purity), half-width `band` (1) around the target purity `Pu_target` (1), and the
-nominal intermediate pressure `P_I_nominal` (Pa); the `shares` (1) of the blocks in each
-of `EXCITATION_CLASSES`; the amplitudes `amplitude_t_ads` (s) and `amplitude_P_I` (Pa)
-of the `:small` and `:medium` classes; the range `dwell` (cycles, `(min, max)`) of a
-block's length; and the decision `bounds`. No value is a cited one (plan Sec. 2.11).
+is of class `:full` and which has no baseline rule); the baseline rule's gain
+`K_baseline` (s per unit purity), half-width `band` (1) around the target purity
+`Pu_target` (1), and the nominal intermediate pressure `P_I_nominal` (Pa); the `shares`
+(1) of the blocks in each of `EXCITATION_CLASSES`; the amplitudes `amplitude_t_ads` (s)
+and `amplitude_P_I` (Pa) of the `:small` and `:medium` classes; the range `dwell`
+(cycles, `(min, max)`) of a block's length; and the decision `bounds`. No value is a cited one (plan Sec. 2.11).
 
-    ExcitationPolicy(; feedback::Bool, K::Real, band::Real, Pu_target::Real, P_I_nominal::Real, shares::NTuple{3, Real}, amplitude_t_ads::NTuple{2, Real}, amplitude_P_I::NTuple{2, Real}, dwell::NTuple{2, Integer}, bounds::DecisionBounds) -> ExcitationPolicy
+    ExcitationPolicy(; feedback::Bool, K_baseline::Real, band::Real, Pu_target::Real, P_I_nominal::Real, shares::NTuple{3, Real}, amplitude_t_ads::NTuple{2, Real}, amplitude_P_I::NTuple{2, Real}, dwell::NTuple{2, Integer}, bounds::DecisionBounds) -> ExcitationPolicy
 
-`ArgumentError` naming the key and value for: `K` not finite; `band` or an amplitude
-negative or not finite; `Pu_target` outside (0, 1]; a share negative, or shares whose sum
-differs from 1 by more than 4 eps (the rounding of a three-term sum); a dwell range not
-`1 ≤ min ≤ max`; `P_I_nominal` outside [`P_I_min`, `P_I_max`].
+`ArgumentError` naming the key and value for: `K_baseline` not finite; `band` or an
+amplitude negative or not finite; `Pu_target` outside (0, 1]; a share negative, or
+shares whose sum differs from 1 by more than 4 eps (the rounding of a three-term sum); a
+dwell range not `1 ≤ min ≤ max`; `P_I_nominal` outside [`P_I_min`, `P_I_max`].
 """
 struct ExcitationPolicy{V <: Real}
     feedback::Bool
-    K::V
+    K_baseline::V
     band::V
     Pu_target::V
     P_I_nominal::V
@@ -45,11 +45,11 @@ struct ExcitationPolicy{V <: Real}
 end
 
 function ExcitationPolicy(;
-        feedback::Bool, K::Real, band::Real, Pu_target::Real, P_I_nominal::Real, shares::NTuple{3, Real},
+        feedback::Bool, K_baseline::Real, band::Real, Pu_target::Real, P_I_nominal::Real, shares::NTuple{3, Real},
         amplitude_t_ads::NTuple{2, Real}, amplitude_P_I::NTuple{2, Real}, dwell::NTuple{2, Integer},
         bounds::DecisionBounds,
     )
-    isfinite(K) || throw(ArgumentError("K must be finite, got $(with_unit(K, "s"))"))
+    isfinite(K_baseline) || throw(ArgumentError("K_baseline must be finite, got $(with_unit(K_baseline, "s per unit purity"))"))
     for (name, value, unit) in (
             (:band, band, ""), (:amplitude_t_ads_small, amplitude_t_ads[1], "s"),
             (:amplitude_t_ads_medium, amplitude_t_ads[2], "s"), (:amplitude_P_I_small, amplitude_P_I[1], "Pa"),
@@ -68,11 +68,11 @@ function ExcitationPolicy(;
         throw(ArgumentError("dwell must satisfy 1 ≤ min ≤ max (cycles), got $dwell"))
     require_within(:P_I_nominal, P_I_nominal, "Pa", :P_I_min => bounds.P_I_min, :P_I_max => bounds.P_I_max)
     V = promote_type(
-        typeof(K), typeof(band), typeof(Pu_target), typeof(P_I_nominal), typeof.(shares)..., typeof.(amplitude_t_ads)...,
-        typeof.(amplitude_P_I)..., typeof(bounds.t_ads_min),
+        typeof(K_baseline), typeof(band), typeof(Pu_target), typeof(P_I_nominal), typeof.(shares)...,
+        typeof.(amplitude_t_ads)..., typeof.(amplitude_P_I)..., typeof(bounds.t_ads_min),
     )
     return ExcitationPolicy{V}(
-        feedback, K, band, Pu_target, P_I_nominal, shares, amplitude_t_ads, amplitude_P_I, Int.(dwell),
+        feedback, K_baseline, band, Pu_target, P_I_nominal, shares, amplitude_t_ads, amplitude_P_I, Int.(dwell),
         DecisionBounds{V}(bounds.t_ads_min, bounds.t_ads_max, bounds.P_I_min, bounds.P_I_max),
     )
 end
@@ -95,14 +95,14 @@ end
 `(; decision, acted, limited)`: the baseline rule's decision for the next cycle from its
 own previous `t_ads_previous` (s) and the last cycle's purity `Pu_previous` (1, from the
 ledger, noise-free). Outside the band, `|Pu_target - Pu_previous| > band`, the rule acts:
-t = t_ads_previous + K (Pu_target - Pu_previous); inside, t = t_ads_previous. t is then
-limited to [`t_ads_min`, `t_ads_max`] (s), `limited` being `:none`, `:lower` or
-`:upper`; `P_I` is `P_I_nominal` (Pa). Plan Sec. 2.11 (B2).
+t = t_ads_previous + K_baseline (Pu_target - Pu_previous); inside, t = t_ads_previous.
+t is then limited to [`t_ads_min`, `t_ads_max`] (s), `limited` being `:none`, `:lower`
+or `:upper`; `P_I` is `P_I_nominal` (Pa). Plan Sec. 2.11 (B2).
 """
 function baseline_decision(policy::ExcitationPolicy, t_ads_previous::Real, Pu_previous::Real)
     deviation = policy.Pu_target - Pu_previous
     acted = abs(deviation) > policy.band
-    t = acted ? t_ads_previous + policy.K * deviation : t_ads_previous
+    t = acted ? t_ads_previous + policy.K_baseline * deviation : t_ads_previous
     t_ads, limited = limit(t, policy.bounds.t_ads_min, policy.bounds.t_ads_max)
     return (; decision = CycleDecision(t_ads, policy.P_I_nominal), acted, limited)
 end
@@ -152,26 +152,26 @@ end
     ExcitationBlock{V <: Real}
 
 A run of `length` consecutive cycles from cycle `first` under one perturbation: its
-`class` (one of `EXCITATION_CLASSES`) and its points `u_t_ads`, `u_P_I` in [0, 1) of the
-two decisions.
+`class` (one of `EXCITATION_CLASSES`) and its Latin-hypercube points `lhs_t_ads`,
+`lhs_P_I` in [0, 1) of the two decisions.
 """
 struct ExcitationBlock{V <: Real}
     first::Int
     length::Int
     class::Symbol
-    u_t_ads::V
-    u_P_I::V
-    function ExcitationBlock{V}(first::Integer, length::Integer, class::Symbol, u_t_ads::Real, u_P_I::Real) where {V <: Real}
+    lhs_t_ads::V
+    lhs_P_I::V
+    function ExcitationBlock{V}(first::Integer, length::Integer, class::Symbol, lhs_t_ads::Real, lhs_P_I::Real) where {V <: Real}
         first >= 1 && length >= 1 || throw(ArgumentError("first and length must be at least 1, got $first and $length"))
         class in EXCITATION_CLASSES || throw(ArgumentError("class must be one of $EXCITATION_CLASSES, got $(repr(class))"))
-        0 <= u_t_ads < 1 && 0 <= u_P_I < 1 ||
-            throw(ArgumentError("u_t_ads and u_P_I must lie in [0, 1), got $u_t_ads and $u_P_I"))
-        return new{V}(first, length, class, u_t_ads, u_P_I)
+        0 <= lhs_t_ads < 1 && 0 <= lhs_P_I < 1 ||
+            throw(ArgumentError("lhs_t_ads and lhs_P_I must lie in [0, 1), got $lhs_t_ads and $lhs_P_I"))
+        return new{V}(first, length, class, lhs_t_ads, lhs_P_I)
     end
 end
 
-function ExcitationBlock(first::Integer, length::Integer, class::Symbol, u_t_ads::Real, u_P_I::Real)
-    return ExcitationBlock{promote_type(typeof(u_t_ads), typeof(u_P_I))}(first, length, class, u_t_ads, u_P_I)
+function ExcitationBlock(first::Integer, length::Integer, class::Symbol, lhs_t_ads::Real, lhs_P_I::Real)
+    return ExcitationBlock{promote_type(typeof(lhs_t_ads), typeof(lhs_P_I))}(first, length, class, lhs_t_ads, lhs_P_I)
 end
 
 """
@@ -195,28 +195,28 @@ struct ExcitationSchedule{V <: Real}
             next += block.length
         end
         next == n + 1 || throw(ArgumentError("the blocks cover $(next - 1) cycles, not $n"))
-        converted = [ExcitationBlock{V}(b.first, b.length, b.class, b.u_t_ads, b.u_P_I) for b in blocks]
+        converted = [ExcitationBlock{V}(b.first, b.length, b.class, b.lhs_t_ads, b.lhs_P_I) for b in blocks]
         return new{V}(converted, n)
     end
 end
 
 function ExcitationSchedule(blocks::AbstractVector{<:ExcitationBlock}, n::Integer)
-    V = isempty(blocks) ? Float64 : promote_type((typeof(b.u_t_ads) for b in blocks)...)
+    V = isempty(blocks) ? Float64 : promote_type((typeof(b.lhs_t_ads) for b in blocks)...)
     return ExcitationSchedule{V}(blocks, n)
 end
 
 """
     latin_hypercube(rng::StableRNG, n::Integer) -> Tuple{Vector{Float64}, Vector{Float64}}
 
-`(u_1, u_2)`: `n` points of a Latin hypercube in [0, 1)², each coordinate hitting each of
-the `n` strata [(i - 1)/n, i/n) once: u = (π(i) - 1 + U_i)/n with independent random
-permutations π of the two coordinates. Draw order: π for u_1 and for u_2
-(`sortperm(rand(rng, n))` each), then the `n` offsets U of u_1 and of u_2.
+`(lhs_1, lhs_2)`: `n` points of a Latin hypercube in [0, 1)², each coordinate hitting
+each of the `n` strata [(i - 1)/n, i/n) once: lhs = (π(i) - 1 + L_i)/n with independent
+random permutations π of the two coordinates. Draw order: π for lhs_1 and for lhs_2
+(`sortperm(rand(rng, n))` each), then the `n` offsets L of lhs_1 and of lhs_2.
 """
 function latin_hypercube(rng::StableRNG, n::Integer)
     order_1, order_2 = sortperm(rand(rng, n)), sortperm(rand(rng, n))
-    U_1, U_2 = rand(rng, n), rand(rng, n)
-    return (order_1 .- 1 .+ U_1) ./ n, (order_2 .- 1 .+ U_2) ./ n
+    L_1, L_2 = rand(rng, n), rand(rng, n)
+    return (order_1 .- 1 .+ L_1) ./ n, (order_2 .- 1 .+ L_2) ./ n
 end
 
 """
@@ -240,28 +240,28 @@ function excitation_schedule(rng::StableRNG, policy::ExcitationPolicy, n::Intege
     counts = policy.feedback ? class_counts(m, policy.shares) : (0, 0, m)
     labels = reduce(vcat, [fill(class, count) for (class, count) in zip(EXCITATION_CLASSES, counts)])
     classes = labels[sortperm(rand(rng, m))]
-    u_t_ads, u_P_I = zeros(m), zeros(m)
+    lhs_t_ads, lhs_P_I = zeros(m), zeros(m)
     for class in EXCITATION_CLASSES
         members = findall(==(class), classes)
         isempty(members) && continue
-        u_t_ads[members], u_P_I[members] = latin_hypercube(rng, length(members))
+        lhs_t_ads[members], lhs_P_I[members] = latin_hypercube(rng, length(members))
     end
     firsts = cumsum([1; lengths[1:(end - 1)]])
-    blocks = [ExcitationBlock(firsts[k], lengths[k], classes[k], u_t_ads[k], u_P_I[k]) for k in 1:m]
-    return ExcitationSchedule{eltype(u_t_ads)}(blocks, n)
+    blocks = [ExcitationBlock(firsts[k], lengths[k], classes[k], lhs_t_ads[k], lhs_P_I[k]) for k in 1:m]
+    return ExcitationSchedule{eltype(lhs_t_ads)}(blocks, n)
 end
 
 """
     excited_decision(policy::ExcitationPolicy, schedule::ExcitationSchedule, k::Integer, baseline::CycleDecision) -> NamedTuple
 
 The decision of excited cycle `k` (1 to `schedule.n`) from the `baseline` decision of
-that cycle: `(; decision, class, block, dwell_position, δ_t_ads, δ_P_I, limited_t_ads,
+that cycle: `(; decision, class, block, dwell_position, delta_t_ads, delta_P_I, limited_t_ads,
 limited_P_I)`, with the block's index and the cycle's position in it (from 1). For
-`:small` and `:medium`, δ = a (2u - 1) with the class's amplitude a (s, Pa) is added to
-the baseline's t_ads and P_I, each then limited to the bounds (`limited_*` as in
-`baseline_decision`). For `:full`, the decision is t_ads = t_ads_min + u (t_ads_max -
-t_ads_min) and P_I = P_I_min + u (P_I_max - P_I_min) itself, and δ its difference from
-the baseline. `ArgumentError` for `k` outside the schedule. Plan Sec. 2.11 (B2).
+`:small` and `:medium`, δ = a (2 lhs - 1) with the class's amplitude a (s, Pa) and the
+block's point lhs is added to the baseline's t_ads and P_I, each then limited to the
+bounds (`limited_*` as in `baseline_decision`). For `:full`, the decision is
+t_ads = t_ads_min + lhs (t_ads_max - t_ads_min) and P_I = P_I_min + lhs (P_I_max -
+P_I_min) itself, and δ its difference from the baseline. `ArgumentError` for `k` outside the schedule. Plan Sec. 2.11 (B2).
 """
 function excited_decision(policy::ExcitationPolicy, schedule::ExcitationSchedule, k::Integer, baseline::CycleDecision)
     1 <= k <= schedule.n || throw(ArgumentError("cycle $k lies outside the schedule's $(schedule.n) cycles"))
@@ -269,19 +269,19 @@ function excited_decision(policy::ExcitationPolicy, schedule::ExcitationSchedule
     block = schedule.blocks[index]
     b = policy.bounds
     if block.class === :full
-        t_ads = b.t_ads_min + block.u_t_ads * (b.t_ads_max - b.t_ads_min)
-        P_I = b.P_I_min + block.u_P_I * (b.P_I_max - b.P_I_min)
+        t_ads = b.t_ads_min + block.lhs_t_ads * (b.t_ads_max - b.t_ads_min)
+        P_I = b.P_I_min + block.lhs_P_I * (b.P_I_max - b.P_I_min)
         limited_t_ads = limited_P_I = :none
-        δ_t_ads, δ_P_I = t_ads - baseline.t_ads, P_I - baseline.P_I
+        delta_t_ads, delta_P_I = t_ads - baseline.t_ads, P_I - baseline.P_I
     else
         c = block.class === :small ? 1 : 2
-        δ_t_ads = policy.amplitude_t_ads[c] * (2 * block.u_t_ads - 1)
-        δ_P_I = policy.amplitude_P_I[c] * (2 * block.u_P_I - 1)
-        t_ads, limited_t_ads = limit(baseline.t_ads + δ_t_ads, b.t_ads_min, b.t_ads_max)
-        P_I, limited_P_I = limit(baseline.P_I + δ_P_I, b.P_I_min, b.P_I_max)
+        delta_t_ads = policy.amplitude_t_ads[c] * (2 * block.lhs_t_ads - 1)
+        delta_P_I = policy.amplitude_P_I[c] * (2 * block.lhs_P_I - 1)
+        t_ads, limited_t_ads = limit(baseline.t_ads + delta_t_ads, b.t_ads_min, b.t_ads_max)
+        P_I, limited_P_I = limit(baseline.P_I + delta_P_I, b.P_I_min, b.P_I_max)
     end
     return (;
         decision = CycleDecision(t_ads, P_I), class = block.class, block = index, dwell_position = k - block.first + 1,
-        δ_t_ads, δ_P_I, limited_t_ads, limited_P_I,
+        delta_t_ads, delta_P_I, limited_t_ads, limited_P_I,
     )
 end

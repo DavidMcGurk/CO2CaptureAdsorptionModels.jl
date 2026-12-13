@@ -77,7 +77,7 @@ function job_script(
     #SBATCH --nodes=1
     #SBATCH --ntasks=1
     #SBATCH --cpus-per-task=1
-    #SBATCH --mem=$(job.memory_bytes ÷ MIB_BYTES)M
+    #SBATCH --mem=$(div(job.memory_bytes, MIB_BYTES))M
     #SBATCH --time=$(slurm_time(job.walltime_s))
     #SBATCH --array=1-$(length(members))
     #SBATCH --output=%x_%A_%a.out

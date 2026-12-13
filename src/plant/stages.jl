@@ -37,8 +37,8 @@ end
 """
     CycleDecision{V <: Real}
 
-The run-time decision of one cycle: the adsorption time `t_ads` (s) and the intermediate
-pressure `P_I` (Pa) the blowdown ends at.
+The run-time decision of one cycle, the formal statement's u = (t_ads, P_I): the
+adsorption time `t_ads` (s) and the intermediate pressure `P_I` (Pa) the blowdown ends at.
 
     CycleDecision(t_ads::Real, P_I::Real) -> CycleDecision
 

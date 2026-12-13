@@ -56,8 +56,8 @@ Ref: [plant-interface derivation, INV-3, INV-4, INV-5]; [haghpanah2013, Eqs. (62
 function balance_residual(ledger::Ledger, start::NamedTuple, stop::NamedTuple)
     feed, product, extract = device_index(FEED_DEVICE), device_index(PRODUCT_DEVICE), device_index(EXTRACT_DEVICE)
     residual = function (i)
-        ΔN_bed = (stop.gas[i] + stop.adsorbed[i]) - (start.gas[i] + start.adsorbed[i])
-        return sum(ledger.n[i, feed, :]) - sum(ledger.n[i, product, :]) - sum(ledger.n[i, extract, :]) - ΔN_bed
+        dN_bed = (stop.gas[i] + stop.adsorbed[i]) - (start.gas[i] + start.adsorbed[i])
+        return sum(ledger.n[i, feed, :]) - sum(ledger.n[i, product, :]) - sum(ledger.n[i, extract, :]) - dN_bed
     end
     return (residual(1), residual(2))
 end

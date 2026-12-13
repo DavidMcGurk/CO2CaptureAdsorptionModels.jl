@@ -24,7 +24,7 @@ const LOADED = time()
 # (plan Sec. 8, default 6). [case] and [departures] are read by case_parameters and
 # config_departures, which refuse their own unknown entries.
 const TOP_ENTRIES = (
-    "seed", "case", "numerics", "run", "initial", "css", "decisions", "timing", "recording", "measurements", "feed",
+    "seed", "case", "numerics", "run", "initial", "css", "decision_bounds", "timing", "recording", "measurements", "feed",
     "excitation", "execution", "departures", "layout",
 )
 const NUMERICS_ENTRIES = ("ncells", "max_dt", "first_dt", "min_dt", "nonlinear_tolerance", "simulator")
@@ -39,8 +39,8 @@ const CSS_ENTRIES = (
     "method", "tol", "handover", "krylov", "coarse_cells", "max_cycles", "warm_start", "confirm_cycles",
     "confirm_nonlinear_tolerance", "fallback_max_cycles", "nonlinear_tolerance", "keep_step_pattern",
 )
-const DECISIONS_ENTRIES = ("t_ads_min", "t_ads_max", "P_I_min", "P_I_max")
-const TIMING_ENTRIES = ("start", "coarse", "fine", "window", "latency", "min_gap")
+const DECISION_BOUNDS_ENTRIES = ("t_ads_min", "t_ads_max", "P_I_min", "P_I_max")
+const TIMING_ENTRIES = ("start", "coarse", "fine", "window", "t_solve", "min_gap")
 const RECORDING_ENTRIES = ("adsorption_times",)
 const MEASUREMENTS_ENTRIES = ("T_positions", "P_positions", "wall", "sampling_interval")
 const FEED_ENTRIES = Dict(
@@ -48,10 +48,10 @@ const FEED_ENTRIES = Dict(
     "table" => ("kind", "t", "y_feed", "flow_factor", "t_end"),
     "parametric" => (
         "kind", "hold", "duration", "load_range", "level_dwell", "ramp_rate", "load_table", "y_table", "flow_table",
-        "sigma_y", "theta_y", "sigma_f", "theta_f", "rho", "y_range", "flow_range",
+        "sigma_y", "corr_time_y", "sigma_f", "corr_time_f", "rho", "y_range", "flow_range",
     ),
 )
-const EXCITATION_ENTRIES = ("feedback", "K", "band", "Pu_target", "shares", "amplitude_t_ads", "amplitude_P_I", "dwell")
+const EXCITATION_ENTRIES = ("feedback", "K_baseline", "band", "Pu_target", "shares", "amplitude_t_ads", "amplitude_P_I", "dwell")
 const NOMINAL_POLICY_ENTRIES = ("policy",)
 const EXECUTION_ENTRIES = ("julia_threads", "blas_threads")
 
@@ -86,19 +86,22 @@ const LEDGER_COLUMNS = [
 
 Columns of `cycles.csv`, one row per cycle (plan Sec. 2.11, B5): the cycle, its warm-up
 flag and excitation class; its start and end run times (s); the realised step durations
-`t_<step>_s` (s, the end of each step's last segment); the committed decision
+`t_<step>_realised_s` (s, the end of each step's last segment); the committed decision
 (`t_ads_committed_s`, s; `P_I_committed_Pa`, Pa), the run time it was fixed (s, drawn at
 the cycle's start), the plan that ended adsorption (`decision_source`, 0 for the initial
 plan) and whether rules 4 or 5 moved the stop (`upper_bound`, `merged`); the ledger
-(`LEDGER_COLUMNS`); purity and R_1 (1, `cycle_outcome`); the CO2 and N2 balance
-residuals and their bound without the rounding term (mol); and the feed statistics over
+(`LEDGER_COLUMNS`); the purity `Pu` and recovery `Re` (1, `cycle_outcome`; the run's
+`css_performance.csv` of the Newton route keeps the Haghpanah names `purity` and
+`recovery` for the same quantities); the CO2 and N2 balance residuals and their bound
+without the rounding term (mol); and the feed statistics over
 the cycle's segments, weighted by their durations: mean, minimum and maximum of y_feed (1)
 and of v_feed (m s⁻¹).
 """
 const CYCLES_HEADER = [
-    "cycle", "warmup", "class", "t_run_start_s", "t_run_end_s", "t_press_s", "t_ads_s", "t_bd_s", "t_evac_s",
+    "cycle", "warmup", "class", "t_run_start_s", "t_run_end_s", "t_press_realised_s", "t_ads_realised_s",
+    "t_bd_realised_s", "t_evac_realised_s",
     "t_ads_committed_s", "P_I_committed_Pa", "decision_fixed_t_run_s", "decision_source", "upper_bound", "merged",
-    LEDGER_COLUMNS..., "purity", "R_1", "residual_CO2_mol", "residual_N2_mol", "bound_mol",
+    LEDGER_COLUMNS..., "Pu", "Re", "residual_CO2_mol", "residual_N2_mol", "bound_mol",
     "y_feed_mean", "y_feed_min", "y_feed_max", "v_feed_mean_m_s", "v_feed_min_m_s", "v_feed_max_m_s",
 ]
 
@@ -109,15 +112,18 @@ Columns of `points.csv`, one row per recorded point (plan Sec. 2.11, B3, B5): th
 the point's number in the cycle and its label (`RecordedPoint`), the step and elapsed time
 (s) of the plant's position there, the run time (s), τ (s, the time from the start of
 adsorption: negative in pressurisation; after adsorption, the realised step durations
-added), whether it is a valid sample (a point before the end of adsorption with
-t_ads ≥ τ + latency), the warm-up flag, the bed inventory (mol; gas and adsorbed, CO2 and
-N2), the mean bed and wall temperatures (K), the feed applied over the segment that ended
-there (y_feed, 1; v_feed, m s⁻¹), and the ledger of the cycle so far (`LEDGER_COLUMNS`).
+added), whether it is `admissible` (a sample point, labelled `cycle_start`, `ads_start`,
+`decision` or `recording`, with t_ads ≥ τ + t_solve, where t_ads (s) is the cycle's
+committed decision, the realised stop after rules 4 and 5, not a candidate u: the t_ads
+part of the formal statement's admissible set 𝒰(τ)), the warm-up flag, the bed inventory
+N_bed (mol; gas and adsorbed, CO2 and N2), the mean bed and wall temperatures (K), the
+feed applied over the segment that ended there (y_feed, 1; v_feed, m s⁻¹), and the ledger
+of the cycle so far (`LEDGER_COLUMNS`).
 """
 const POINTS_HEADER = [
-    "cycle", "point", "label", "step", "elapsed_s", "t_run_s", "tau_s", "valid", "warmup",
-    "n_CO2_gas_mol", "n_N2_gas_mol", "n_CO2_adsorbed_mol", "n_N2_adsorbed_mol", "T_mean_K", "T_w_mean_K",
-    "y_feed", "v_feed_m_s", LEDGER_COLUMNS...,
+    "cycle", "point", "label", "step", "elapsed_s", "t_run_s", "tau_s", "admissible", "warmup",
+    "N_bed_CO2_gas_mol", "N_bed_N2_gas_mol", "N_bed_CO2_adsorbed_mol", "N_bed_N2_adsorbed_mol", "T_mean_K",
+    "T_w_mean_K", "y_feed", "v_feed_m_s", LEDGER_COLUMNS...,
 ]
 
 """
@@ -149,7 +155,9 @@ const TRAINING_TIMING_HEADER = [
     "cycle", "wall_s", "compile_s", "recompile_s", "gc_s", "bytes", "ministeps", "segments", "maxrss_bytes",
 ]
 
-const FEED_HEADER = ["cycle", "t_s", "y_feed", "flow_factor", "v_feed_m_s"]
+# feed.csv: one row per hold start, on the run clock (`t_run_s`, s), unlike the step-local
+# `t_s` of measurements.csv.
+const FEED_HEADER = ["cycle", "t_run_s", "y_feed", "flow_factor", "v_feed_m_s"]
 const STATES_INDEX_HEADER = ["cycle", "point", "label", "file", "record", "values"]
 const MEASUREMENT_KEYS = ["cycle", "step", "t_s", "t_run_s"]
 # The points of a cycle on Mocca's own layout: its start and the ends of its steps.
@@ -237,11 +245,11 @@ end
 
 The `[feed]` table: `kind` `"constant"` (the design feed of `p` held for ever),
 `"table"` (hold starts `t`, s, `y_feed`, 1, `flow_factor`, 1, end `t_end`, s, written by
-the config tool) or `"parametric"` (the family of `FeedDesign`, its keys as there with
-`sigma_y`, `theta_y`, `sigma_f`, `theta_f`, `rho` for σ_y, θ_y, σ_f, θ_f, ρ). The flow
-factor multiplies the design v_feed of `p` (D012). Returns `(; kind, trajectory)` for the
-first two kinds and `(; kind, design)` for the third; `ArgumentError` naming the entry if
-the trajectory ends before `t_needed` (s), the longest the run can last.
+the config tool) or `"parametric"` (the family of `FeedDesign`, its keys as there,
+`v_0` excepted). The flow factor multiplies the design
+v_feed of `p` (D012). Returns `(; kind, trajectory)` for the first two kinds and
+`(; kind, design)` for the third; `ArgumentError` naming the entry if the trajectory ends
+before `t_needed` (s), the longest the run can last.
 """
 function feed_settings(config::AbstractDict, p::Haghpanah2013Parameters, t_needed::Real)
     table = config_table(config, "feed")
@@ -254,7 +262,7 @@ function feed_settings(config::AbstractDict, p::Haghpanah2013Parameters, t_neede
         trajectory = table_feed(
             real_list(table, "t", "s"; table_name = "feed"), real_list(table, "y_feed", "1"; table_name = "feed"),
             real_list(table, "flow_factor", "1"; table_name = "feed");
-            v_ref = o.v_feed, t_end = finite_real(table, "t_end", "s"; table_name = "feed"),
+            v_0 = o.v_feed, t_end = finite_real(table, "t_end", "s"; table_name = "feed"),
         )
         trajectory.t_end >= t_needed || throw(
             ArgumentError("[feed] t_end = $(trajectory.t_end) s ends before the longest run, $t_needed s"),
@@ -265,12 +273,12 @@ function feed_settings(config::AbstractDict, p::Haghpanah2013Parameters, t_neede
     real = (name::AbstractString, unit::AbstractString) -> finite_real(table, name, unit; table_name = "feed")
     list = (name::AbstractString, unit::AbstractString) -> real_list(table, name, unit; table_name = "feed")
     design = FeedDesign(;
-        hold = real("hold", "s"), duration = real("duration", "s"), v_ref = o.v_feed,
+        hold = real("hold", "s"), duration = real("duration", "s"), v_0 = o.v_feed,
         load_range = pair("load_range", "load"), level_dwell = real("level_dwell", "s"),
         ramp_rate = real("ramp_rate", "load s⁻¹"), load_table = list("load_table", "load"), y_table = list("y_table", "1"),
-        flow_table = list("flow_table", "1"), σ_y = real("sigma_y", "1"), θ_y = real("theta_y", "s"),
-        σ_f = real("sigma_f", "1"), θ_f = real("theta_f", "s"), ρ = real("rho", "1"), y_range = pair("y_range", "1"),
-        flow_range = pair("flow_range", "1"),
+        flow_table = list("flow_table", "1"), sigma_y = real("sigma_y", "1"), corr_time_y = real("corr_time_y", "s"),
+        sigma_f = real("sigma_f", "1"), corr_time_f = real("corr_time_f", "s"), rho = real("rho", "1"),
+        y_range = pair("y_range", "1"), flow_range = pair("flow_range", "1"),
     )
     design.duration >= t_needed ||
         throw(ArgumentError("[feed] duration = $(design.duration) s ends before the longest run, $t_needed s"))
@@ -296,7 +304,7 @@ holds exactly its listed entries (TD11):
   `cycles`, the cycle whose saved start it continues from), given as `restart`
   (`nothing` otherwise); `first_cycle`, the first cycle the run simulates (`cycle` for a
   restart, else 1);
-- `[decisions]`: `bounds` (s, Pa), within [P_L, P_H] for P_I;
+- `[decision_bounds]`: `bounds` (s, Pa), within [P_L, P_H] for P_I;
 - `[timing]`: `timing`, the re-planning `DecisionTiming` (s) on the step grid
   (`check_timing`); each fixed step time `t_press`, `t_bd`, `t_evac` (s) of `p` must lie
   on the grid or at least `min_gap` after the last grid point before it, so that, with
@@ -372,18 +380,18 @@ function mpc_training_settings(config::AbstractDict)
             throw(ArgumentError("[css] is read only with [initial] route = \"newton\"; remove it for route \"$initial\""))
     end
 
-    decisions = exact_table(config, "decisions", DECISIONS_ENTRIES)
-    bound = (name::AbstractString, unit::AbstractString) -> positive_real(decisions, name, unit; table_name = "decisions")
+    decision_bounds = exact_table(config, "decision_bounds", DECISION_BOUNDS_ENTRIES)
+    bound = (name::AbstractString, unit::AbstractString) -> positive_real(decision_bounds, name, unit; table_name = "decision_bounds")
     bounds = DecisionBounds(bound("t_ads_min", "s"), bound("t_ads_max", "s"), bound("P_I_min", "Pa"), bound("P_I_max", "Pa"))
     o.P_L <= bounds.P_I_min && bounds.P_I_max <= o.P_H || throw(
-        ArgumentError("[decisions] P_I_min, P_I_max = $(bounds.P_I_min), $(bounds.P_I_max) Pa must lie in [P_L, P_H] = [$(o.P_L), $(o.P_H)] Pa"),
+        ArgumentError("[decision_bounds] P_I_min, P_I_max = $(bounds.P_I_min), $(bounds.P_I_max) Pa must lie in [P_L, P_H] = [$(o.P_L), $(o.P_H)] Pa"),
     )
 
     timing_table = exact_table(config, "timing", TIMING_ENTRIES)
     interval = (name::AbstractString) -> finite_real(timing_table, name, "s"; table_name = "timing", lower = 0)
     timing = DecisionTiming(;
         start = interval("start"), coarse = interval("coarse"), fine = interval("fine"), window = interval("window"),
-        latency = interval("latency"), min_gap = interval("min_gap"),
+        t_solve = interval("t_solve"), min_gap = interval("min_gap"),
     )
     check_timing(timing; max_dt, first_dt, min_dt)
     for (name, duration) in (("t_press", o.t_press), ("t_bd", o.t_bd), ("t_evac", o.t_evac))
@@ -436,7 +444,8 @@ function mpc_training_settings(config::AbstractDict)
         value = (name::AbstractString, unit::AbstractString) -> finite_real(excitation_table, name, unit; table_name = "excitation")
         list = (name::AbstractString, unit::AbstractString, n::Integer) -> Tuple(real_list(excitation_table, name, unit; table_name = "excitation", length = n))
         excitation = ExcitationPolicy(;
-            feedback = boolean_entry(excitation_table, "feedback"; table_name = "excitation"), K = value("K", "s"),
+            feedback = boolean_entry(excitation_table, "feedback"; table_name = "excitation"),
+            K_baseline = value("K_baseline", "s"),
             band = value("band", "1"), Pu_target = value("Pu_target", "1"), P_I_nominal = o.P_I,
             shares = list("shares", "1", 3), amplitude_t_ads = list("amplitude_t_ads", "s", 2),
             amplitude_P_I = list("amplitude_P_I", "Pa", 2), dwell = integer_pair(excitation_table, "dwell"; table_name = "excitation"),
@@ -602,7 +611,7 @@ function write_cycle(
         cycle::TrainingCycle,
     )
     (; k, warmup, record, excited) = cycle
-    p, latency = settings.p, settings.timing.latency
+    p, t_solve = settings.p, settings.timing.t_solve
     segments = record.segments
     realised = Dict(step => last(s.t_end for s in segments if s.step === step) for step in CYCLE_STEPS)
     durations = (; press = realised[:press], ads = realised[:ads], bd = realised[:bd], evac = realised[:evac])
@@ -613,7 +622,7 @@ function write_cycle(
             Any[
                 k; warmup; excited.class; record.t_run; record.t_run_end; durations.press; durations.ads; durations.bd;
                 durations.evac; decision.t_ads; decision.P_I; record.t_run; record.source; record.upper_bound; record.merged;
-                ledger_values(record.ledger); outcome.purity; outcome.recovery; record.residual[1]; record.residual[2];
+                ledger_values(record.ledger); outcome.Pu; outcome.Re; record.residual[1]; record.residual[2];
                 record.bound; feed_statistics(segments)
             ],
         ),
@@ -626,14 +635,14 @@ function write_cycle(
         n = something(findlast(==(point.position), cycle.returned), 0)
         ledger = n == 0 ? zero_ledger() : cumulative[n]
         feed = n == 0 ? cycle.feed : segments[n].feed_input
-        τ = point_tau(point, durations)
+        tau = point_tau(point, durations)
         sample = point.label in (:cycle_start, :ads_start, :decision, :recording)
-        valid = sample && decision.t_ads >= τ + latency
+        admissible = sample && decision.t_ads >= tau + t_solve
         (; gas, adsorbed) = point.inventory
         push!(
             lines, csv_line(
                 Any[
-                    k; j; point.label; point.position.step; point.position.elapsed; point.t_run; τ; valid; warmup;
+                    k; j; point.label; point.position.step; point.position.elapsed; point.t_run; tau; admissible; warmup;
                     gas[1]; gas[2]; adsorbed[1]; adsorbed[2]; point.temperatures.bed; point.temperatures.wall;
                     feed.y_feed; feed.v_feed; ledger_values(ledger)
                 ],
@@ -647,9 +656,9 @@ function write_cycle(
     append_output(
         run, "decisions.csv", csv_line(
             Any[
-                k, warmup, settings.feedback, baseline_in.t_ads, something(baseline_in.purity, ""),
+                k, warmup, settings.feedback, baseline_in.t_ads, something(baseline_in.Pu_previous, ""),
                 baseline.acted, baseline.limited, baseline.decision.t_ads, baseline.decision.P_I, excited.class,
-                excited.block, excited.dwell_position, excited.δ_t_ads, excited.δ_P_I, excited.limited_t_ads,
+                excited.block, excited.dwell_position, excited.delta_t_ads, excited.delta_P_I, excited.limited_t_ads,
                 excited.limited_P_I, excited.decision.t_ads, excited.decision.P_I,
                 count(plan -> plan.status === :refused, record.plans),
             ],
@@ -675,7 +684,7 @@ function write_cycle(
     holds = [h for h in eachindex(trajectory.t) if record.t_run <= trajectory.t[h] < record.t_run_end]
     isempty(holds) || append_output(
         run, "feed.csv", join(
-            csv_line(Any[k, trajectory.t[h], trajectory.y_feed[h], trajectory.flow_factor[h], trajectory.flow_factor[h] * trajectory.v_ref])
+            csv_line(Any[k, trajectory.t[h], trajectory.y_feed[h], trajectory.flow_factor[h], trajectory.flow_factor[h] * trajectory.v_0])
                 for h in holds
         ),
     )
@@ -685,7 +694,7 @@ function write_cycle(
         run, "timing.csv", csv_line(
             Any[
                 k, timed.time, timed.compile_time, timed.recompile_time, timed.gctime, timed.bytes,
-                sum(s -> length(s.Δt), segments), cycle.calls, Int(Sys.maxrss()),
+                sum(s -> length(s.dt), segments), cycle.calls, Int(Sys.maxrss()),
             ],
         ),
     )
@@ -701,7 +710,7 @@ and no limiting.
 """
 function nominal_excitation(p::Haghpanah2013Parameters)
     return (;
-        decision = nominal_decision(p), class = :none, block = 0, dwell_position = 0, δ_t_ads = 0.0, δ_P_I = 0.0,
+        decision = nominal_decision(p), class = :none, block = 0, dwell_position = 0, delta_t_ads = 0.0, delta_P_I = 0.0,
         limited_t_ads = :none, limited_P_I = :none,
     )
 end
@@ -955,16 +964,16 @@ function main(config_path::AbstractString; segment_hook::Any = nothing)
         ) : nothing
     nominal = CycleDecision(p.operating.t_ads, p.operating.P_I)
     baseline = (; decision = nominal, acted = false, limited = :none)
-    purity = nothing
+    Pu_previous = nothing
     source = nothing
     if settings.initial === :state
         source = restart_source(config, settings, results_root(), CO2CaptureAdsorptionModels.package_root())
         row = source.decisions
         baseline = (; decision = CycleDecision(parse(Float64, row["baseline_t_ads_previous_s"]), p.operating.P_I), acted = false, limited = :none)
-        purity = isempty(row["baseline_Pu_previous"]) ? nothing : parse(Float64, row["baseline_Pu_previous"])
+        Pu_previous = isempty(row["baseline_Pu_previous"]) ? nothing : parse(Float64, row["baseline_Pu_previous"])
         # The decision the run will take in the cycle it restarts from must be the source's.
         k = settings.first_cycle
-        decision = cycle_decision(settings, schedule, k, k > 1 && settings.feedback ? baseline_decision(policy, baseline.decision.t_ads, purity) : baseline).decision
+        decision = cycle_decision(settings, schedule, k, k > 1 && settings.feedback ? baseline_decision(policy, baseline.decision.t_ads, Pu_previous) : baseline).decision
         (string(decision.t_ads), string(decision.P_I)) == (row["t_ads_s"], row["P_I_Pa"]) || throw(
             ArgumentError("the decision of cycle $k regenerated from the config, ($(decision.t_ads) s, $(decision.P_I) Pa), is not the source run's ($(row["t_ads_s"]) s, $(row["P_I_Pa"]) Pa)"),
         )
@@ -1007,9 +1016,9 @@ function main(config_path::AbstractString; segment_hook::Any = nothing)
     feed = source === nothing ? feed_at(trajectory, t_run) : source.feed
     pending, file_number = Tuple[], 0
     for k in first_cycle:settings.cycles
-        baseline_in = (; t_ads = baseline.decision.t_ads, purity = settings.feedback ? purity : nothing)
+        baseline_in = (; t_ads = baseline.decision.t_ads, Pu_previous = settings.feedback ? Pu_previous : nothing)
         if k > 1 && settings.feedback
-            baseline = baseline_decision(policy, baseline.decision.t_ads, purity)
+            baseline = baseline_decision(policy, baseline.decision.t_ads, Pu_previous)
         end
         excited = cycle_decision(settings, schedule, k, baseline)
         returned = CyclePosition[]
@@ -1040,7 +1049,7 @@ function main(config_path::AbstractString; segment_hook::Any = nothing)
             write_state_file(run, file_number += 1, pending, ncells)
             empty!(pending)
         end
-        purity = cycle_outcome(record.ledger, p).purity
+        Pu_previous = cycle_outcome(record.ledger, p).Pu
         feed = last(record.segments).feed_input
         t_run = record.t_run_end
     end

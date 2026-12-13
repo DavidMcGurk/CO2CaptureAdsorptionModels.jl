@@ -137,11 +137,11 @@ function driver_fixtures()
         (; p, d, feed, states, model) = inputs
         o = p.operating
         # PI12's timing: decision points at 2 s, then every 4 s (2 s once the stop of the
-        # latest plan is within 3 s), latency 2 s.
-        timing = DecisionTiming(; start = 2.0, coarse = 4.0, fine = 2.0, window = 3.0, latency = 2.0, min_gap = 2.0^-6)
+        # latest plan is within 3 s), t_solve 2 s.
+        timing = DecisionTiming(; start = 2.0, coarse = 4.0, fine = 2.0, window = 3.0, t_solve = 2.0, min_gap = 2.0^-6)
         revised = CycleDecision(o.t_ads - 4.0, 1.5 * o.P_I)
         trajectory = constant_feed(feed)
-        # The revised plan at the second decision point, τ₂ = 6 s, in force from 8 s; a
+        # The revised plan at the second decision point, τ = 6 s, in force from 8 s; a
         # recording time at 9 s puts a segment under it before the stop.
         revision = driver_run(ScriptedPolicy(Dict(2 => revised)), timing; feed = trajectory, recording = [9.0])
         revision_by_hand = run_by_hand(
@@ -196,12 +196,12 @@ function test_against_hand(run::NamedTuple, by_hand::NamedTuple, press::SegmentR
     return nothing
 end
 
-@testset "PI12: a revised plan at τ₂ against a hand-built segment list with that plan from τ₂ + d [plan Sec. 2.4, rules 0-3; determinism]" begin
+@testset "PI12: a revised plan at the second decision point τ against a hand-built segment list with that plan from τ + t_solve [plan Sec. 2.4, rules 0-3; determinism]" begin
     (; d, records, model, revised, revision, revision_by_hand, every_point, every_point_by_hand) = driver_fixtures()
 
-    @testset "a non-nominal plan at τ₂ = 6 s, in force from 8 s" begin
+    @testset "a non-nominal plan at the second decision point, τ = 6 s, in force from 8 s" begin
         plans = revision.record.plans
-        @test [r.τ for r in plans] == [2.0, 6.0]
+        @test [r.tau for r in plans] == [2.0, 6.0]
         @test [r.status for r in plans] == [:none, :accepted]
         @test (revision.record.decision.t_ads, revision.record.decision.P_I) == (revised.t_ads, revised.P_I)
         test_against_hand(revision, revision_by_hand, records[1], model)
@@ -213,15 +213,15 @@ end
         @test any(point -> point.label === :recording && point.position == CyclePosition(1, :ads, 9.0), revision.record.points)
     end
 
-    @testset "what the policy saw at τ₁ and τ₂" begin
+    @testset "what the policy saw at the first and second decision points" begin
         observations = revision.policy_state
         @test length(observations) == 2
         hand_states = revision_by_hand.states
-        for (k, (observation, τ, state)) in enumerate(zip(observations, (2.0, 6.0), (hand_states[1], hand_states[2])))
+        for (k, (observation, tau, state)) in enumerate(zip(observations, (2.0, 6.0), (hand_states[1], hand_states[2])))
             @test observation.point == k
-            @test observation.position == CyclePosition(1, :ads, τ)
+            @test observation.position == CyclePosition(1, :ads, tau)
             @test (observation.in_force.t_ads, observation.in_force.P_I) == (d.t_ads, d.P_I)
-            @test observation.earliest_stop == τ + 2.0
+            @test observation.earliest_stop == tau + 2.0
             @test observation.state !== nothing && identical(observation.state, state)
             @test identical(observation.ledger, cycle_ledger(model, [records[1]; revision_by_hand.records[1:k]]))
         end
@@ -236,7 +236,7 @@ end
 
     @testset "the nominal plan at every decision point" begin
         plans = every_point.record.plans
-        @test [r.τ for r in plans] == [2.0, 6.0, 10.0]
+        @test [r.tau for r in plans] == [2.0, 6.0, 10.0]
         @test all(r -> r.status === :accepted, plans)
         test_against_hand(every_point, every_point_by_hand, records[1], model)
     end
@@ -255,7 +255,7 @@ end
         # Hold starts at 8 s (pressurisation), 20 s (adsorption, 5 s in) and 50 s
         # (blowdown, 20 s in), run time from the start of cycle 1.
         y_feed, factor = [0.15, 0.12, 0.2, 0.1], [1.0, 0.9, 1.1, 1.0]
-        trajectory = table_feed([0.0, 8.0, 20.0, 50.0], y_feed, factor; v_ref = o.v_feed, t_end = 100.0)
+        trajectory = table_feed([0.0, 8.0, 20.0, 50.0], y_feed, factor; v_0 = o.v_feed, t_end = 100.0)
         held = [FeedInput(y_feed[k], factor[k] * o.v_feed) for k in 1:4]
         run = driver_run(NominalPolicy(), no_decision_timing(; min_gap = 2.0^-6); feed = trajectory)
         by_hand = run_by_hand(
@@ -279,8 +279,8 @@ end
     min_gap = 2.0^-6
     # The decision times: the start of adsorption, and 8 s, a grid time next to half the
     # nominal adsorption step (7.5 s lies midway between the grid times 7 s and 8 s).
-    start = single_decision_timing(; start = 0.0, latency = 2.0, min_gap)
-    mid = single_decision_timing(; start = 8.0, latency = 2.0, min_gap)
+    start = single_decision_timing(; start = 0.0, t_solve = 2.0, min_gap)
+    mid = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap)
     changed = CycleDecision(o.t_ads - 4.0, 1.5 * o.P_I)
 
     @testset "fixed nominal operation against the fixture's whole-step cycle" begin
@@ -294,7 +294,7 @@ end
 
     @testset "the nominal plan at the start of adsorption, in force from 2 s" begin
         run = driver_run(SingleDecision(d), start; feed = trajectory)
-        @test [(r.τ, r.status) for r in run.record.plans] == [(0.0, :accepted)]
+        @test [(r.tau, r.status) for r in run.record.plans] == [(0.0, :accepted)]
         by_hand = run_by_hand(
             model, states[2], CyclePosition(1, :ads, 0.0),
             [(2.0, d, feed), (o.t_ads, d, feed), (o.t_bd, d, feed), (o.t_evac, d, feed)],
@@ -304,7 +304,7 @@ end
 
     @testset "the nominal plan at mid-adsorption, 8 s, in force from 10 s" begin
         run = driver_run(SingleDecision(d), mid; feed = trajectory)
-        @test [(r.τ, r.status) for r in run.record.plans] == [(8.0, :accepted)]
+        @test [(r.tau, r.status) for r in run.record.plans] == [(8.0, :accepted)]
         @test any(point -> point.label === :decision && point.position == CyclePosition(1, :ads, 8.0), run.record.points)
         by_hand = run_by_hand(
             model, states[2], CyclePosition(1, :ads, 0.0),
@@ -366,14 +366,14 @@ end
     # (2^-7 s before the decision time) and 10 + 2^-7 s (2^-7 s after the effect time); a
     # hold start 0.2 s into adsorption (run time 15.2 s), snapped back to the grid point
     # 0.15 s, which lies 2^-7 s, within min_gap, after r₀.
-    r₀ = 0.15 - 2.0^-7
-    timing = single_decision_timing(; start = 8.0, latency = 2.0, min_gap = 2.0^-6)
+    r_0 = 0.15 - 2.0^-7
+    timing = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap = 2.0^-6)
     held = [FeedInput(0.15, o.v_feed), FeedInput(0.12, 0.9 * o.v_feed)]
-    trajectory = table_feed([0.0, o.t_press + 0.2], [0.15, 0.12], [1.0, 0.9]; v_ref = o.v_feed, t_end = 100.0)
-    run = driver_run(SingleDecision(d), timing; feed = trajectory, recording = [r₀, 8.0 - 2.0^-7, 10.0 + 2.0^-7])
+    trajectory = table_feed([0.0, o.t_press + 0.2], [0.15, 0.12], [1.0, 0.9]; v_0 = o.v_feed, t_end = 100.0)
+    run = driver_run(SingleDecision(d), timing; feed = trajectory, recording = [r_0, 8.0 - 2.0^-7, 10.0 + 2.0^-7])
     (; segments, points) = run.record
     ads = filter(r -> r.step === :ads, segments)
-    @test [(r.t_start, r.t_end) for r in ads] == [(0.0, r₀), (r₀, 8.0), (8.0, 10.0), (10.0, o.t_ads)]
+    @test [(r.t_start, r.t_end) for r in ads] == [(0.0, r_0), (r_0, 8.0), (8.0, 10.0), (10.0, o.t_ads)]
     # The hold's grid point merged onto r₀, the end kept before it: the new feed from r₀,
     # less than min_gap before its grid point, never later.
     @test identical(segments[1].feed_input, held[1]) && identical(segments[2].feed_input, held[1])
@@ -381,11 +381,11 @@ end
     # r₀ recorded at itself; 8 - 2^-7 s merged onto r₀, already recorded there, and
     # 10 + 2^-7 s onto the effect time.
     recorded = filter(point -> point.label === :recording, points)
-    @test [point.position for point in recorded] == [CyclePosition(1, :ads, r₀), CyclePosition(1, :ads, 10.0)]
-    @test [point.t_run for point in recorded] == [o.t_press + r₀, o.t_press + 10.0]
+    @test [point.position for point in recorded] == [CyclePosition(1, :ads, r_0), CyclePosition(1, :ads, 10.0)]
+    @test [point.t_run for point in recorded] == [o.t_press + r_0, o.t_press + 10.0]
     # A min_gap of 0.5 s, beyond the grid's smallest step, would merge grid points (and so
     # move a feed change more than max_dt early): run_cycle refuses it before simulating.
-    wide = single_decision_timing(; start = 8.0, latency = 2.0, min_gap = 0.5)
+    wide = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap = 0.5)
     @test_throws "min_gap" driver_run(SingleDecision(d), wide; feed = trajectory, recording = Float64[])
 end
 
@@ -397,7 +397,7 @@ end
     # 15 + 15 + 4.05 s). Each feed change applies from the grid point at or before it.
     trajectory = table_feed(
         [0.0, o.t_press + 3.95, o.t_press + o.t_ads + 4.05], [0.15, 0.12, 0.2], [1.0, 0.9, 1.1];
-        v_ref = o.v_feed, t_end = 100.0,
+        v_0 = o.v_feed, t_end = 100.0,
     )
     held = [FeedInput(0.15, o.v_feed), FeedInput(0.12, 0.9 * o.v_feed), FeedInput(0.2, 1.1 * o.v_feed)]
     run = driver_run(NominalPolicy(), no_decision_timing(; min_gap = 2.0^-6); feed = trajectory)
@@ -415,7 +415,7 @@ end
     # non-dyadic adsorption time, 12.3 s.
     @test 0.137 + (5.137 - 0.137) > 5.137
     decision = CycleDecision(12.3, o.P_I)
-    trajectory = table_feed([0.0, 5.137], [0.15, 0.12], [1.0, 0.9]; v_ref = o.v_feed, t_end = 200.0)
+    trajectory = table_feed([0.0, 5.137], [0.15, 0.12], [1.0, 0.9]; v_0 = o.v_feed, t_end = 200.0)
     held = [FeedInput(0.15, o.v_feed), FeedInput(0.12, 0.9 * o.v_feed)]
     run = driver_run(PrecommittedPolicy(decision), no_decision_timing(; min_gap = 2.0^-6); feed = trajectory, t_run = 0.137)
     (; segments) = run.record

@@ -46,10 +46,11 @@ end
 """
     Observation{V <: Real, P <: CyclePosition, M <: MeasurementSeries, L <: Ledger, S <: Union{Nothing, PlantState}}
 
-What a policy is shown at a decision point: the `cycle` number; `point`, the decision
-point's number in the cycle (from 1); the `position` the plant returned there (step
-`:ads`, elapsed τ in s); the plan `in_force` there (rule 3); `earliest_stop`, τ plus the
-latency (s), the earliest `t_ads` a plan returned now can have (rule 2); `measurements`,
+What a policy is shown at a decision point, the noise-free part of the formal statement's
+I_k(τ): the `cycle` number; `point`, the decision point's number in the cycle (from 1);
+the `position` the plant returned there (step `:ads`, elapsed τ in s); the plan
+`in_force` there (rule 3); `earliest_stop`, τ plus `t_solve` (s), the earliest `t_ads` a
+plan returned now can have (rule 2); `measurements`,
 the noise-free series sampled since the previous decision point of the cycle (since the
 start of the cycle at the first), one per step with samples, in step order; the
 `ledger` of the cycle so far; and the plant `state` at τ if the run grants full state
@@ -194,10 +195,10 @@ every multiple of it in a step is a report-step end (plan Sec. 2.7).
 """
 function check_sampling(set::MeasurementSet, numerics::CycleNumerics)
     (; max_dt, first_dt, min_dt) = numerics
-    Δ = set.sampling_interval
-    is_multiple(Δ, max_dt) && on_step_grid(Δ; max_dt, first_dt, min_dt) || throw(
+    interval = set.sampling_interval
+    is_multiple(interval, max_dt) && on_step_grid(interval; max_dt, first_dt, min_dt) || throw(
         ArgumentError(
-            "sampling_interval = $(with_unit(Δ, "s")) is not a multiple of max_dt = $(with_unit(max_dt, "s")) " *
+            "sampling_interval = $(with_unit(interval, "s")) is not a multiple of max_dt = $(with_unit(max_dt, "s")) " *
                 "on the step grid; every sample time must be a report-step end",
         ),
     )
@@ -205,18 +206,18 @@ function check_sampling(set::MeasurementSet, numerics::CycleNumerics)
 end
 
 """
-    sample_times(t_start::Real, t_end::Real, Δ::Real) -> Vector{<:Real}
+    sample_times(t_start::Real, t_end::Real, interval::Real) -> Vector{<:Real}
 
-The positive multiples `k Δ` of the sampling interval `Δ` (s) in (`t_start`, `t_end`] (s).
+The positive multiples `k * interval` of the sampling interval `interval` (s) in (`t_start`, `t_end`] (s).
 """
-function sample_times(t_start::Real, t_end::Real, Δ::Real)
-    k = max(1, floor(Int, t_start / Δ))
-    while k * Δ <= t_start
+function sample_times(t_start::Real, t_end::Real, interval::Real)
+    k = max(1, floor(Int, t_start / interval))
+    while k * interval <= t_start
         k += 1
     end
-    times = typeof(k * Δ)[]
-    while k * Δ <= t_end
-        push!(times, k * Δ)
+    times = typeof(k * interval)[]
+    while k * interval <= t_end
+        push!(times, k * interval)
         k += 1
     end
     return times
@@ -281,7 +282,7 @@ function applied_feed(
     )
     hold_index(trajectory, t_step + t_end)
     k = findlast(h -> h < t_limit && (h < t_step || snap_to_grid(h - t_step, numerics) < t_end), trajectory.t)
-    return FeedInput(trajectory.y_feed[k], trajectory.flow_factor[k] * trajectory.v_ref)
+    return FeedInput(trajectory.y_feed[k], trajectory.flow_factor[k] * trajectory.v_0)
 end
 
 """
@@ -393,15 +394,15 @@ One cycle of the plant from `state` at `position`, the start of a cycle (`:press
 cycle's start:
 - rule 0: the policy's `initial_plan` (checked by `check_decision`) is in force from the
   start of adsorption, and the pressurisation runs under it;
-- rules 1-3: at each decision time τ of `next_decision_time` the plant is stopped, the
+- rules 1-3: at each decision time τ (s) of `next_decision_time` the plant is stopped, the
   policy is shown an `Observation` (with the plant state if `state_access`), and its plan
   is admitted or refused by `admit_plan`; every adsorption segment runs under the latest
-  accepted plan whose effect time τ + latency comes before the segment's end (the plan in
+  accepted plan whose effect time τ + t_solve comes before the segment's end (the plan in
   force at its start, or one whose effect time rule 5 merged onto its start), the last
   one under the realised decision;
 - rules 3-5: adsorption ends at the decision of `resolve_stop`, and blowdown and
   evacuation run under it;
-- segment boundaries: the decision times, the effect times τ + latency of accepted plans,
+- segment boundaries: the decision times, the effect times τ + t_solve of accepted plans,
   the adsorption-step times `recording` (s) the step reaches, and the hold starts of
   `feed` in every step, each moved back to the step-grid point at or before it
   (`snap_to_grid`, at most `max_dt` early). Under rule 5 a soft
@@ -439,7 +440,7 @@ function run_cycle(
         isfinite(t) && t > 0 || throw(ArgumentError("recording times must be positive and finite, got $(with_unit(t, "s"))"))
     end
     initial = check_decision(initial_plan(policy, policy_state, nominal_decision(model.p)), o, bounds)
-    V = record_type(model, initial, feed_at(feed, t_run), t_run, timing.latency, measurements.sampling_interval)
+    V = record_type(model, initial, feed_at(feed, t_run), t_run, timing.t_solve, measurements.sampling_interval)
     initial = convert_decision(V, initial)
     times = V.(recording)
     empty_ledger = Ledger(zeros(V, 2, length(PLANT_DEVICES), length(CYCLE_STEPS)), zeros(V, 4), zeros(V, 4))
@@ -455,22 +456,22 @@ function run_cycle(
     in_force = (t::Real) -> plan_in_force(timing, t, initial, records)
     # The plan of a segment ending at t: an effect time inside it was merged onto its start.
     in_force_before = function (t::Real)
-        k = findlast(r -> r.status === :accepted && earliest_stop(timing, r.τ) < t, records)
+        k = findlast(r -> r.status === :accepted && earliest_stop(timing, r.tau) < t, records)
         return k === nothing ? initial : accepted_plan(records[k])
     end
-    effect_times = () -> V[earliest_stop(timing, r.τ) for r in records if r.status === :accepted]
-    τ = next_decision_time(timing, nothing, initial, bounds)
+    effect_times = () -> V[earliest_stop(timing, r.tau) for r in records if r.status === :accepted]
+    tau = next_decision_time(timing, nothing, initial, bounds)
     point, since = 0, 1
-    while τ !== nothing
-        run_segments!(run, τ, vcat(times, effect_times()), times, (t_start::Real, t_end::Real) -> in_force_before(t_end))
+    while tau !== nothing
+        run_segments!(run, tau, vcat(times, effect_times()), times, (t_start::Real, t_end::Real) -> in_force_before(t_end))
         record_point!(run, :decision)
         point += 1
-        observation = observe(run, point, convert_decision(V, in_force(τ)), V(earliest_stop(timing, τ)), since, state_access)
+        observation = observe(run, point, convert_decision(V, in_force(tau)), V(earliest_stop(timing, tau)), since, state_access)
         since = length(run.samples) + 1
         proposal, policy_state = plan(policy, policy_state, observation)
-        admitted = admit_plan(timing, τ, proposal, o, bounds)
-        push!(records, PlanRecord{V}(admitted.τ, admitted.plan, admitted.status, admitted.reason))
-        τ = next_decision_time(timing, τ, latest_accepted(initial, records), bounds)
+        admitted = admit_plan(timing, tau, proposal, o, bounds)
+        push!(records, PlanRecord{V}(admitted.tau, admitted.plan, admitted.status, admitted.reason))
+        tau = next_decision_time(timing, tau, latest_accepted(initial, records), bounds)
     end
     holds = V[snap_to_grid(h - run.t_step, model.numerics) for h in feed.t if run.t_step <= h < run.t_step + bounds.t_ads_max]
     stop = resolve_stop(timing, initial, records, bounds, vcat(zero(V), times, effect_times(), holds))

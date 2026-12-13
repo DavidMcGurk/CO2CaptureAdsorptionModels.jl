@@ -104,7 +104,7 @@ end
 
 A fabricated run directory `name` in `root` of a 3-cycle run with one warm-up cycle and
 the training config at `config`: every output of plan Sec. 2.11 with the synthetic values
-of `data` (per cycle: `purity`, `R_1`, `E_evac`, `residual_CO2`, `residual_N2`, `bound`,
+of `data` (per cycle: `Pu`, `Re`, `E_evac`, `residual_CO2`, `residual_N2`, `bound`,
 `y_feed_mean`, `v_feed_mean`, `t_ads`, `P_I`, `baseline_t_ads`, `baseline_P_I`,
 `inventory_gas`, `inventory_adsorbed`, `wall`, `segments`, `compile`; `load_timing`;
 `css_timing`, empty for none; `maxrss`, `total_memory`, `hostname`, `finished`,
@@ -128,13 +128,13 @@ function td15_fabricate(root::AbstractString, name::AbstractString, config::Abst
     extract, feed_device = constant(:EXTRACT_DEVICE), constant(:FEED_DEVICE)
     cycles = [
         Dict{String, Any}(
-            "cycle" => k, "warmup" => k == 1, "class" => "small", "purity" => data.purity[k], "R_1" => data.R_1[k],
+            "cycle" => k, "warmup" => k == 1, "class" => "small", "Pu" => data.Pu[k], "Re" => data.Re[k],
             "E_evac_J" => data.E_evac[k], "n_CO2_$(extract)_evac_mol" => 1.0, "duration_press_s" => 15.0,
             "duration_ads_s" => 15.0, "duration_bd_s" => 30.0, "duration_evac_s" => 40.0, "n_N2_$(extract)_evac_mol" => 1.0,
             "n_CO2_$(feed_device)_press_mol" => 1.0, "n_CO2_$(feed_device)_ads_mol" => 1.0,
             "residual_CO2_mol" => data.residual_CO2[k], "residual_N2_mol" => data.residual_N2[k], "bound_mol" => data.bound[k],
             "y_feed_mean" => data.y_feed_mean[k], "v_feed_mean_m_s" => data.v_feed_mean[k],
-            "t_ads_committed_s" => data.t_ads[k], "t_ads_s" => data.t_ads[k], "P_I_committed_Pa" => data.P_I[k],
+            "t_ads_committed_s" => data.t_ads[k], "t_ads_realised_s" => data.t_ads[k], "P_I_committed_Pa" => data.P_I[k],
         ) for k in 1:3
     ]
     td15_csv(joinpath(directory, "cycles.csv"), constant(:CYCLES_HEADER), cycles)
@@ -155,7 +155,7 @@ function td15_fabricate(root::AbstractString, name::AbstractString, config::Abst
         push!(
             points, Dict{String, Any}(
                 "cycle" => k, "point" => j, "label" => label, "step" => label == "cycle_start" ? "press" : "ads",
-                "n_CO2_gas_mol" => data.inventory_gas[k], "n_CO2_adsorbed_mol" => data.inventory_adsorbed[k],
+                "N_bed_CO2_gas_mol" => data.inventory_gas[k], "N_bed_CO2_adsorbed_mol" => data.inventory_adsorbed[k],
             ),
         )
     end
@@ -248,21 +248,21 @@ td15_sample_variance(x::AbstractVector{<:Real}) = (m = sum(x) / length(x); sum((
         compile = [5.0, 0.0, 0.5], baseline_P_I = [20000.0, 20000.0, 20000.0],
     )
     a = (;
-        common..., purity = [0.5, 0.75, 0.875], R_1 = [0.25, 0.5, 0.625], E_evac = [1000.0, 1000.0, 1000.0],
+        common..., Pu = [0.5, 0.75, 0.875], Re = [0.25, 0.5, 0.625], E_evac = [1000.0, 1000.0, 1000.0],
         residual_CO2 = [0.0, 2.0^-21, 0.0], residual_N2 = [0.0, -2.0^-22, 0.0], t_ads = [15.0, 12.0, 18.0],
         P_I = [22000.0, 20000.0, 26000.0], baseline_t_ads = [15.0, 14.0, 16.0], inventory_gas = [9.0, 1.0, 2.0],
         inventory_adsorbed = [9.0, 3.0, 6.0], wall = [8.0, 2.0, 4.0], load_timing = (100.0, 104.0, 106.0),
         css_timing = [16.0, 2.0], departure = 2.0^-40,
     )
     b = (;
-        a..., purity = [0.5, 0.75, 0.875 + 2.0^-10], R_1 = [0.25, 0.5 + 2.0^-12, 0.625], E_evac = [1000.5, 1000.0, 1000.0],
+        a..., Pu = [0.5, 0.75, 0.875 + 2.0^-10], Re = [0.25, 0.5 + 2.0^-12, 0.625], E_evac = [1000.5, 1000.0, 1000.0],
         residual_CO2 = [0.0, 0.0, 2.0^-20 + 2.0^-50], residual_N2 = [0.0, 0.0, 0.0], t_ads = [15.0, 11.0, 11.0],
         P_I = [22000.0, 20000.0, 20000.0],
         wall = [4.0, 1.0, 1.0], segments = [4, 2, 2], compile = [1.0, 0.0, 0.0], load_timing = (0.0, 1.0, 2.0),
         css_timing = [0.0], departure = 0.0, port_departure = 2.0^-41, maxrss = 2^31,
     )
     a_cluster = (;
-        a..., purity = [0.5, 0.75 + 2.0^-14, 0.875], wall = [16.0, 4.0, 8.0], load_timing = (0.0, 8.0, 12.0),
+        a..., Pu = [0.5, 0.75 + 2.0^-14, 0.875], wall = [16.0, 4.0, 8.0], load_timing = (0.0, 8.0, 12.0),
         css_timing = [32.0, 4.0], maxrss = 2^30 + 2^29, total_memory = 2^37, hostname = "node",
     )
     c = (; b..., finished = false)
@@ -388,18 +388,18 @@ td15_sample_variance(x::AbstractVector{<:Real}) = (m = sum(x) / length(x); sum((
         d_E = abs(M(1000.5) - M(1000.0))
         for row in rows[1:3]
             @test row["cycles_compared"] == "3"
-            @test row["max_abs_d_purity"] == s(2.0^-10)
-            @test row["max_abs_d_recovery"] == s(2.0^-12)
-            @test row["max_abs_d_E_T_J_kg"] == s(d_E)
-            @test (row["limit_purity"], row["limit_recovery"], row["limit_E_T_J_kg"]) == s.(rule)
+            @test row["max_abs_diff_Pu"] == s(2.0^-10)
+            @test row["max_abs_diff_Re"] == s(2.0^-12)
+            @test row["max_abs_diff_E_T_J_kg"] == s(d_E)
+            @test (row["limit_Pu"], row["limit_Re"], row["limit_E_T_J_kg"]) == s.(rule)
             @test row["within"] == string(2.0^-10 <= rule[1] && 2.0^-12 <= rule[2] && d_E <= rule[3])
         end
         @test rows[1]["within"] == "false"
         @test [r["identical_rows"] for r in rows] == ["", "", "false", ""]
         machines = rows[4]
         @test machines["cycles_compared"] == "3"
-        @test (machines["max_abs_d_purity"], machines["max_abs_d_recovery"], machines["max_abs_d_E_T_J_kg"]) == (s(2.0^-14), s(0.0), s(0.0))
-        @test (machines["limit_purity"], machines["limit_recovery"], machines["limit_E_T_J_kg"]) == s.(machines_rule)
+        @test (machines["max_abs_diff_Pu"], machines["max_abs_diff_Re"], machines["max_abs_diff_E_T_J_kg"]) == (s(2.0^-14), s(0.0), s(0.0))
+        @test (machines["limit_Pu"], machines["limit_Re"], machines["limit_E_T_J_kg"]) == s.(machines_rule)
         @test machines["within"] == "true"
     end
 
@@ -415,8 +415,8 @@ td15_sample_variance(x::AbstractVector{<:Real}) = (m = sum(x) / length(x); sum((
             "perturbation_share_t_ads" => s(td15_sample_variance([-2.0, 2.0]) / td15_sample_variance([12.0, 18.0])),
             "perturbation_share_P_I" => s(1.0), "corr_t_ads_y_feed_mean" => s(-1.0), "corr_t_ads_inventory_CO2" => s(1.0),
             "inventory_CO2_min_mol" => s(4.0), "inventory_CO2_max_mol" => s(8.0),
-            "autocorr_purity_lag1" => s(-0.5), "autocorr_R_1_lag1" => s(-0.5), "autocorr_y_feed_mean_lag1" => s(-0.5),
-            "autocorr_v_feed_mean_lag1" => "", "autocorr_purity_lag2" => "", "autocorr_R_1_lag2" => "",
+            "autocorr_Pu_lag1" => s(-0.5), "autocorr_Re_lag1" => s(-0.5), "autocorr_y_feed_mean_lag1" => s(-0.5),
+            "autocorr_v_feed_mean_lag1" => "", "autocorr_Pu_lag2" => "", "autocorr_Re_lag2" => "",
             "autocorr_y_feed_mean_lag2" => "", "autocorr_v_feed_mean_lag2" => "",
         )
         @test parse(Float64, expected_a["perturbation_share_t_ads"]) == 8.0 / 18.0
@@ -430,7 +430,7 @@ td15_sample_variance(x::AbstractVector{<:Real}) = (m = sum(x) / length(x); sum((
             expected_a, Dict(
                 "cells_hit" => "1", "coverage_fraction" => s(0.25), "perturbation_share_t_ads" => "",
                 "perturbation_share_P_I" => "", "corr_t_ads_y_feed_mean" => "", "corr_t_ads_inventory_CO2" => "",
-                "autocorr_R_1_lag1" => s(-0.5),
+                "autocorr_Re_lag1" => s(-0.5),
             ),
         )
         @testset "b $name" for name in sort!(collect(keys(expected_b)))
@@ -592,7 +592,7 @@ The synthetic data of TD15's run a (complete, on the Newton route, wall 8, 2, 4 
 """
 function td15_run_data(changes::NamedTuple = (;))
     data = (;
-        purity = [0.5, 0.75, 0.875], R_1 = [0.25, 0.5, 0.625], E_evac = [1000.0, 1000.0, 1000.0], residual_CO2 = zeros(3),
+        Pu = [0.5, 0.75, 0.875], Re = [0.25, 0.5, 0.625], E_evac = [1000.0, 1000.0, 1000.0], residual_CO2 = zeros(3),
         residual_N2 = zeros(3), bound = fill(2.0^-20, 3), y_feed_mean = [0.5, 0.25, 0.125], v_feed_mean = [0.1, 0.1, 0.1],
         t_ads = [15.0, 12.0, 18.0], P_I = [22000.0, 20000.0, 26000.0], baseline_t_ads = [15.0, 14.0, 16.0],
         baseline_P_I = [20000.0, 20000.0, 20000.0], inventory_gas = [9.0, 1.0, 2.0], inventory_adsorbed = [9.0, 3.0, 6.0],
@@ -822,7 +822,7 @@ end
             end
             return Ledger(n, values[(j + 1):(j + 4)], values[(j + 5):(j + 8)])
         end
-        return Dict(parse(Int, row["cycle"]) => (parse(Float64, row["purity"]), parse(Float64, row["R_1"]), cycle_outcome(ledger(row), p).E_T) for row in rows)
+        return Dict(parse(Int, row["cycle"]) => (parse(Float64, row["Pu"]), parse(Float64, row["Re"]), cycle_outcome(ledger(row), p).E_T) for row in rows)
     end
     a, b = metrics(runs.interface), metrics(runs.mocca)
     common = sort!(collect(intersect(keys(a), keys(b))))
@@ -833,15 +833,15 @@ end
     layout, restart = pairs_rows
     @test layout["cycles_compared"] == s(length(common))
     @test length(common) == 2
-    @test (layout["max_abs_d_purity"], layout["max_abs_d_recovery"], layout["max_abs_d_E_T_J_kg"]) == s.(Tuple(d))
-    @test (layout["limit_purity"], layout["limit_recovery"], layout["limit_E_T_J_kg"]) == s.(rule)
+    @test (layout["max_abs_diff_Pu"], layout["max_abs_diff_Re"], layout["max_abs_diff_E_T_J_kg"]) == s.(Tuple(d))
+    @test (layout["limit_Pu"], layout["limit_Re"], layout["limit_E_T_J_kg"]) == s.(rule)
     within = all(d .<= collect(rule))
     @test layout["within"] == s(within)
     @test layout["identical_rows"] == ""
     # The restart pair: the cycles from 2 on, identical rows.
     @test restart["cycles_compared"] == "2"
     @test restart["identical_rows"] == "true"
-    @test (restart["max_abs_d_purity"], restart["max_abs_d_recovery"], restart["max_abs_d_E_T_J_kg"]) == ("0.0", "0.0", "0.0")
+    @test (restart["max_abs_diff_Pu"], restart["max_abs_diff_Re"], restart["max_abs_diff_E_T_J_kg"]) == ("0.0", "0.0", "0.0")
 
     status = Dict(r["criterion"] => (r["status"], r["value"]) for r in td15_rows(directory, "criteria.csv"))
     @test status["P1"] == ("pass", "0")

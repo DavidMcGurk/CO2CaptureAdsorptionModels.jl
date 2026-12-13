@@ -1,6 +1,6 @@
 # Tests TD6 and TD7 of docs/plans/mpc-interface-and-training-data.md, Sec. 4, as made
 # concrete on 2026-12-11 (question 16 (a)): the excitation policy of Sec. 2.11 (B2) as a
-# pure function of its random stream, and its baseline rule, without a simulation. K, the
+# pure function of its random stream, and its baseline rule, without a simulation. K_baseline, the
 # band, the target purity, shares, amplitudes, dwell range and bounds are test inputs, not
 # design values; purities and times are dyadic so that the closed forms are exact. Nothing
 # is written.
@@ -9,16 +9,16 @@ using StableRNGs: StableRNG
 using Test
 
 """
-    excitation_test_policy(; feedback::Bool, K::Real, dwell::NTuple{2, Int}) -> ExcitationPolicy
+    excitation_test_policy(; feedback::Bool, K_baseline::Real, dwell::NTuple{2, Int}) -> ExcitationPolicy
 
-A policy of test inputs with the gain `K` (s), the dwell range `dwell` (cycles) and
+A policy of test inputs with the gain `K_baseline` (s), the dwell range `dwell` (cycles) and
 `feedback`: band 0.0625 around the target purity 0.875, nominal P_I 2e4 Pa, class shares
 (0.5, 0.3, 0.2), amplitudes 5 and 15 s on t_ads and 1e3 and 4e3 Pa on P_I, bounds
 t_ads in [50, 150] s and P_I in [1e4, 5e4] Pa.
 """
-function excitation_test_policy(; feedback::Bool, K::Real, dwell::NTuple{2, Int})
+function excitation_test_policy(; feedback::Bool, K_baseline::Real, dwell::NTuple{2, Int})
     return ExcitationPolicy(;
-        feedback, K, band = 0.0625, Pu_target = 0.875, P_I_nominal = 2.0e4, shares = (0.5, 0.3, 0.2),
+        feedback, K_baseline, band = 0.0625, Pu_target = 0.875, P_I_nominal = 2.0e4, shares = (0.5, 0.3, 0.2),
         amplitude_t_ads = (5.0, 15.0), amplitude_P_I = (1.0e3, 4.0e3), dwell,
         bounds = DecisionBounds(50.0, 150.0, 1.0e4, 5.0e4),
     )
@@ -37,9 +37,10 @@ function same_schedule(a::ExcitationSchedule, b::ExcitationSchedule)
 end
 
 @testset "TD7: baseline rule on a synthetic purity sequence [plan Sec. 2.11 (B2); question 16 (a)]" begin
-    policy = excitation_test_policy(; feedback = true, K = 100.0, dwell = (1, 4))
-    # Purity Pu_k of cycle k and the t_ads (s) of t_{k+1} = t_k + K (Pu* - Pu_k) outside the
-    # band |Pu* - Pu_k| ≤ 0.0625, limited to [50, 150] s; worked by hand from t_0 = 100 s.
+    policy = excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (1, 4))
+    # Purity Pu_k of cycle k and the t_ads (s) of t_{k+1} = t_k + K_baseline (Pu_target - Pu_k)
+    # outside the band |Pu_target - Pu_k| ≤ 0.0625, limited to [50, 150] s; worked by hand from
+    # t_0 = 100 s.
     purities = [0.75, 0.84375, 0.9375, 1.0, 0.5, 0.25, 1.0]
     expected = [112.5, 112.5, 112.5, 100.0, 137.5, 150.0, 137.5]
     acted = [true, false, false, true, true, true, true]
@@ -53,14 +54,14 @@ end
         @test step.limited === limited[k]
         t = step.decision.t_ads
     end
-    strong = excitation_test_policy(; feedback = true, K = 800.0, dwell = (1, 4))
+    strong = excitation_test_policy(; feedback = true, K_baseline = 800.0, dwell = (1, 4))
     low = baseline_decision(strong, 100.0, 1.0)
     @test low.decision.t_ads == 50.0
     @test low.limited === :lower
 end
 
 @testset "TD6: excitation as a pure function over n cycles [plan Sec. 2.11 (B2); question 16 (a)]" begin
-    policy = excitation_test_policy(; feedback = true, K = 100.0, dwell = (1, 4))
+    policy = excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (1, 4))
     n = 120
 
     @testset "class shares: largest-remainder counts, exact when shares × blocks are whole" begin
@@ -91,7 +92,7 @@ end
         @test sum(block.length for block in blocks) == n
         @test all(block -> 1 <= block.length <= 4, blocks[1:(m - 1)])
         @test 1 <= last(blocks).length <= 4
-        fixed = excitation_schedule(StableRNG(1), excitation_test_policy(; feedback = true, K = 100.0, dwell = (2, 2)), 9)
+        fixed = excitation_schedule(StableRNG(1), excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (2, 2)), 9)
         @test [block.length for block in fixed.blocks] == [2, 2, 2, 2, 1]
     end
 
@@ -107,9 +108,9 @@ end
             members = filter(block -> block.class === class, blocks)
             n_c = length(members)
             @test n_c >= 5
-            @test sort([floor(Int, block.u_t_ads * n_c) for block in members]) == 0:(n_c - 1)
-            @test sort([floor(Int, block.u_P_I * n_c) for block in members]) == 0:(n_c - 1)
-            @test all(block -> 0 <= block.u_t_ads < 1 && 0 <= block.u_P_I < 1, members)
+            @test sort([floor(Int, block.lhs_t_ads * n_c) for block in members]) == 0:(n_c - 1)
+            @test sort([floor(Int, block.lhs_P_I * n_c) for block in members]) == 0:(n_c - 1)
+            @test all(block -> 0 <= block.lhs_t_ads < 1 && 0 <= block.lhs_P_I < 1, members)
         end
     end
 
@@ -138,7 +139,7 @@ end
         baseline = CycleDecision(100.0, 2.0e4)
         small = excited_decision(policy, hand, 2, baseline)
         @test small.decision == CycleDecision(102.5, 19500.0)
-        @test (small.δ_t_ads, small.δ_P_I) == (2.5, -500.0)
+        @test (small.delta_t_ads, small.delta_P_I) == (2.5, -500.0)
         @test small.dwell_position == 2
         @test small.limited_t_ads === :none && small.limited_P_I === :none
         medium = excited_decision(policy, hand, 3, baseline)
@@ -152,23 +153,23 @@ end
     end
 
     @testset "space-filling runs: every block of the full class, no feedback" begin
-        filling = excitation_test_policy(; feedback = false, K = 100.0, dwell = (1, 4))
+        filling = excitation_test_policy(; feedback = false, K_baseline = 100.0, dwell = (1, 4))
         s = excitation_schedule(StableRNG(42), filling, n)
         @test all(block -> block.class === :full, s.blocks)
         members = s.blocks
-        @test sort([floor(Int, block.u_t_ads * length(members)) for block in members]) == 0:(length(members) - 1)
+        @test sort([floor(Int, block.lhs_t_ads * length(members)) for block in members]) == 0:(length(members) - 1)
     end
 
     @testset "policy checks" begin
-        @test_throws ArgumentError excitation_test_policy(; feedback = true, K = 100.0, dwell = (0, 4))
-        @test_throws ArgumentError excitation_test_policy(; feedback = true, K = 100.0, dwell = (4, 2))
+        @test_throws ArgumentError excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (0, 4))
+        @test_throws ArgumentError excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (4, 2))
         @test_throws ArgumentError ExcitationPolicy(;
-            feedback = true, K = 100.0, band = 0.0625, Pu_target = 0.875, P_I_nominal = 2.0e4,
+            feedback = true, K_baseline = 100.0, band = 0.0625, Pu_target = 0.875, P_I_nominal = 2.0e4,
             shares = (0.5, 0.3, 0.3), amplitude_t_ads = (5.0, 15.0), amplitude_P_I = (1.0e3, 4.0e3),
             dwell = (1, 4), bounds = DecisionBounds(50.0, 150.0, 1.0e4, 5.0e4),
         )
         @test_throws ArgumentError ExcitationPolicy(;
-            feedback = true, K = 100.0, band = 0.0625, Pu_target = 0.875, P_I_nominal = 6.0e4,
+            feedback = true, K_baseline = 100.0, band = 0.0625, Pu_target = 0.875, P_I_nominal = 6.0e4,
             shares = (0.5, 0.3, 0.2), amplitude_t_ads = (5.0, 15.0), amplitude_P_I = (1.0e3, 4.0e3),
             dwell = (1, 4), bounds = DecisionBounds(50.0, 150.0, 1.0e4, 5.0e4),
         )

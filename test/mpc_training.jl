@@ -255,7 +255,7 @@ function td_output_checks(directory::AbstractString, config::AbstractString)
     @test decisions_table.column("warmup") == string.((1:cycles) .<= warmup_cycles)
 
     # The realised decision is the pre-drawn one (no revision, no merge, no upper bound).
-    @test cycles_table.column("t_ads_s") == decisions_table.column("t_ads_s")
+    @test cycles_table.column("t_ads_realised_s") == decisions_table.column("t_ads_s")
     @test cycles_table.column("P_I_committed_Pa") == decisions_table.column("P_I_Pa")
     @test all(==("false"), cycles_table.column("merged"))
     @test all(==("false"), cycles_table.column("upper_bound"))
@@ -274,14 +274,14 @@ function td_output_checks(directory::AbstractString, config::AbstractString)
         t_ads = parse(Float64, only(td_rows(decisions_table, k))["t_ads_s"])
         decision = CycleDecision(t_ads, parse(Float64, only(td_rows(decisions_table, k))["P_I_Pa"]))
         # The decision points the protocol holds under a decision that is never revised.
-        τs = Float64[]
-        τ = next_decision_time(timing, nothing, decision, bounds)
-        while τ !== nothing
-            push!(τs, τ)
-            τ = next_decision_time(timing, τ, decision, bounds)
+        taus = Float64[]
+        tau = next_decision_time(timing, nothing, decision, bounds)
+        while tau !== nothing
+            push!(taus, tau)
+            tau = next_decision_time(timing, tau, decision, bounds)
         end
         reached = filter(<(t_ads), recording)
-        in_ads = sort!([[(τ, "decision") for τ in τs]; [(r, "recording") for r in reached]]; by = x -> (x[1], x[2] == "decision"))
+        in_ads = sort!([[(tau, "decision") for tau in taus]; [(r, "recording") for r in reached]]; by = x -> (x[1], x[2] == "decision"))
         expected_labels = ["cycle_start"; "ads_start"; last.(in_ads); "ads_end"; "bd_end"; "cycle_end"]
         rows = td_rows(points, k)
         @test [row["label"] for row in rows] == expected_labels
@@ -292,11 +292,11 @@ function td_output_checks(directory::AbstractString, config::AbstractString)
         @test any(row -> row["label"] == "ads_start" && row["elapsed_s"] == "0.0", rows)
         @test all(r -> any(row -> row["label"] == "recording" && parse(Float64, row["elapsed_s"]) == r, rows), reached)
         @test all(row -> row["warmup"] == string(k <= warmup_cycles), rows)
-        # A sample (state at τ, decision, outcome) is valid when t_ads ≥ τ + d (B3).
+        # A sample (state at τ, decision, outcome) is admissible when t_ads ≥ τ + t_solve (B3).
         for row in rows
-            τ_point = parse(Float64, row["tau_s"])
+            tau_point = parse(Float64, row["tau_s"])
             sample = row["label"] in ("cycle_start", "ads_start", "decision", "recording")
-            @test row["valid"] == string(sample && t_ads >= τ_point + timing.latency)
+            @test row["admissible"] == string(sample && t_ads >= tau_point + timing.t_solve)
         end
         @test parse(Float64, rows[1]["tau_s"]) == -o.t_press
         # The ledger so far: none at the cycle's start, the cycle's whole ledger at its end.
@@ -307,11 +307,11 @@ function td_output_checks(directory::AbstractString, config::AbstractString)
         # report-step end of the layout.
         samples = td_rows(td_table(directory, "measurements.csv"), k)
         cycle_row = only(td_rows(cycles_table, k))
-        Δ = measurements.sampling_interval
+        interval = measurements.sampling_interval
         for step in CYCLE_STEPS
-            duration = parse(Float64, cycle_row["t_$(step)_s"])
+            duration = parse(Float64, cycle_row["t_$(step)_realised_s"])
             times = [parse(Float64, row["t_s"]) for row in samples if row["step"] == String(step)]
-            @test times == Δ .* (1:floor(Int, duration / Δ))
+            @test times == interval .* (1:floor(Int, duration / interval))
             @test all(t -> CO2CaptureAdsorptionModels.on_step_grid(t; numerics.max_dt, numerics.first_dt, numerics.min_dt), times)
         end
     end
@@ -471,7 +471,7 @@ end
     @test get(mismatch, "departures", nothing) == []
     # The pre-drawn decisions are those of the excitation policy over the run's streams.
     streams = call_sandbox(td_sandbox(), :training_streams, TOML.parsefile(run.config))
-    purities = parse.(Float64, td_table(run.directory, "cycles.csv").column("purity"))
+    purities = parse.(Float64, td_table(run.directory, "cycles.csv").column("Pu"))
     decisions = td_table(run.directory, "decisions.csv")
     expected = td_expected_decisions(settings, streams, purities)
     @test parse.(Float64, decisions.column("t_ads_s")) == [d.t_ads for d in expected]
@@ -509,14 +509,14 @@ end
     @test recorded == factors
     @test TOML.parsefile(joinpath(directory, "mismatch.toml"))["departures"] == record["departures"]
     td_output_checks(directory, config)
-    # The premise of the validity check: a recording point less than the latency before the
-    # end of adsorption, flagged invalid, in every cycle (plan Sec. 2.11, B3).
+    # The premise of the admissibility check: a recording point less than t_solve before the
+    # end of adsorption, flagged not admissible, in every cycle (plan Sec. 2.11, B3).
     settings = td_settings(config)
-    @test settings.bounds.t_ads_max - settings.timing.latency < maximum(settings.recording) < settings.bounds.t_ads_min
+    @test settings.bounds.t_ads_max - settings.timing.t_solve < maximum(settings.recording) < settings.bounds.t_ads_min
     points = td_table(directory, "points.csv")
     late = [r for r in eachindex(points.rows) if points.column("label")[r] == "recording" && parse(Float64, points.column("elapsed_s")[r]) == maximum(settings.recording)]
     @test length(late) == settings.cycles
-    @test all(r -> points.column("valid")[r] == "false", late)
+    @test all(r -> points.column("admissible")[r] == "false", late)
 end
 
 @testset "TD3: the same config in a second results root gives byte-identical outputs; another seed changes both streams, which differ from each other [plan Sec. 2.11 B1; question 15 (a)]" begin
@@ -562,11 +562,11 @@ end
     t_run = parse(Float64, only(td_rows(cycle_rows, k))["t_run_start_s"])
     t_end = parse(Float64, only(td_rows(cycle_rows, k))["t_run_end_s"])
     feed = table_feed(
-        parse.(Float64, holds.column("t_s")), parse.(Float64, holds.column("y_feed")),
-        parse.(Float64, holds.column("flow_factor")); v_ref = settings.p.operating.v_feed, t_end,
+        parse.(Float64, holds.column("t_run_s")), parse.(Float64, holds.column("y_feed")),
+        parse.(Float64, holds.column("flow_factor")); v_0 = settings.p.operating.v_feed, t_end,
     )
     # The premise: the recorded holds rebuild the applied feed values exactly.
-    @test parse.(Float64, holds.column("v_feed_m_s")) == feed.flow_factor .* feed.v_ref
+    @test parse.(Float64, holds.column("v_feed_m_s")) == feed.flow_factor .* feed.v_0
     final_state, position, _, record = run_cycle(
         model, state, CyclePosition(k, :press, 0.0), PrecommittedPolicy(decision), nothing;
         settings.timing, feed, t_run, settings.measurements, settings.recording, state_access = false,
@@ -614,24 +614,24 @@ end
     @test second_decisions.rows == first_decisions.rows
     # The decision the plant realised, not only the one written down.
     first_cycles_table, second_cycles_table = td_table(first_run, "cycles.csv"), td_table(second_run, "cycles.csv")
-    for column in ("t_ads_s", "t_ads_committed_s", "P_I_committed_Pa")
+    for column in ("t_ads_realised_s", "t_ads_committed_s", "P_I_committed_Pa")
         @test second_cycles_table.column(column) == first_cycles_table.column(column)
     end
     # The premise: the feed of cycle 2 and its outcome differ, that of cycle 1 does not.
     first_cycles, second_cycles = td_table(first_run, "cycles.csv"), td_table(second_run, "cycles.csv")
     @test only(td_rows(first_cycles, 1)) == only(td_rows(second_cycles, 1))
     @test only(td_rows(first_cycles, 2))["y_feed_max"] != only(td_rows(second_cycles, 2))["y_feed_max"]
-    @test only(td_rows(first_cycles, 2))["purity"] != only(td_rows(second_cycles, 2))["purity"]
+    @test only(td_rows(first_cycles, 2))["Pu"] != only(td_rows(second_cycles, 2))["Pu"]
 end
 
-@testset "TD10: per-cycle records close the balance within the bound, R_1 is the table's recovery, and inventories agree at consecutive cycle boundaries [plan Sec. 2.6; derivation INV-3 to INV-6]" begin
+@testset "TD10: per-cycle records close the balance within the bound, Re is the table's recovery, and inventories agree at consecutive cycle boundaries [plan Sec. 2.6; derivation INV-3 to INV-6]" begin
     run = td_nominal_run()
     cycles = td_table(run.directory, "cycles.csv")
     points = td_table(run.directory, "points.csv")
     names = td_ledger_columns()
     inventory = function (row::AbstractDict)
         value = (name::AbstractString) -> parse(Float64, row[name])
-        return (; gas = (value("n_CO2_gas_mol"), value("n_N2_gas_mol")), adsorbed = (value("n_CO2_adsorbed_mol"), value("n_N2_adsorbed_mol")))
+        return (; gas = (value("N_bed_CO2_gas_mol"), value("N_bed_N2_gas_mol")), adsorbed = (value("N_bed_CO2_adsorbed_mol"), value("N_bed_N2_adsorbed_mol")))
     end
     n_cycles = length(cycles.rows)
     @test n_cycles >= 2
@@ -655,17 +655,17 @@ end
         @test abs(residual[1]) <= bound + TD_B_FP
         @test abs(residual[2]) <= bound + TD_B_FP
         CCAM = CO2CaptureAdsorptionModels
-        R_1 = CCAM.recovery(
+        Re = CCAM.recovery(
             parse(Float64, row["n_CO2_$(EXTRACT_DEVICE)_evac_mol"]), parse(Float64, row["n_CO2_$(FEED_DEVICE)_press_mol"]),
             parse(Float64, row["n_CO2_$(FEED_DEVICE)_ads_mol"]),
         )
-        @test R_1 === parse(Float64, row["R_1"])
+        @test Re === parse(Float64, row["Re"])
         # Raffinate and blowdown gas are separate entries of the table.
         @test row["n_CO2_$(PRODUCT_DEVICE)_ads_mol"] != row["n_CO2_$(PRODUCT_DEVICE)_bd_mol"]
         if k < n_cycles
             stop_row = only(filter(r -> r["label"] == "cycle_end", rows))
             next_row = only(filter(r -> r["label"] == "cycle_start", td_rows(points, k + 1)))
-            @test all(name -> stop_row[name] == next_row[name], ("n_CO2_gas_mol", "n_N2_gas_mol", "n_CO2_adsorbed_mol", "n_N2_adsorbed_mol", "T_mean_K", "T_w_mean_K", "t_run_s"))
+            @test all(name -> stop_row[name] == next_row[name], ("N_bed_CO2_gas_mol", "N_bed_N2_gas_mol", "N_bed_CO2_adsorbed_mol", "N_bed_N2_adsorbed_mol", "T_mean_K", "T_w_mean_K", "t_run_s"))
             N = td_settings(run.config).ncells
             @test td_identical(td_state(run.directory, k, "cycle_end", N), td_state(run.directory, k + 1, "cycle_start", N))
         end
@@ -867,7 +867,7 @@ end
     @test cycles_m.column("warmup") == string.((1:n) .<= settings.warmup_cycles)
     # The nominal decision in both runs, with the design feed.
     for table in (cycles_m, cycles_i)
-        @test all(==(string(o.t_ads)), table.column("t_ads_s"))
+        @test all(==(string(o.t_ads)), table.column("t_ads_realised_s"))
         @test all(==(string(o.P_I)), table.column("P_I_committed_Pa"))
         @test all(==(string(o.y_feed)), table.column("y_feed_min"))
         @test all(==(string(o.y_feed)), table.column("y_feed_max"))
@@ -900,12 +900,12 @@ end
         # as differences of a running sum of about 10² s (plan Sec. 11, finding (1)): a few ulp
         # of the clock against ministeps of at least first_dt = 0.05 s, relative 1e-12 at most
         # per step; another step layout differs at the time-discretisation level.
-        @test isapprox(parse(Float64, row["purity"]), value("purity"); rtol = 1.0e-10)
-        @test isapprox(parse(Float64, row["R_1"]), value("recovery"); rtol = 1.0e-10)
+        @test isapprox(parse(Float64, row["Pu"]), value("purity"); rtol = 1.0e-10)
+        @test isapprox(parse(Float64, row["Re"]), value("recovery"); rtol = 1.0e-10)
         @test isapprox(cycle_outcome(td_row_ledger(row), settings.p).E_T, value("E_T_J_per_kg"); rtol = 1.0e-10)
     end
     # The interface's layout is another discretisation in time: its cycles differ.
-    @test cycles_m.column("purity") != cycles_i.column("purity")
+    @test cycles_m.column("Pu") != cycles_i.column("Pu")
 end
 
 @testset "Step times within min_gap after a step-grid point are refused, naming the step, before a run directory is made [D012; plan Sec. 2.4, rule 5]" begin
@@ -1046,7 +1046,7 @@ end
             ("an unknown [layout] mode", parsed -> parsed["layout"]["mode"] = "segmented", "mode"),
             ("an unknown [layout] entry", parsed -> parsed["layout"]["unknown_entry"] = 1, "unknown_entry"),
             ("a policy other than nominal", parsed -> parsed["excitation"]["policy"] = "space_filling", "policy"),
-            ("[excitation] policy with other entries", parsed -> parsed["excitation"]["K"] = 1.0, "K"),
+            ("[excitation] policy with other entries", parsed -> parsed["excitation"]["K_baseline"] = 1.0, "K_baseline"),
         )
         refused(mocca(change), mktempdir(), word)
     end

@@ -96,7 +96,7 @@ function read_state(path::AbstractString, record::Integer, ncells::Integer)
     size > 0 && size % bytes == 0 || throw(
         ArgumentError("$(repr(path)) has $size bytes, not a whole number of $bytes-byte states of $ncells cells"),
     )
-    count = size ÷ bytes
+    count = div(size, bytes)
     1 <= record <= count ||
         throw(ArgumentError("record $record lies outside the $count states of $(repr(path))"))
     raw = open(path) do io

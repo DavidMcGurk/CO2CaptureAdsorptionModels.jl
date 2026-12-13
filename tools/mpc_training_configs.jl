@@ -28,16 +28,17 @@ Base.include(ARRAY, joinpath(@__DIR__, "..", "experiments", "common", "array_man
 
 const SCRIPT = "experiments/mpc_training.jl"
 const DESIGN_ENTRIES = (
-    "seed", "set", "provisional", "case", "numerics", "css", "run", "lengths", "decisions", "timing", "measurements",
+    "seed", "set", "provisional", "case", "numerics", "css", "run", "lengths", "decision_offsets", "timing",
+    "measurements",
     "feed", "held_out", "classes", "excitation", "mismatch", "plants", "seeds", "batch", "cluster", "runs", "gaps",
 )
 const CASE_ENTRIES = ("parameter_set", "P_L", "t_ads")
 const NUMERICS_ENTRIES = ("ncells", "max_dt", "first_dt_factor", "min_dt", "nonlinear_tolerance", "simulator")
 const RUN_ENTRIES = ("warmup_cycles", "states_cycles_per_file")
-const DECISIONS_ENTRIES = ("t_ads_offset", "P_I_offset")
+const DECISION_OFFSETS_ENTRIES = ("t_ads_offset", "P_I_offset")
 const FEED_ENTRIES = (
-    "load_table", "y_table", "flow_table", "level_dwell", "ramp_time", "sigma_y", "theta_y", "sigma_f", "theta_f", "rho",
-    "margin_sigmas",
+    "load_table", "y_table", "flow_table", "level_dwell", "ramp_time", "sigma_y", "corr_time_y", "sigma_f", "corr_time_f",
+    "rho", "margin_sigmas",
 )
 const CLASS_NAMES = ("training", "test")
 const CLASS_ENTRIES = ("load_range", "y_range", "flow_range")
@@ -59,9 +60,9 @@ const GAP_ENTRIES = ("name", "reason")
 const UNITS = Dict(
     "P_L" => "Pa", "max_dt" => "s", "first_dt" => "s", "min_dt" => "s", "t_ads_min" => "s", "t_ads_max" => "s",
     "P_I_min" => "Pa", "P_I_max" => "Pa", "start" => "s", "coarse" => "s", "fine" => "s", "window" => "s",
-    "latency" => "s", "min_gap" => "s", "adsorption_times" => "s", "T_positions" => "m", "P_positions" => "m",
+    "t_solve" => "s", "min_gap" => "s", "adsorption_times" => "s", "T_positions" => "m", "P_positions" => "m",
     "sampling_interval" => "s", "hold" => "s", "duration" => "s", "level_dwell" => "s", "ramp_rate" => "load s⁻¹",
-    "theta_y" => "s", "theta_f" => "s", "K" => "s per unit purity", "amplitude_t_ads" => "s", "amplitude_P_I" => "Pa",
+    "corr_time_y" => "s", "corr_time_f" => "s", "K_baseline" => "s per unit purity", "amplitude_t_ads" => "s", "amplitude_P_I" => "Pa",
     "dwell" => "cycles",
 )
 
@@ -160,13 +161,13 @@ function class_margin(design::CO2CaptureAdsorptionModels.FeedDesign, class::Abst
     lo, hi = design.load_range
     loads = [lo; filter(l -> lo < l < hi, design.load_table); hi]
     relation = [load_relation(design, l) for l in loads]
-    for (values, σ, range, name) in (
-            (first.(relation), design.σ_y, design.y_range, "y_feed"), (last.(relation), design.σ_f, design.flow_range, "flow factor"),
+    for (values, sigma, range, name) in (
+            (first.(relation), design.sigma_y, design.y_range, "y_feed"), (last.(relation), design.sigma_f, design.flow_range, "flow factor"),
         )
-        (minimum(values) - margin * σ >= range[1] && maximum(values) + margin * σ <= range[2]) || throw(
+        (minimum(values) - margin * sigma >= range[1] && maximum(values) + margin * sigma <= range[2]) || throw(
             ArgumentError(
                 "[classes.$class] load_range = $(design.load_range) gives $name from $(minimum(values)) to " *
-                    "$(maximum(values)), which with margin_sigmas = $margin times σ = $σ leaves the class range $range",
+                    "$(maximum(values)), which with margin_sigmas = $margin times σ = $sigma leaves the class range $range",
             ),
         )
     end
@@ -205,7 +206,7 @@ function design_runs(design::AbstractDict)
     numerics = design_table(design, "numerics", NUMERICS_ENTRIES)
     run_table = design_table(design, "run", RUN_ENTRIES)
     lengths = TRAINING.config_table(design, "lengths")
-    decisions = design_table(design, "decisions", DECISIONS_ENTRIES)
+    decision_offsets = design_table(design, "decision_offsets", DECISION_OFFSETS_ENTRIES)
     # Tables passed into each config as they are: their entries are the script's own.
     design_table(design, "css", TRAINING.CSS_ENTRIES)
     design_table(design, "timing", TRAINING.TIMING_ENTRIES)
@@ -236,8 +237,8 @@ function design_runs(design::AbstractDict)
     row = TRAINING.case_parameters(case_config).operating
     t_ads = TRAINING.positive_real(case, "t_ads", "s"; table_name = "case")
     t_ads_factor = t_ads / row.t_ads
-    t_ads_offset = TRAINING.real_list(decisions, "t_ads_offset", "s"; table_name = "decisions", length = 2)
-    P_I_offset = TRAINING.real_list(decisions, "P_I_offset", "Pa"; table_name = "decisions", length = 2)
+    t_ads_offset = TRAINING.real_list(decision_offsets, "t_ads_offset", "s"; table_name = "decision_offsets", length = 2)
+    P_I_offset = TRAINING.real_list(decision_offsets, "P_I_offset", "Pa"; table_name = "decision_offsets", length = 2)
     bounds = (t_ads .+ t_ads_offset, row.P_I .+ P_I_offset)
     max_dt = TRAINING.positive_real(numerics, "max_dt", "s")
     first_dt = TRAINING.positive_real(numerics, "first_dt_factor", "1") * max_dt
@@ -431,8 +432,8 @@ function run_config(design::AbstractDict, run::NamedTuple)
         "duration" => run.cycles * (o.t_press + t_ads_max + o.t_bd + o.t_evac) + hold,
         "load_range" => class["load_range"], "level_dwell" => family["level_dwell"], "ramp_rate" => run.ramp_rate,
         "load_table" => family["load_table"], "y_table" => family["y_table"], "flow_table" => family["flow_table"],
-        "sigma_y" => run.noise ? family["sigma_y"] : 0.0, "theta_y" => family["theta_y"],
-        "sigma_f" => run.noise ? family["sigma_f"] : 0.0, "theta_f" => family["theta_f"], "rho" => family["rho"],
+        "sigma_y" => run.noise ? family["sigma_y"] : 0.0, "corr_time_y" => family["corr_time_y"],
+        "sigma_f" => run.noise ? family["sigma_f"] : 0.0, "corr_time_f" => family["corr_time_f"], "rho" => family["rho"],
         "y_range" => class["y_range"], "flow_range" => class["flow_range"],
     ]
     run.feed == "constant" && (feed = Pair{String, Any}["kind" => "constant"])
@@ -455,7 +456,7 @@ function run_config(design::AbstractDict, run::NamedTuple)
         ],
         "initial" => Pair{String, Any}["route" => "newton"],
         "css" => Pair{String, Any}[name => design["css"][name] for name in TRAINING.CSS_ENTRIES if haskey(design["css"], name)],
-        "decisions" => Pair{String, Any}[
+        "decision_bounds" => Pair{String, Any}[
             "t_ads_min" => run.bounds[1][1], "t_ads_max" => t_ads_max, "P_I_min" => run.bounds[2][1], "P_I_max" => run.bounds[2][2],
         ],
         "timing" => Pair{String, Any}[name => timing[name] for name in TRAINING.TIMING_ENTRIES if haskey(timing, name)],

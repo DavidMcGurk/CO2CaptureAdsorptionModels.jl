@@ -49,8 +49,8 @@ const RUNS_HEADER = [
     "max_residual_ratio", "balance_within_bound", "max_mole_fraction_departure", "newton_converged",
 ]
 const PAIRS_HEADER = [
-    "kind", "first", "second", "first_machine", "second_machine", "cycles_compared", "max_abs_d_purity",
-    "max_abs_d_recovery", "max_abs_d_E_T_J_kg", "limit_purity", "limit_recovery", "limit_E_T_J_kg", "within",
+    "kind", "first", "second", "first_machine", "second_machine", "cycles_compared", "max_abs_diff_Pu",
+    "max_abs_diff_Re", "max_abs_diff_E_T_J_kg", "limit_Pu", "limit_Re", "limit_E_T_J_kg", "within",
     "identical_rows",
 ]
 const PROJECTION_HEADER = [
@@ -113,7 +113,7 @@ The middle value of `x`, the mean of the middle two for an even number of values
 """
 function median(x::AbstractVector{<:Real})
     s, n = sort(x), length(x)
-    return isodd(n) ? s[(n + 1) ÷ 2] : (s[n ÷ 2] + s[n ÷ 2 + 1]) / 2
+    return isodd(n) ? s[div(n + 1, 2)] : (s[div(n, 2)] + s[div(n, 2) + 1]) / 2
 end
 
 """
@@ -390,7 +390,7 @@ function mole_fraction_departure(directory::AbstractString, index::AbstractVecto
     largest = 0.0
     for name in unique(row["file"] for row in index)
         values = ltoh.(reinterpret(Float64, read(joinpath(directory, name))))
-        for r in 0:(length(values) ÷ L - 1)
+        for r in 0:(div(length(values), L) - 1)
             v = view(values, (r * L + 1):((r + 1) * L))
             pairs = [(N + 2k - 1, N + 2k) for k in 1:N]
             for d in 0:2, port in (3, 7)
@@ -485,12 +485,12 @@ end
 """
     cycle_metrics(s::NamedTuple) -> Dict{Int, NTuple{3, Float64}}
 
-Per cycle of a complete run, purity and R_1 (1) from cycles.csv and E_T (J kg⁻¹) from its
+Per cycle of a complete run, Pu and Re (1) from cycles.csv and E_T (J kg⁻¹) from its
 ledger with the run's own parameters (`cycle_outcome`): the plant rule's three quantities.
 """
 function cycle_metrics(s::NamedTuple)
     return Dict(
-        parse(Int, row["cycle"]) => (number(row, "purity"), number(row, "R_1"), cycle_outcome(cycle_ledger(row), s.settings.p).E_T)
+        parse(Int, row["cycle"]) => (number(row, "Pu"), number(row, "Re"), cycle_outcome(cycle_ledger(row), s.settings.p).E_T)
             for row in s.cycles
     )
 end
@@ -499,7 +499,7 @@ end
     pair_row(kind::AbstractString, first::Tuple, second::Tuple, limits::NTuple{3, Real}) -> NamedTuple
 
 The comparison of two runs, each `(stem, machine, summary)`, over the cycles both have:
-the largest absolute differences of purity, recovery (R_1) and E_T, whether each is
+the largest absolute differences of Pu, Re and E_T, whether each is
 within `limits`, and, for a restart pair, whether every common cycles.csv row is
 identical as text. Empty if either run is incomplete.
 """
@@ -525,7 +525,7 @@ P11 for one complete run, over its cycles after the warm-up: the cells of a `bin
 grid over the decision bounds hit by its decisions; the share of the variance of t_ads and
 of P_I from the perturbation (decision less baseline); the correlation of t_ads with the
 cycle's mean y_feed and with the CO2 inventory (gas and adsorbed) at the start of
-adsorption, and that inventory's range (mol); the autocorrelation of purity, R_1, mean
+adsorption, and that inventory's range (mol); the autocorrelation of Pu, Re, mean
 y_feed and mean v_feed at each lag.
 """
 function coverage_row(stem::AbstractString, machine::AbstractString, s::NamedTuple, bins::Integer, lags::AbstractVector{<:Integer})
@@ -537,14 +537,14 @@ function coverage_row(stem::AbstractString, machine::AbstractString, s::NamedTup
     bin = (x::Real, lo::Real, hi::Real) -> clamp(floor(Int, (x - lo) / (hi - lo) * bins) + 1, 1, bins)
     cells = Set((bin(t[k], bounds.t_ads_min, bounds.t_ads_max), bin(P[k], bounds.P_I_min, bounds.P_I_max)) for k in eachindex(t))
     starts = after(filter(row -> row["label"] == "ads_start", s.points))
-    inventory = [number(row, "n_CO2_gas_mol") + number(row, "n_CO2_adsorbed_mol") for row in starts]
+    inventory = [number(row, "N_bed_CO2_gas_mol") + number(row, "N_bed_CO2_adsorbed_mol") for row in starts]
     row = Any[
         stem, machine, length(decisions), length(cells), bins^2, length(cells) / bins^2,
         variance_share(t .- column(decisions, "baseline_t_ads_s"), t), variance_share(P .- column(decisions, "baseline_P_I_Pa"), P),
         correlation(t, column(cycles, "y_feed_mean")), correlation(t, inventory),
         isempty(inventory) ? missing : minimum(inventory), isempty(inventory) ? missing : maximum(inventory),
     ]
-    for lag in lags, name in ("purity", "R_1", "y_feed_mean", "v_feed_mean_m_s")
+    for lag in lags, name in ("Pu", "Re", "y_feed_mean", "v_feed_mean_m_s")
         push!(row, autocorrelation(column(cycles, name), lag))
     end
     return row
@@ -611,7 +611,7 @@ directories in `root` into a new run directory, and return it. Outputs:
   bound (P2) and whether every residual is within bound + B_fp, the largest |Σy - 1| of
   its saved states (P3), and Newton's convergence (`converged` of the steady row);
 - `pairs.csv`: per configured pair (layout P6, hold P9, restart P4) and per stem run on
-  both machines (P10), the largest per-cycle differences of purity, recovery and E_T and
+  both machines (P10), the largest per-cycle differences of Pu, Re and E_T and
   the plant rule (each reference atol over `plant_rule_divisor`; over `machines_divisor`
   for machines), and for a restart whether every common cycles.csv row is identical;
 - `coverage.csv`: P11 per complete run (`coverage_row`);
@@ -667,7 +667,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         "perturbation_share_P_I", "corr_t_ads_y_feed_mean", "corr_t_ads_inventory_CO2", "inventory_CO2_min_mol",
         "inventory_CO2_max_mol",
     ]
-    for lag in settings.lags, name in ("purity", "R_1", "y_feed_mean", "v_feed_mean")
+    for lag in settings.lags, name in ("Pu", "Re", "y_feed_mean", "v_feed_mean")
         push!(coverage_header, "autocorr_$(name)_lag$lag")
     end
     write_output(run, "coverage.csv", csv_text(coverage_header, [coverage_row(stem, m, s, settings.bins, settings.lags) for (stem, m, s) in complete]))

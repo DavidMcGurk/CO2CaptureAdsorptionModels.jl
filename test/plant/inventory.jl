@@ -22,8 +22,8 @@ ideal-gas one with the spec's R (mol m⁻³). Decision and feed are the nominal 
 Test inputs, not spec values.
 """
 function inventory_synthetic_step(p::Haghpanah2013Parameters, step::Symbol, P_boundary::Real)
-    Δt = [2.0^-4, 2.0^-3, 2.0^-2, 2.0^-1, 1.0, 1.0, 2.0^-1, 2.0^-2, 2.0^-3]
-    k = collect(1:length(Δt))
+    dt = [2.0^-4, 2.0^-3, 2.0^-2, 2.0^-1, 1.0, 1.0, 2.0^-1, 2.0^-2, 2.0^-3]
+    k = collect(1:length(dt))
     F = 0.01 .* (1 .+ k ./ 16)
     y_CO2 = (1 .+ k) ./ 32
     y_up = permutedims(hcat(y_CO2, 1 .- y_CO2))
@@ -31,14 +31,14 @@ function inventory_synthetic_step(p::Haghpanah2013Parameters, step::Symbol, P_bo
     P = P_boundary .* (1 .+ k ./ 64)
     c_up = P ./ (p.column.R * T)
     segment = (ks::AbstractUnitRange{<:Integer}) -> synthetic_segment(
-        step, Δt[ks],
+        step, dt[ks],
         synthetic_device(
-            Δt[ks]; F = F[ks], y_up = y_up[:, ks], T_up = fill(T, length(ks)), c_up = c_up[ks],
+            dt[ks]; F = F[ks], y_up = y_up[:, ks], T_up = fill(T, length(ks)), c_up = c_up[ks],
             P_in = P[ks], P_out = P[ks],
         );
         decision = nominal_decision(p), feed = nominal_feed(p), P_1 = P[ks], n_gas = ones(length(ks)),
         T_closed = T, c_closed = P_boundary / (p.column.R * T), P_closed = P_boundary,
-        t_start = sum(Δt[1:(first(ks) - 1)]),
+        t_start = sum(dt[1:(first(ks) - 1)]),
     )
     return (; parts = [segment(1:3), segment(4:5), segment(6:9)], whole = segment(1:9))
 end
@@ -51,18 +51,18 @@ end
     # Test inputs: one uniform state, in Pa, 1, mol per m³ of adsorbent and K.
     P, y, q, T, T_w = 5.0e4, (0.25, 0.75), (1500.0, 250.0), 320.0, 300.0
     bed = uniform_bed(N; P, y_CO2 = y[1], q, T, T_w)
-    ΔV = π * c.r_in^2 * c.L / N
-    gas = ntuple(i -> ΔV * N * c.ε * y[i] * P / (R_M * T), 2)
-    adsorbed = ntuple(i -> ΔV * N * (1 - c.ε) * q[i], 2)
+    dV = pi * c.r_in^2 * c.L / N
+    gas = ntuple(i -> dV * N * c.ε * y[i] * P / (R_M * T), 2)
+    adsorbed = ntuple(i -> dV * N * (1 - c.ε) * q[i], 2)
     # The plan's "round-off" (Sec. 4, amendment of 2026-12-09): an N-term sum of equal positive terms; Mocca's cell volume differs from ε A L / N by an ulp.
     rtol = 2 * N * eps()
     @testset "$name" for (name, inventory) in (
-            ("cell volumes ε ΔV and (1 - ε) ΔV passed in", bed_inventory(bed, fill(c.ε * ΔV, N), fill((1 - c.ε) * ΔV, N), R_M)),
+            ("cell volumes ε ΔV and (1 - ε) ΔV passed in", bed_inventory(bed, fill(c.ε * dV, N), fill((1 - c.ε) * dV, N), R_M)),
             ("through the model, with Mocca's volumes", bed_inventory(model, PlantState(bed))),
         )
         @testset "$component" for (i, component) in enumerate(("CO2", "N2"))
-            @test inventory.gas[i] ≈ gas[i] rtol = rtol
-            @test inventory.adsorbed[i] ≈ adsorbed[i] rtol = rtol
+            @test isapprox(inventory.gas[i], gas[i]; rtol = rtol)
+            @test isapprox(inventory.adsorbed[i], adsorbed[i]; rtol = rtol)
         end
     end
 
@@ -70,8 +70,8 @@ end
     # deliberately do not sum to 1, which bed_inventory does not check.
     y_stored = (0.25, 0.5)
     unsummed = BedState(fill(P, N), repeat(collect(y_stored), 1, N), repeat(collect(q), 1, N), fill(T, N), fill(T_w, N))
-    inventory = bed_inventory(unsummed, fill(c.ε * ΔV, N), fill((1 - c.ε) * ΔV, N), R_M)
-    @test inventory.gas[2] ≈ ΔV * N * c.ε * y_stored[2] * P / (R_M * T) rtol = rtol
+    inventory = bed_inventory(unsummed, fill(c.ε * dV, N), fill((1 - c.ε) * dV, N), R_M)
+    @test isapprox(inventory.gas[2], dV * N * c.ε * y_stored[2] * P / (R_M * T); rtol = rtol)
 end
 
 @testset "PI17: gas plus adsorbed inventory against Mocca.component_inventory on the states of the fixture cycle [plant-interface derivation, INV-1, PA1; independent implementation; D005]" begin
@@ -107,7 +107,7 @@ end
         # The same positive terms, one per ministep, summed in another order: n eps for n ministeps.
         rtol = length(cycle.timesteps) * eps()
         # 1e-6 is Mocca's default nonlinear tolerance, the factor fixture_balance_bound carries.
-        @test balance_bound(collect(records), 1.0e-6) ≈ fixture_balance_bound(model.process, cycle, R_M) rtol = rtol
+        @test isapprox(balance_bound(collect(records), 1.0e-6), fixture_balance_bound(model.process, cycle, R_M); rtol = rtol)
         # The bound scales with the tolerance passed in (INV-6: the run's τ, not a literal);
         # doubling is exact in binary floating point.
         @test balance_bound(collect(records), 2.0e-6) == 2 * balance_bound(collect(records), 1.0e-6)
@@ -161,16 +161,16 @@ end
             one_pass = segment_ledger(whole, p, N)
             s = step_index(step)
             # The same n same-signed terms, one per ministep, summed in another order: n eps.
-            rtol = length(whole.Δt) * eps()
+            rtol = length(whole.dt) * eps()
             @testset "moles through $device" for device in PLANT_DEVICES
                 joined = concatenate([device_record(part, device) for part in parts])
-                @test length(joined.Δt) == length(whole.Δt)
+                @test length(joined.Δt) == length(whole.dt)
                 @test all(isapprox.(ledger_moles(combined, device, step), component_moles(joined); rtol))
             end
             @test any(!iszero, combined.n[:, :, s])
             @test !iszero(one_pass.E[s])
-            @test combined.E[s] ≈ one_pass.E[s] rtol = rtol
-            @test combined.duration[s] ≈ sum(whole.Δt) rtol = rtol
+            @test isapprox(combined.E[s], one_pass.E[s]; rtol = rtol)
+            @test isapprox(combined.duration[s], sum(whole.dt); rtol = rtol)
         end
     end
 
@@ -221,30 +221,30 @@ end
     @testset "uniform profile: the mean is the cell value" begin
         T, T_w = 320.0, 300.0
         means = mean_temperatures(uniform_bed(N; P, y_CO2, q, T, T_w))
-        @test means.bed ≈ T rtol = rtol
-        @test means.wall ≈ T_w rtol = rtol
+        @test isapprox(means.bed, T; rtol = rtol)
+        @test isapprox(means.wall, T_w; rtol = rtol)
     end
 
     @testset "linear profile at the cell centres: the mean is the mean of the two end values" begin
         # T(z) linear from T_0 at z = 0 to T_L at z = L, read at z_j = (j - 1/2) L / N; the wall falls where the bed rises.
         T_0, T_L, T_w0, T_wL = 300.0, 340.0, 310.0, 295.0
-        ξ = ((1:N) .- 1 / 2) ./ N
+        xi = ((1:N) .- 1 / 2) ./ N
         uniform = uniform_bed(N; P, y_CO2, q, T = T_0, T_w = T_w0)
-        bed = BedState(uniform.P, uniform.y, uniform.q, T_0 .+ (T_L - T_0) .* ξ, T_w0 .+ (T_wL - T_w0) .* ξ)
+        bed = BedState(uniform.P, uniform.y, uniform.q, T_0 .+ (T_L - T_0) .* xi, T_w0 .+ (T_wL - T_w0) .* xi)
         means = mean_temperatures(bed)
-        @test means.bed ≈ (T_0 + T_L) / 2 rtol = rtol
-        @test means.wall ≈ (T_w0 + T_wL) / 2 rtol = rtol
+        @test isapprox(means.bed, (T_0 + T_L) / 2; rtol = rtol)
+        @test isapprox(means.wall, (T_w0 + T_wL) / 2; rtol = rtol)
     end
 
     @testset "quadratic profile at the cell centres: the mean is the end value plus (4N² - 1) / (12N²) of the rise" begin
         # T_j = T_0 + (T_L - T_0) ξ_j² with ξ_j = (j - 1/2) / N; Σ_j (2j - 1)² = N (4N² - 1) / 3, so the mean of ξ_j² is (4N² - 1) / (12N²). The mean of the two end cells, which passes the linear profile, fails here.
         T_0, T_L, T_w0, T_wL = 300.0, 340.0, 310.0, 295.0
-        ξ = ((1:N) .- 1 / 2) ./ N
+        xi = ((1:N) .- 1 / 2) ./ N
         uniform = uniform_bed(N; P, y_CO2, q, T = T_0, T_w = T_w0)
-        bed = BedState(uniform.P, uniform.y, uniform.q, T_0 .+ (T_L - T_0) .* ξ .^ 2, T_w0 .+ (T_wL - T_w0) .* ξ .^ 2)
+        bed = BedState(uniform.P, uniform.y, uniform.q, T_0 .+ (T_L - T_0) .* xi .^ 2, T_w0 .+ (T_wL - T_w0) .* xi .^ 2)
         means = mean_temperatures(bed)
         weight = (4 * N^2 - 1) / (12 * N^2)
-        @test means.bed ≈ T_0 + (T_L - T_0) * weight rtol = rtol
-        @test means.wall ≈ T_w0 + (T_wL - T_w0) * weight rtol = rtol
+        @test isapprox(means.bed, T_0 + (T_L - T_0) * weight; rtol = rtol)
+        @test isapprox(means.wall, T_w0 + (T_wL - T_w0) * weight; rtol = rtol)
     end
 end

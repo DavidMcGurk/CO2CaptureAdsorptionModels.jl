@@ -21,7 +21,7 @@
 seed = 20261214
 set = "pilot"
 provisional = [
-    "case (the provisional nominal point, Sec. 2.14)", "numerics.min_dt", "run.warmup_cycles", "decisions",
+    "case (the provisional nominal point, Sec. 2.14)", "numerics.min_dt", "run.warmup_cycles", "decision_offsets",
     "timing", "measurements.T_positions", "feed", "classes", "held_out", "excitation", "mismatch.levels",
     "batch.concurrency", "batch.member_timeout",
 ]
@@ -79,19 +79,19 @@ full = 250
 
 # PROVISIONAL decision bounds, relative to the nominal point (Sec. 2.14): ±20 s on t_ads
 # (about a third of the nominal step) and ±20 kPa on P_I (inside [P_L, P_H] at this row).
-[decisions]
+[decision_offsets]
 t_ads_offset = [-20.0, 20.0]     # s
 P_I_offset = [-20000.0, 20000.0] # Pa
 
 # PROVISIONAL re-planning timing (Sec. 2.4; the decision points are recording points):
 # start 20 s into adsorption, every 10 s, every 2 s within 10 s of the planned stop, the
-# plan's "about 4 s" latency, boundaries merged within min_dt. All multiples of max_dt.
+# plan's "about 4 s" solve time t_solve, boundaries merged within min_dt. All multiples of max_dt.
 [timing]
 start = 20.0
 coarse = 10.0
 fine = 2.0
 window = 10.0
-latency = 4.0
+t_solve = 4.0
 min_gap = 0.00390625
 
 # Question 12 (a): a 1 s sampling interval, pressure at both ends, wall temperature.
@@ -106,7 +106,7 @@ sampling_interval = 1.0
 # exists yet (question 20). y_feed spans the base case's 0.15 ± 0.05 and the flow factor
 # 1 ± 0.1 linearly in the load; a level is held 30 min and ramps take 15 min over the full
 # load range; AR(1) noise of 0.005 in y_feed and 0.02 in the flow factor with a 10 min
-# time constant, uncorrelated. The hold interval is the coarse decision interval (plan
+# correlation time, uncorrelated. The hold interval is the coarse decision interval (plan
 # Sec. 8, default 7); a run may halve it.
 [feed]
 load_table = [0.0, 1.0]
@@ -116,9 +116,9 @@ level_dwell = 1800.0       # s
 # The ramp rate is (last - first of load_table) / ramp_time, load s⁻¹.
 ramp_time = 900.0          # s for a ramp over the whole load table
 sigma_y = 0.005
-theta_y = 600.0            # s
+corr_time_y = 600.0        # s
 sigma_f = 0.02
-theta_f = 600.0            # s
+corr_time_f = 600.0        # s
 rho = 0.0
 # The stated multiple of σ that ramps plus noise must keep inside a class range (rule of
 # Sec. 2.11); the tool refuses a class whose load range does not leave it.
@@ -147,7 +147,7 @@ flow_range = [0.8, 1.2]
 # per unit purity (1 s for a 0.01 miss); perturbations of 2 and 6 s and 2 and 6 kPa, the
 # full bounds in a fifth of the blocks, dwell of 1 to 4 cycles.
 [excitation]
-K = 100.0
+K_baseline = 100.0
 band = 0.005
 Pu_target = 0.9
 shares = [0.5, 0.3, 0.2]
