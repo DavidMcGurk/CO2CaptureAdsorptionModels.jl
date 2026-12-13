@@ -1,4 +1,4 @@
-# Tests EB1-EB8, EB2b, EB2c (bound), EB5b (flag), EB31, EB32, EB34 and EB35 of
+# Tests EB1-EB8, EB2b, EB2c (bound), EB5b (flag), EB31, EB32, EB34, EB35 and EB37 of
 # docs/plans/haghpanah2013-reproduction-x1-refinement.md: the refinement analysis of
 # src/refinement.jl (W7), from celik2008 (Eqs. (3)-(7), (A1)-(A3); U1-U7, A1-A5) and
 # eca2019 (Eqs. (4), (6)-(10); A1, A2, U1-U5), with the project choices of X1 plan M32-M34
@@ -15,7 +15,8 @@
 #   fields that do not apply are `nothing`;
 # - `two_variable_error(; space, time)` takes the `classify_sequence` results of a grid
 #   study (levels in m) at the smallest time step and a time study (levels in s) on the
-#   finest grid, sharing level 1.
+#   finest grid, sharing level 1, or the time study's level `shared_level` (D018);
+# - `measured_pair_error(two, rh, e_time)` adds a measured time error to Eq. (4)'s space term.
 # - EB2c (i), the breakthrough's τ from `exit.csv`, and EB5b's "borrowed" label are tested
 #   with W8b, in experiments/x1_report.jl, where that code lives.
 using CO2CaptureAdsorptionModels
@@ -290,6 +291,84 @@ end
     time = classify_sequence(τ, [1.0 + 0.2 * (t - τ[1]) for t in τ]; noise = 0.0, formal_order = 1.0, h_unit = "s")
     @test two_variable_error(; space, time).φ_o isa Real
     @test_throws ArgumentError two_variable_error(; space = time, time = space)
+end
+
+@testset "EB37: a time study whose coarsest level is the grid study's finest point gives Eq. (10) there from its e_d at that level; the measured pair error adds e_time(τ_j) to Eq. (4)'s space term, leaving c (h_k - h1)(τ_j - τ_m) at a corner [eca2019, Eqs. (4), (8)-(10), Sec. 5.6, A2 (b), U4; D015; D018]" begin
+    f0, a, b = 1.0, 0.3, -0.2
+    h, τ = [0.25, 0.5, 1.0], [0.125, 0.25, 0.5]
+    τ_m = τ[3]
+    # f = f0 + a h + b τ + c h τ; both studies are linear, so p = 1 and the limits are exact.
+    # Grid study at τ_m: f0 + b τ_m + (a + c τ_m) h, so φ_ot = f0 + b τ_m, e_space = (a + c τ_m) h1.
+    # Time study on h1: f0 + a h1 + (b + c h1) τ, so φ_ox = f0 + a h1, e_time(τ_m) = (b + c h1) τ_m.
+    # φ_o = φ_i - e_d = f0 - c h1 τ_m. With e_time(τ_j) = f(h1, τ_j) - φ_ox (D015), the corner
+    # (h3, τ_j) leaves f(h3, τ_j) - φ_o - (a + c τ_m) h3 - (b + c h1) τ_j = c (h3 - h1)(τ_j - τ_m).
+    for c in (0.0, 0.4)
+        # One function for both studies, so the shared value f(h1, τ_m) is bit-identical.
+        f = (hz::Real, ht::Real) -> f0 + a * hz + b * ht + c * hz * ht
+        space = classify_sequence(h, [f(x, τ_m) for x in h]; noise = 0.0, formal_order = 1.0, h_unit = "m")
+        time = classify_sequence(τ, [f(h[1], t) for t in τ]; noise = 0.0, formal_order = 1.0, h_unit = "s")
+        @test space.φ[1] == time.φ[3]
+        two = two_variable_error(; space, time, shared_level = 3)
+        e_space, e_time = (a + c * τ_m) * h[1], (b + c * h[1]) * τ_m
+        # rtol 1e-10: each study's limit divides by r^p - 1 = 1 after the fixed point of U2.
+        @test two.φ_ox ≈ f0 + a * h[1] rtol = 1.0e-10
+        @test two.φ_ot ≈ f0 + b * τ_m rtol = 1.0e-10
+        @test two.e_space ≈ e_space rtol = 1.0e-10
+        @test two.e_time ≈ e_time rtol = 1.0e-10
+        @test two.e_d ≈ e_space + e_time rtol = 1.0e-10
+        @test two.φ_o ≈ f0 - c * h[1] * τ_m rtol = 1.0e-10
+        @test two.bar ≈ abs(e_space) + abs(e_time) rtol = 1.0e-10
+        for τ_j in τ[1:2]
+            pair = measured_pair_error(two, h[3] / h[1], f(h[1], τ_j) - two.φ_ox)
+            residual = f(h[3], τ_j) - (two.φ_o + pair.e_d)
+            # atol 1e-12: as EB31, round-off of the order-1 values left after the cancellation.
+            @test residual ≈ c * (h[3] - h[1]) * (τ_j - τ_m) atol = 1.0e-12
+        end
+    end
+    # Capped: g = f0 + a h + 0.2 τ + 0.4 τ²; the time order log2(ε32/ε21) ≈ 1.5 is capped at 1,
+    # so with r21 = 2 and τ2 = 2 τ1, φ_ox = 2 g1 - g2 = f0 + a h1 - 0.4 τ1 τ2 and
+    # e_time(τ_m) = g(h1, τ3) - φ_ox = 0.2 τ3 + 0.4 τ3² + 0.4 τ1 τ2. Extrapolating e_d[1] by
+    # τ3/τ1 instead is off by 0.4 (τ3 - τ1)(τ3 - τ2).
+    g = (hz::Real, ht::Real) -> f0 + a * hz + 0.2 * ht + 0.4 * ht^2
+    space_g = classify_sequence(h, [g(x, τ_m) for x in h]; noise = 0.0, formal_order = 1.0, h_unit = "m")
+    time_g = classify_sequence(τ, [g(h[1], t) for t in τ]; noise = 0.0, formal_order = 1.0, h_unit = "s")
+    @test time_g.class == :resolved && time_g.capped && time_g.p_used == 1.0
+    capped = two_variable_error(; space = space_g, time = time_g, shared_level = 3)
+    # rtol 1e-10: as above, p_used = 1, so each limit divides by r21 - 1 = 1.
+    @test capped.φ_ox ≈ f0 + a * h[1] - 0.4 * τ[1] * τ[2] rtol = 1.0e-10
+    @test capped.e_time ≈ 0.2 * τ[3] + 0.4 * τ[3]^2 + 0.4 * τ[1] * τ[2] rtol = 1.0e-10
+    @test capped.e_space ≈ a * h[1] rtol = 1.0e-10
+    # Refusals name the level and, where the level exists, both values.
+    message = (run::Function) -> try
+        run()
+        ""
+    catch error
+        # Only a refusal counts: any other error gives "", which every check below fails.
+        error isa ArgumentError ? sprint(showerror, error) : ""
+    end
+    fc = (hz::Real, ht::Real) -> f0 + a * hz + b * ht + 0.4 * hz * ht
+    space = classify_sequence(h, [fc(x, τ_m) for x in h]; noise = 0.0, formal_order = 1.0, h_unit = "m")
+    time = classify_sequence(τ, [fc(h[1], t) for t in τ]; noise = 0.0, formal_order = 1.0, h_unit = "s")
+    m = message(() -> two_variable_error(; space, time, shared_level = 1))
+    @test occursin("level", m) && occursin("1", m) && occursin(string(space.φ[1]), m) && occursin(string(time.φ[1]), m)
+    for k in (0, 4)
+        m = message(() -> two_variable_error(; space, time, shared_level = k))
+        @test occursin("level", m) && occursin(string(k), m)
+    end
+    # A grid study at τ1 shares time.φ[1], not the level-3 value.
+    space_τ1 = classify_sequence(h, [fc(x, τ[1]) for x in h]; noise = 0.0, formal_order = 1.0, h_unit = "m")
+    m = message(() -> two_variable_error(; space = space_τ1, time, shared_level = 3))
+    @test occursin("level", m) && occursin("3", m) && occursin(string(space_τ1.φ[1]), m) && occursin(string(time.φ[3]), m)
+    # Without shared_level, EB31's pair (sharing level 1) gives the fields of level 1.
+    @test two_variable_error(; space = space_τ1, time) == two_variable_error(; space = space_τ1, time, shared_level = 1)
+    # measured_pair_error on a hand-made result, whose own e_time and p_t must not enter.
+    # rtol 1e-14: one power and two additions in Float64.
+    made = (; e_space = 0.2, e_time = 0.3, p_x = 0.7, p_t = 2.0)
+    e = measured_pair_error(made, 4.0, -0.05)
+    @test e.e_d ≈ 0.2 * 4.0^0.7 - 0.05 rtol = 1.0e-14
+    @test e.bar ≈ 0.2 * 4.0^0.7 + 0.05 rtol = 1.0e-14
+    @inferred measured_pair_error(made, 4.0, -0.05)
+    @test ForwardDiff.derivative(x -> measured_pair_error(made, 4.0, x).e_d, -0.05) ≈ 1.0 rtol = 1.0e-14
 end
 
 @testset "EB32: geometric per-cycle values give λ = ρ and δ_iter as printed, positive; a ratio above 2 is capped before averaging [celik2008, Eqs. (A1)-(A3), U5 (b), U6 (a), U7 (a)]" begin

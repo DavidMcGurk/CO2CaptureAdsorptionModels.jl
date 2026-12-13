@@ -1163,7 +1163,7 @@ end
     end
 end
 
-@testset "CTF fine-time sequences stay separate from combined pairs [X1 refinement W8b Q1]" begin
+@testset "CTF and TTF are the fine time sets of C_plain, C_newton and C_table6, each starting at its combination's shared run; C_breakthrough has none [X1 refinement W8b Q1; D018]" begin
     config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "x1_report.toml"))
     fine_sequences = filter(
         sequence -> startswith(sequence["name"], "CTF") || sequence["name"] == "TTF",
@@ -1186,13 +1186,27 @@ end
         ),
     ]
     @test [
-        (combined["name"], combined["space"], combined["time"]) for combined in config["combined"]
+        (combined["name"], combined["space"], combined["time"], get(combined, "time_fine", nothing)) for combined in config["combined"]
     ] == [
-        ("C_plain", "CN_plain", "CT_plain"),
-        ("C_newton", "CN_newton", "CT_newton"),
-        ("C_table6", "TN", "TT"),
-        ("C_breakthrough", "BN", "BT"),
+        ("C_plain", "CN_plain", "CT_plain", "CTF_plain"),
+        ("C_newton", "CN_newton", "CT_newton", "CTF_newton"),
+        ("C_table6", "TN", "TT", "TTF"),
+        ("C_breakthrough", "BN", "BT", nothing),
     ]
+    sequences = Dict(sequence["name"] => sequence for sequence in config["sequences"])
+    for combined in filter(combined -> haskey(combined, "time_fine"), config["combined"])
+        @test first(sequences[combined["time_fine"]]["runs"]) == last(sequences[combined["time"]]["runs"])
+    end
+    # Item 31: the Newton-plain twins at CTF's 1/16 and 1/32 s levels, each pair at equal
+    # max_dt in its runs' config.toml. The report takes the first entry naming a run, so
+    # neither run may appear in any other entry.
+    twins = [(entry["newton"], entry["plain"]) for entry in config["newton_plain"]]
+    for pair in [
+            ("css_cycle_20261211T190536.156Z_5a6b325", "cycle_20261211T190534.144Z_5a6b325"),
+            ("css_cycle_20261211T190536.111Z_5a6b325", "cycle_20261211T190534.272Z_5a6b325"),
+        ]
+        @test filter(twin -> twin[1] == pair[1] || twin[2] == pair[2], twins) == [pair]
+    end
 end
 
 @testset "M6: V6 rows of the map are read at Z = 0.01 and 0.05 only at N ≥ 100, at Z = 0.025 only at N ≥ 200, each where Z N is a face, fixed-N runs included [X1 plan default 9, decision M6]" begin
