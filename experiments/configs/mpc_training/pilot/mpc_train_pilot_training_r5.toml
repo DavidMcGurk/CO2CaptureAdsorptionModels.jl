@@ -83,18 +83,18 @@ sampling_interval = 1.0   # s
 kind = "parametric"
 hold = 10.0   # s
 duration = 6154.500000000001   # s
-load_range = [0.0, 0.5]
+load_range = [0.45, 1.0]
 level_dwell = 1800.0   # s
 ramp_rate = 0.0011111111111111111   # load s⁻¹
 load_table = [0.0, 1.0]
-y_table = [0.1, 0.2]
+y_table = [0.125, 0.145]
 flow_table = [0.9, 1.1]
 sigma_y = 0.0
 corr_time_y = 600.0   # s
 sigma_f = 0.0
 corr_time_f = 600.0   # s
 rho = 0.0
-y_range = [0.08, 0.18]
+y_range = [0.13, 0.15]
 flow_range = [0.8, 1.2]
 
 [excitation]

@@ -103,19 +103,24 @@ wall = true
 sampling_interval = 1.0
 
 # PROVISIONAL feed family parameters (Sec. 2.11, question 17 (a)): no disturbance design
-# exists yet (question 20). y_feed spans the base case's 0.15 ± 0.05 and the flow factor
-# 1 ± 0.1 linearly in the load; a level is held 30 min and ramps take 15 min over the full
-# load range; AR(1) noise of 0.005 in y_feed and 0.02 in the flow factor with a 10 min
-# correlation time, uncorrelated. The hold interval is the coarse decision interval (plan
-# Sec. 8, default 7); a run may halve it.
+# exists yet (question 20, Tue 15 Dec). The feed CO2 range is 0.12-0.15 (question 29: coal
+# flue gas, IPCC 2005 special report, Table 2.1; Husebye et al. 2012, Table 1). y_feed
+# rises linearly with the load from 0.125 at load 0 to 0.145 at load 1 (the direction:
+# CO2 rises with load, Roeder and Kather 2014; the two values are provisional), and the
+# flow factor is 1 ± 0.1 linearly in the load; a level is held 30 min and ramps take
+# 15 min over the full load range; AR(1) noise of 0.001 in y_feed (the earlier 0.005
+# scaled with the table span, keeping the ratio of σ to the span at 0.05; unsourced, a
+# stated assumption) and 0.02 in the flow factor with a 10 min correlation time,
+# uncorrelated. The hold interval is the coarse decision interval (plan Sec. 8,
+# default 7); a run may halve it.
 [feed]
 load_table = [0.0, 1.0]
-y_table = [0.10, 0.20]
+y_table = [0.125, 0.145]
 flow_table = [0.9, 1.1]
 level_dwell = 1800.0       # s
 # The ramp rate is (last - first of load_table) / ramp_time, load s⁻¹.
 ramp_time = 900.0          # s for a ramp over the whole load table
-sigma_y = 0.005
+sigma_y = 0.001
 corr_time_y = 600.0        # s
 sigma_f = 0.02
 corr_time_f = 600.0        # s
@@ -124,22 +129,27 @@ rho = 0.0
 # Sec. 2.11); the tool refuses a class whose load range does not leave it.
 margin_sigmas = 3.0
 
-# PROVISIONAL held-out range (B4, question 18: an edge range): the rich end of y_feed,
-# y_feed > lower. Training runs never enter it; every test run does.
+# PROVISIONAL held-out range (B4, question 18: an edge range): y_feed = [lo, hi] is the
+# open interval lo < y_feed < hi, at either edge of the feed range; here the lean edge,
+# 0.12 < y_feed < 0.13, the bottom of the 0.12-0.15 range (question 29).
+# A training class's y_range ends at or below lo or starts at or above hi, so training
+# runs never enter it; every test run does. The tool refuses a design that breaks either.
 [held_out]
-y_feed = [0.18, 0.22]
+y_feed = [0.12, 0.13]
 
 # PROVISIONAL run classes (B4): the load range the levels are drawn from and the range a
-# trajectory is rejected outside of (never clipped). Training stops below the held-out
-# range with the 3σ margin (0.15 + 0.015 ≤ 0.18); test covers the whole range.
+# trajectory is rejected outside of (never clipped). Training starts above the held-out
+# band with the 3σ margin: its loads 0.45 to 1 give y_feed 0.125 + 0.45 × 0.02 = 0.134 to
+# 0.145, and 0.134 - 0.003 ≥ 0.13, 0.145 + 0.003 ≤ 0.15. Test covers the whole range,
+# 0.125 - 0.003 ≥ 0.12.
 [classes.training]
-load_range = [0.0, 0.5]
-y_range = [0.08, 0.18]
+load_range = [0.45, 1.0]
+y_range = [0.13, 0.15]
 flow_range = [0.8, 1.2]
 
 [classes.test]
 load_range = [0.0, 1.0]
-y_range = [0.08, 0.22]
+y_range = [0.12, 0.15]
 flow_range = [0.8, 1.2]
 
 # PROVISIONAL excitation (Sec. 2.11 B2, question 16 (a)): the baseline acts outside ±0.005

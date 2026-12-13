@@ -186,8 +186,10 @@ run whose seed it takes, or ""), its `config` (`run_config`) and `text`. Run r (
 tries the seeds `start + (r - 1) stride + j`, j = 0 to `attempts - 1`, and takes the first
 whose feed draw on the run's feed stream (`training_streams`) `feed_trajectory` accepts
 (`accepted_feed_trajectory`); a run with `seed_from` takes that earlier run's seed, which
-its own draw must accept. A test-class trajectory that does not enter the held-out range
-is refused, as is a training class whose range enters it and a class load range that
+its own draw must accept. The held-out range is the open interval lo < y_feed < hi of
+`[held_out] y_feed = [lo, hi]`, at either edge of the feed range: a test-class trajectory
+that does not enter it is refused, as is a training class whose y_range overlaps it
+(neither ending at or below lo nor starting at or above hi) and a class load range that
 breaks `class_margin`. A run of `feed = "constant"` (the design feed, P6 of plan Sec.
 2.12) draws nothing and takes its first candidate (or its `seed_from`); `feed_noise` and
 `hold_factor` are refused for it. `layout = "mocca"` needs the policy "nominal" and the
@@ -221,8 +223,11 @@ function design_runs(design::AbstractDict)
         TRAINING.exact_table(classes, name, CLASS_ENTRIES)
     end
     training_y = TRAINING.real_list(classes["training"], "y_range", "1"; table_name = "classes.training", length = 2)
-    training_y[2] <= held_out_y[1] || throw(
-        ArgumentError("[classes.training] y_range = $training_y enters the held_out range y_feed > $(held_out_y[1])"),
+    lo, hi = held_out_y
+    (training_y[2] <= lo || training_y[1] >= hi) || throw(
+        ArgumentError(
+            "[classes.training] y_range = $training_y overlaps the held_out range $lo < y_feed < $hi; it must end at or below $lo or start at or above $hi",
+        ),
     )
     seeds = design_table(design, "seeds", SEEDS_ENTRIES)
     stride = TRAINING.positive_integer(seeds, "stride"; table_name = "seeds")
@@ -313,10 +318,10 @@ function design_runs(design::AbstractDict)
                 throw(ArgumentError("[$where_] $name: $(caught.msg) (seeds $(first(candidates)) to $(last(candidates)))"))
             end
         end
-        !constant && class == "test" && !any(>(held_out_y[1]), accepted.trajectory.y_feed) && throw(
+        !constant && class == "test" && !any(y -> lo < y < hi, accepted.trajectory.y_feed) && throw(
             ArgumentError(
                 "[$where_] $name: the test trajectory of seed $(accepted.seed) does not enter the held_out range " *
-                    "y_feed > $(held_out_y[1]) (B4); change the design",
+                    "$lo < y_feed < $hi (B4); change the design",
             ),
         )
         seeds_by_name[name] = accepted.seed

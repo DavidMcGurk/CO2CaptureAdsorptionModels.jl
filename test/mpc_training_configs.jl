@@ -28,6 +28,9 @@
 # - Run r (from 1) tries the seeds start + (r - 1) stride + j, j = 0, 1, ...; a run with
 #   `seed_from` takes that run's seed. The mismatch factors of a plant at level L are
 #   1 + h_L (2u - 1), u one rand() of StableRNG(design seed) per field, plants in order.
+# - The held-out range `[held_out] y_feed = [lo, hi]` is the open interval lo < y_feed < hi,
+#   at either edge of the feed range: a training y_range ending at or below lo or starting
+#   at or above hi, and every test trajectory with a value inside it.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using Test
@@ -365,13 +368,18 @@ end
 The TD8 checks over the configs generated from the parsed `design` into `directory`,
 without simulation: each run's trajectory regenerated from its seed through the feed
 family's parts (`td1_trajectory`) is the one `feed_trajectory` returns, unclipped, within
-its class range; no training trajectory enters the held-out range and every test
-trajectory does; each run's seed is the first of its candidates whose draw lies inside the
-class range, every earlier candidate being rejected by `feed_trajectory` too, and the run
-list counts them.
+its class range; no training trajectory enters the held-out range, the open interval lo <
+y_feed < hi of `[held_out] y_feed = [lo, hi]` at either edge, and each stays on the side
+of it where the training class's y_range lies; every test trajectory enters it; each run's
+seed is the first of its candidates whose draw lies inside the class range, every earlier
+candidate being rejected by `feed_trajectory` too, and the run list counts them.
 """
 function td8_check_held_out(design::AbstractDict, directory::AbstractString)
-    held_out = design["held_out"]["y_feed"]
+    lo, hi = design["held_out"]["y_feed"]
+    training_y = design["classes"]["training"]["y_range"]
+    # The training range lies below a rich-edge band or above a lean-edge one.
+    training_side = training_y[2] <= lo ? :below : training_y[1] >= hi ? :above : nothing
+    @test training_side !== nothing
     run_list = TOML.parsefile(joinpath(directory, "run_list.toml"))
     for (run, entry) in zip(td1_expected_runs(design), run_list["runs"])
         # A constant feed draws no trajectory (the P6 pair); it holds the design feed.
@@ -390,9 +398,10 @@ function td8_check_held_out(design::AbstractDict, directory::AbstractString)
             @test td1_inside(regenerated.y_feed, family.y_range)
             @test td1_inside(regenerated.flow_factor, family.flow_range)
             if run.run["class"] == "training"
-                @test all(<=(held_out[1]), regenerated.y_feed)
+                @test !any(y -> lo < y < hi, regenerated.y_feed)
+                @test training_side == :below ? all(<=(lo), regenerated.y_feed) : all(>=(hi), regenerated.y_feed)
             else
-                @test any(>(held_out[1]), regenerated.y_feed)
+                @test any(y -> lo < y < hi, regenerated.y_feed)
             end
             # The rejection sequence: every candidate before the run's seed is rejected.
             if !haskey(run.run, "seed_from") && !haskey(run.run, "restart_from")
@@ -439,6 +448,40 @@ function td1_refusal(design_path::AbstractString)
         return sprint(showerror, caught)
     end
     return nothing
+end
+
+"""
+    td8_rich_edge!(design::AbstractDict) -> AbstractDict
+
+The parsed `design` with a held-out band at the rich edge of y_feed (test values, not a
+design: the pilot's feed numbers before question 29): y_feed 0.10 to 0.20 over the load,
+σ_y = 0.005, the band 0.18 < y_feed < 0.22, training on loads 0 to 0.5 below it, test on
+the whole load range.
+"""
+function td8_rich_edge!(design::AbstractDict)
+    design["feed"]["y_table"] = [0.1, 0.2]
+    design["feed"]["sigma_y"] = 0.005
+    design["held_out"]["y_feed"] = [0.18, 0.22]
+    design["classes"]["training"]["load_range"] = [0.0, 0.5]
+    design["classes"]["training"]["y_range"] = [0.08, 0.18]
+    design["classes"]["test"]["load_range"] = [0.0, 1.0]
+    design["classes"]["test"]["y_range"] = [0.08, 0.22]
+    return design
+end
+
+"""
+    td8_lean_edge!(design::AbstractDict) -> AbstractDict
+
+`td8_rich_edge!` mirrored to the lean edge (test values, not a design): the band 0.08 <
+y_feed < 0.12, training on loads 0.5 to 1 above it, test unchanged. With the 3σ margin
+the training relation stays within 0.15 - 0.015 to 0.20 + 0.015, inside 0.12 to 0.22.
+"""
+function td8_lean_edge!(design::AbstractDict)
+    td8_rich_edge!(design)
+    design["held_out"]["y_feed"] = [0.08, 0.12]
+    design["classes"]["training"]["load_range"] = [0.5, 1.0]
+    design["classes"]["training"]["y_range"] = [0.12, 0.22]
+    return design
 end
 
 @testset "TD1: tools/mpc_training_configs.jl writes the committed pilot configs, run list, batch and manifest from tools/mpc_training_design.toml [plan Secs. 2.11 B1, 2.12, 2.13; default 5; as EB22]" begin
@@ -490,9 +533,12 @@ end
     @testset "refusals, each naming the entry" begin
         unknown = td1_write_design(d -> d["feed"]["unknown_entry"] = 1)
         @test (text = td1_refusal(unknown); text !== nothing && occursin("unknown_entry", text))
-        # A training class whose range enters the held-out range.
-        entering = td1_write_design(d -> d["classes"]["training"]["y_range"] = [0.08, 0.2])
+        # A training class whose range enters the held-out range, at the rich edge.
+        entering = td1_write_design(d -> td8_rich_edge!(d)["classes"]["training"]["y_range"] = [0.08, 0.2])
         @test (text = td1_refusal(entering); text !== nothing && occursin("held_out", text))
+        # At the lean edge: a training range overlapping the band 0.08 < y_feed < 0.12 from above.
+        entering_lean = td1_write_design(d -> td8_lean_edge!(d)["classes"]["training"]["y_range"] = [0.11, 0.22])
+        @test (text = td1_refusal(entering_lean); text !== nothing && occursin("[classes.training]", text) && occursin("held_out", text))
         # A class load range whose relation plus margin_sigmas σ leaves the class range.
         narrow = td1_write_design(d -> d["classes"]["training"]["load_range"] = [0.0, 0.9])
         @test (text = td1_refusal(narrow); text !== nothing && occursin("margin_sigmas", text))
@@ -502,9 +548,13 @@ end
         # A mismatch field the departures refuse (question 9 (a)).
         refused_field = td1_write_design(d -> push!(d["mismatch"]["fields"], "isotherm.q_sb.N2"))
         @test (text = td1_refusal(refused_field); text !== nothing && occursin("q_sb", text))
-        # A test run whose class cannot reach the held-out range (B4: test runs cover it).
-        short_test = td1_write_design(d -> d["classes"]["test"]["load_range"] = [0.0, 0.5])
+        # A test run whose class cannot reach the held-out range (B4: test runs cover it), at
+        # the rich edge.
+        short_test = td1_write_design(d -> td8_rich_edge!(d)["classes"]["test"]["load_range"] = [0.0, 0.5])
         @test (text = td1_refusal(short_test); text !== nothing && occursin("held_out", text))
+        # At the lean edge: test loads 0.5 to 1 keep y_feed near 0.15 to 0.20, above the band.
+        short_test_lean = td1_write_design(d -> td8_lean_edge!(d)["classes"]["test"]["load_range"] = [0.5, 1.0])
+        @test (text = td1_refusal(short_test_lean); text !== nothing && occursin("does not enter the held_out range", text))
         # The run kinds of P4 and P6.
         restart_index = (d::AbstractDict) -> findfirst(run -> haskey(run, "restart_from"), d["runs"])
         mocca_index = (d::AbstractDict) -> findfirst(run -> get(run, "layout", "") == "mocca", d["runs"])
@@ -527,6 +577,7 @@ end
     # A synthetic design with a narrow class range, so that draws are rejected (test values,
     # not a design): the rejection rule and the checks hold where rejections occur.
     synthetic_path = td1_write_design() do d
+        td8_rich_edge!(d)
         d["feed"]["sigma_y"] = 0.02
         d["feed"]["margin_sigmas"] = 1.0
         d["classes"]["training"]["load_range"] = [0.0, 0.3]
@@ -547,5 +598,14 @@ end
 end
 
 @testset "TD8: held-out feed range over the generated pilot configs, trajectories regenerated from their seeds, no simulation [plan Sec. 2.11 B4; questions 17, 18]" begin
-    td8_check_held_out(TOML.parsefile(TD1_DESIGN), TD1_COMMITTED)
+    @testset "committed pilot" begin
+        td8_check_held_out(TOML.parsefile(TD1_DESIGN), TD1_COMMITTED)
+    end
+    # The band at either edge, whichever edge the committed design uses.
+    @testset "$edge-edge test design" for (edge, change) in (("rich", td8_rich_edge!), ("lean", td8_lean_edge!))
+        path = td1_write_design(change)
+        output = mktempdir()
+        td1_generate(path, output)
+        td8_check_held_out(TOML.parsefile(path), output)
+    end
 end
