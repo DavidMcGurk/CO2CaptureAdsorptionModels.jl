@@ -459,7 +459,7 @@ end
         @test !occursin("open decision 22", x["note"])
     end
 
-    @testset "EB43: fixed-N entries borrowing from CT_newton or CT_plain take the time error against their combination's fine limit, gated on the fine class, at the source's levels only; an own-N source is unchanged [X1 plan Sec. 2.4, F4 (b); D015; D018]" begin
+    @testset "EB43: fixed-N entries borrowing from CT_newton or CT_plain take the time error against their combination's fine limit, gated on the fine class, at the source's levels only, and a source level outside the fine set read at a converged fallback cycle leaves its row incomplete; an own-N source is unchanged [X1 plan Sec. 2.4, F4 (b), P1, item 28; D010; D015; D018]" begin
         rows = eb24_rows(tables["targets.csv"], "id" => "v10-uds-purity-n075", "route" => "newton")
         @test sort([parse(Float64, r["max_dt_s"]) for r in rows]) == [1.0, 2.0, 4.0]
         for r in rows
@@ -478,6 +478,21 @@ end
         for dt in (4.0, 2.0, 1.0)
             f = only(eb24_rows(tables["targets.csv"], "combined" => "CT50", "id" => "v10-uds-purity-n050", "max_dt_s" => string(dt)))
             @test close(f["e_time"], EB24_B * τ(50, dt))
+        end
+        # Item 28 at fixed N: CT_newton's 2 s level replaced by fb80_2, read at a converged fallback
+        # cycle and not a CTF_newton run, with the same value as nt80_2; only the 2 s row is incomplete.
+        fb_config = deepcopy(config)
+        only(s for s in fb_config["sequences"] if s["name"] == "CT_newton")["runs"] = ["nt80_4", "fb80_2", "nn80"]
+        fb_path = joinpath(mktempdir(), "x1_report_eb43.toml")
+        open(io -> TOML.print(io, fb_config), fb_path, "w")
+        fb_directory = withenv(() -> call_sandbox(sandbox, :main, fb_path), "RESULTS_ROOT" => root)
+        fb_rows = eb24_rows(eb_csv_rows(joinpath(fb_directory, "targets.csv")), "id" => "v10-uds-purity-n075", "route" => "newton")
+        @test sort([parse(Float64, r["max_dt_s"]) for r in fb_rows]) == [1.0, 2.0, 4.0]
+        for r in fb_rows
+            dt = parse(Float64, r["max_dt_s"])
+            @test r["combined"] == "CT_newton" && close(r["e_time"], e_time(τ(80, dt)))
+            @test occursin("css (fallback level in time error)", r["missing_parts"]) == (dt == 2.0)
+            dt == 2.0 && @test r["within_atol_over_3"] == "incomplete"
         end
     end
 
