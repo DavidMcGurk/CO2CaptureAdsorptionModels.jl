@@ -4,8 +4,9 @@
 # steps 3, 4 and 7), coarse to fine; an empty list or "" is a placeholder and is skipped.
 # Every set is entered: FP (2026-12-06/07), TC, TN, TT (2026-12-07), CN, CT, CV, BF, BN,
 # BT, TR, C30, CC, BT200, TM, BC (2026-12-07/08) and CTF (2026-12-11), each run ID taken
-# from its batch's batch.toml by run label. CTF's fine-time sequences are separate from
-# [[combined]]; the combined pairs retain their shared point at (400, 1/8 s) (W8b Q1).
+# from its batch's batch.toml by run label. The fine time sets CTF_plain, CTF_newton and TTF
+# are the time_fine of C_plain, C_newton and C_table6 in [[combined]]: the shared point
+# stays at (400, 1/8 s), and the time limit and order come from the fine set (W8b Q1; D018).
 # TR, an after-freeze set in the plan (question 12 (b)), has a sequence per Table 6 row;
 # since W8b question 7 these are the 9 Dec reruns on the merge-B code, which write
 # bed_end_flows.csv (D009's long evacuation; [[replaced_runs]] below).
@@ -317,6 +318,16 @@ name = "C30_n30_dt8"      # C30's finest plain run and its Newton twin (W8b P2 (
 newton = "css_cycle_20261211T121511.700Z_2e9715e"
 plain = "cycle_20261207T222556.546Z_e63e91d"
 
+[[newton_plain]]
+name = "CTF_dt16"         # (400, 1/16 s): CTF_newton's and CTF_plain's runs (item 31; W8b P2 (b) precedent)
+newton = "css_cycle_20261211T190536.156Z_5a6b325"
+plain = "cycle_20261211T190534.144Z_5a6b325"
+
+[[newton_plain]]
+name = "CTF_dt32"         # (400, 1/32 s): CTF_newton's and CTF_plain's runs (item 31; W8b P2 (b) precedent)
+newton = "css_cycle_20261211T190536.111Z_5a6b325"
+plain = "cycle_20261211T190534.272Z_5a6b325"
+
 # ---- Solver noise floor, part (i): FP, loosest tolerance first (question 5) ----
 # Levels 1e-6 and 1e-8, each against the tightest of its set, 1e-8, the reference of
 # question 5 (c) as amended by decision M22. The FP runs at 1e-10 are not listed: at
@@ -395,21 +406,27 @@ flag_factor = 10.0
 # The pairs of an N sequence and a max_dt sequence sharing their finest point (W8b
 # question 1): (400, 1/8 s) for the cycles, (800, 1/8 s) for the breakthrough, where BN's
 # grid study ends at 800 and its 1600 level is only in BN's own refinement row. TR, C30
-# and BT200 are one-variable only.
+# and BT200 are one-variable only. time_fine (optional, D018): the fine time set, three
+# max_dt runs starting at the time sequence's finest run; the time limit and order come
+# from it, and the time error at every coarse and fine step is measured against its limit
+# (decisions F1-F3, items 25-32). C_breakthrough has none.
 [[combined]]
 name = "C_plain"
 space = "CN_plain"
 time = "CT_plain"
+time_fine = "CTF_plain"
 
 [[combined]]
 name = "C_newton"
 space = "CN_newton"
 time = "CT_newton"
+time_fine = "CTF_newton"
 
 [[combined]]
 name = "C_table6"
 space = "TN"
 time = "TT"
+time_fine = "TTF"
 
 [[combined]]
 name = "C_breakthrough"

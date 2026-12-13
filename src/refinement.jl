@@ -313,27 +313,33 @@ function step_measure_bounds(Δt::AbstractVector{<:Real}, k::Integer, Δt_max::R
 end
 
 """
-    two_variable_error(; space::NamedTuple, time::NamedTuple) -> NamedTuple
+    two_variable_error(; space::NamedTuple, time::NamedTuple, shared_level::Integer = 1) -> NamedTuple
 
-The discretisation error of the point shared by a grid study at the smallest time step
-(`space`) and a time study on the finest grid (`time`), both `classify_sequence` results
-with level 1 the shared point (U3 (a)): `φ_ox`, the time study's extrapolated value, and
-`φ_ot`, the grid study's (A2 (b)); `e_time = φ_i - φ_ox` and `e_space = φ_i - φ_ot`;
-`e_d`, their signed sum (Eq. (10)); `φ_o = φ_i - e_d`; `bar`, the sum of their
-magnitudes (U4); `p_x`, `p_t`, the orders used. Both studies must be `:resolved` and
-share their level-1 value; the grid study's levels must be in m and the time study's in
-s, so that the two cannot be swapped. Values in the unit of φ.
+The discretisation error of the point shared by a grid study at the time step τ_m
+(`space`, level 1 its finest grid) and a time study on the finest grid (`time`), both
+`classify_sequence` results, where the shared point is the time study's level
+`shared_level` (1, its finest step, by default, U3 (a); the coarsest of a fine time set,
+whose step is τ_m, D018): `φ_ox`, the time study's extrapolated value, and `φ_ot`, the
+grid study's (A2 (b)); `e_time = φ_i - φ_ox`, the time study's error at that level
+(Sec. 5.6), and `e_space = φ_i - φ_ot`; `e_d`, their signed sum (Eq. (10)); `φ_o = φ_i - e_d`;
+`bar`, the sum of their magnitudes (U4); `p_x`, `p_t`, the orders used. Both studies must
+be `:resolved` and share the value φ_i; the grid study's levels must be in m and the time
+study's in s, so that the two cannot be swapped. Values in the unit of φ.
 
-Ref: [eca2019, Eqs. (4), (8)-(10); A2, U3, U4]
+Ref: [eca2019, Eqs. (4), (8)-(10); Sec. 5.6; A2, U3, U4; D018]
 """
-function two_variable_error(; space::NamedTuple, time::NamedTuple)
+function two_variable_error(; space::NamedTuple, time::NamedTuple, shared_level::Integer = 1)
     (space.h_unit == "m" && time.h_unit == "s") ||
         throw(ArgumentError("space study levels must be in m and time study levels in s, got $(space.h_unit) and $(time.h_unit)"))
     (space.class == :resolved && time.class == :resolved) ||
         throw(ArgumentError("both studies must be resolved, got $(space.class) and $(time.class)"))
+    k = shared_level
+    1 <= k <= length(time.φ) ||
+        throw(ArgumentError("shared level $k is outside the time study's levels 1 to $(length(time.φ))"))
     φ_i = space.φ[1]
-    φ_i == time.φ[1] || throw(ArgumentError("the studies do not share their finest point: $φ_i and $(time.φ[1])"))
-    e_space, e_time = space.e_d[1], time.e_d[1]
+    φ_i == time.φ[k] ||
+        throw(ArgumentError("the studies do not share a point: grid study level 1 has $φ_i and time study level $k has $(time.φ[k])"))
+    e_space, e_time = space.e_d[1], time.e_d[k]
     e_d = e_space + e_time
     return (;
         φ_ox = time.φ_o, φ_ot = space.φ_o, e_space, e_time, e_d, φ_o = φ_i - e_d,
@@ -353,6 +359,21 @@ Ref: [eca2019, Eq. (4); U4]
 function pair_error(two::NamedTuple, rh::Real, rτ::Real)
     space, time = rh^two.p_x, rτ^two.p_t
     return (; e_d = two.e_space * space + two.e_time * time, bar = abs(two.e_space) * space + abs(two.e_time) * time)
+end
+
+"""
+    measured_pair_error(two::NamedTuple, rh::Real, e_time::Real) -> NamedTuple
+
+The error at a grid and step pair from a `two_variable_error` result with the time error
+measured at the pair's step, e_time(τ_j) = φ(h_1, τ_j) - φ_ox (D015; D018), in place of
+Eq. (4)'s time term: with rh = h_k/h_1 (dimensionless), `e_d = e_space rh^p_x + e_time`
+(signed) and `bar = |e_space| rh^p_x + |e_time|`. `e_time` and the results in the unit of φ.
+
+Ref: [eca2019, Eq. (4); U4; D015; D018]
+"""
+function measured_pair_error(two::NamedTuple, rh::Real, e_time::Real)
+    space = rh^two.p_x
+    return (; e_d = two.e_space * space + e_time, bar = abs(two.e_space) * space + abs(e_time))
 end
 
 """

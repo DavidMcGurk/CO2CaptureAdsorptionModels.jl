@@ -179,7 +179,9 @@ const REPORT_ENTRIES = (
 const INPUTS_ENTRIES = ("observable_map", "reference_file")
 const SEQUENCE_ENTRIES = ("name", "variable", "runs", "noise_set")
 const REFINEMENT_ENTRIES = ("formal_order", "flag_factor")
-const COMBINED_ENTRIES = ("name", "space", "time")
+const COMBINED_ENTRIES = ("name", "space", "time", "time_fine")
+# A fine time set (`time_fine`, D018): the shared run and two finer steps, so the shared run is its level 3.
+const FINE_SET_LEVELS = 3
 const BED_END_ENTRIES = ("runs",)
 const REPLACED_ENTRIES = ("name", "old", "new")
 const FIXED_N_ENTRIES = ("name", "runs")
@@ -365,7 +367,9 @@ only into observables.csv, such as set CV's fixed-N entries, plan Sec. 2.3), `co
 (`name`, `runs`, loosest tolerance first), `last_cycles` (`[noise_floor]`, the plain
 cycles of part (iii)) and `plant` (`entries` checked and `reported` ids, `runs`,
 `finest`, `margin`: `""` until set, else a positive number in the unit of the entries),
-or `nothing`. A run list may be empty, and a single run ID `""`, as placeholders for
+or `nothing`; `refinement` (`formal_order`, `flag_factor`, or `nothing`) and `combined`
+(`name`, `space`, `time`, and `time_fine`, the fine time set of D018, or `nothing`;
+`check_refinement_names`). A run list may be empty, and a single run ID `""`, as placeholders for
 runs not made yet; such an entry is skipped. Any unknown or missing entry is refused.
 """
 function x1_report_settings(config::AbstractDict, repository::AbstractString)
@@ -443,7 +447,13 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
         nothing
     end
     combined = map_tables(config, "combined", COMBINED_ENTRIES) do table
-        (; name = table["name"], space = text_entry(table, "space", "combined"), time = text_entry(table, "time", "combined"))
+        time_fine = get(table, "time_fine", nothing)
+        (time_fine === nothing || (time_fine isa AbstractString && !isempty(time_fine))) ||
+            throw(ArgumentError("combined $(table["name"]): time_fine must be the name of a max_dt sequence (a non-empty string), got $(repr(time_fine))"))
+        (;
+            name = table["name"], space = text_entry(table, "space", "combined"), time = text_entry(table, "time", "combined"),
+            time_fine = time_fine === nothing ? nothing : String(time_fine),
+        )
     end
     bed_end = if haskey(config, "bed_end")
         table = config_table(config, "bed_end")
@@ -471,8 +481,11 @@ end
 
 An `ArgumentError` naming it for a `noise_set` that names no `[[tolerance_sets]]` entry,
 or a `[[combined]]` entry whose `space` is not an N sequence or whose `time` is not a
-`max_dt` sequence of `[[sequences]]`. W8b tables need `[refinement]`: a `noise_set`,
-`[[combined]]` or `[[bed_end_sequences]]` without it is refused.
+`max_dt` sequence of `[[sequences]]`, or whose optional `time_fine` (the fine time set,
+D018; item 25) is not a `max_dt` sequence other than `time`, of exactly three runs, whose
+first run is `time`'s last; two entries with the same `time` must have the same
+`time_fine`. W8b tables need `[refinement]`: a `noise_set`, `[[combined]]` or
+`[[bed_end_sequences]]` without it is refused.
 """
 function check_refinement_names(settings::NamedTuple)
     sets = Set(set.name for set in settings.tolerance_sets)
@@ -486,11 +499,42 @@ function check_refinement_names(settings::NamedTuple)
             throw(ArgumentError("combined $(c.name): space $(repr(c.space)) is not an N sequence of [[sequences]]"))
         get(variables, c.time, nothing) == "max_dt" ||
             throw(ArgumentError("combined $(c.name): time $(repr(c.time)) is not a max_dt sequence of [[sequences]]"))
+        check_time_fine(settings, c)
+    end
+    fine_of = Dict{String, Tuple{String, Union{Nothing, String}}}()
+    for c in settings.combined
+        name, fine = get!(fine_of, c.time, (c.name, c.time_fine))
+        fine == c.time_fine ||
+            throw(ArgumentError("combined $(c.name): time $(c.time) has time_fine $(repr(c.time_fine)), but combined $name gives it time_fine $(repr(fine)); entries with the same time must have the same time_fine"))
     end
     used = any(sequence -> sequence.noise_set !== nothing, settings.sequences) || !isempty(settings.combined) ||
         !isempty(settings.bed_end_sequences)
     (used && settings.refinement === nothing) &&
         throw(ArgumentError("noise_set, [[combined]] and [[bed_end_sequences]] need a [refinement] table"))
+    return nothing
+end
+
+"""
+    check_time_fine(settings::NamedTuple, c::NamedTuple) -> Nothing
+
+An `ArgumentError` naming the entry and the value unless the `time_fine` of `[[combined]]`
+entry `c` is absent or a `max_dt` sequence of `[[sequences]]` other than `c.time`, with
+exactly three runs, the first of them `c.time`'s last run, the shared run (item 25, D018).
+"""
+function check_time_fine(settings::NamedTuple, c::NamedTuple)
+    c.time_fine === nothing && return nothing
+    what = "combined $(c.name): time_fine $(repr(c.time_fine))"
+    c.time_fine == c.time && throw(ArgumentError("$what is its time sequence; the fine time set must be another sequence"))
+    k = findfirst(sequence -> sequence.name == c.time_fine, settings.sequences)
+    (k !== nothing && settings.sequences[k].variable == "max_dt") ||
+        throw(ArgumentError("$what is not a max_dt sequence of [[sequences]]"))
+    fine = settings.sequences[k]
+    isempty(fine.runs) && throw(ArgumentError("$what is empty (a placeholder): a fine time set needs its three runs"))
+    length(fine.runs) == FINE_SET_LEVELS ||
+        throw(ArgumentError("$what has $(length(fine.runs)) runs; a fine time set has exactly $FINE_SET_LEVELS"))
+    time = settings.sequences[findfirst(sequence -> sequence.name == c.time, settings.sequences)]
+    (!isempty(time.runs) && first(fine.runs) == last(time.runs)) ||
+        throw(ArgumentError("$what starts at $(first(fine.runs)), not at the finest run $(isempty(time.runs) ? "(none)" : last(time.runs)) of time $(c.time)"))
     return nothing
 end
 
@@ -830,6 +874,17 @@ end
 a − b, or `nothing` if either is missing.
 """
 difference(a::Any, b::Any) = (a isa Real && b isa Real) ? a - b : nothing
+
+"""
+    measured_time_error(φj::Any, φ_ox::Real) -> Union{Nothing, Real}
+
+The time error φ(h1, τ_j) - φ_ox of a level on the shared grid against the fine set's
+limit (D018, F1; D015's rule at a level outside the fine triple), in the unit of φ, or
+`nothing` when the level has no usable value.
+
+Ref: [eca2019, Eq. (4); Sec. 5.6; D015; D018]
+"""
+measured_time_error(φj::Any, φ_ox::Real) = φj isa Real ? discretisation_error(φj, φ_ox) : nothing
 
 """
     relative(a::Any, b::Any) -> Union{Nothing, Real}
@@ -1459,11 +1514,13 @@ const REFINEMENT_HEADER = [
 
 Columns of `targets.csv` (W8b; X1 plan Secs. 2.4, 2.5, 2.7; W8b questions 1-4): per
 combination of an N sequence and a `max_dt` sequence sharing their finest point,
-reference entry, route and pair (N, `max_dt`) of their levels: the route (`newton`,
+reference entry, route and pair (N, `max_dt`) of their levels (with a fine time set, D018,
+the time levels are the `max_dt` sequence's and the finer ones of the set): the route (`newton`,
 `plain` or `breakthrough`; an entry read at the D001 cycle on a Newton combination has a
 `newton` row and a `plain` row), the run at that pair if any, whether the pair lies
-outside either fine triple (D015), the space and time errors of eca2019 Eq. (4) at the
-pair (`pair_error`), their signed sum and the bar of their magnitudes, the iterative
+outside either fine triple (D015; the fine set's triple where there is one), the space and
+time errors of eca2019 Eq. (4) at the pair (`pair_error`; with a fine time set the time
+error measured at the pair's step against the set's limit, `measured_pair_error`), their signed sum and the bar of their magnitudes, the iterative
 errors (the solver part; on the plain route the distance to the cyclic steady state and
 its source), the D001 offset and |δ_iter| at the last plain cycle on the `plain` row of
 an entry read at the D001 cycle, the total bar (`target_bar`), the parts not measured
@@ -1472,7 +1529,8 @@ is missing), the entry's smallest pair meeting atol/3 or its miss over the compl
 (`one_third_check`, pairs ordered by N/max_dt, then N), and the corner run at that pair
 with its value and its residual against the prediction. A fixed-N entry has rows at its N
 from the time sequence at its N, or borrowed from the nearest of BT200, C30 and CT
-(`fixed_n_time_source`), with no space error. Every error in the entry's unit.
+(`fixed_n_time_source`; against the fine time set's limit where the borrowed sequence has
+one, D018 F3), with no space error. Every error in the entry's unit.
 """
 const TARGETS_HEADER = [
     "combined", "route", "id", "unit", "class", "atol", "ncells", "max_dt_s", "run", "outside_fine_triples", "e_space",
@@ -1487,8 +1545,9 @@ const TARGETS_HEADER = [
 Columns of `corners.csv` (W8b; X1 plan Sec. 2.5): per `[[corners]]` entry and
 observable, the combination whose shared run is the corner's finest run, the corner's N
 and `max_dt`, its measured value, the value predicted by eca2019 Eq. (4) (φ_o plus the
-signed error at the pair), the residual, the bar at the pair, whether the pair lies
-outside either fine triple, and a note. No threshold (default 13).
+signed error at the pair; with a fine time set, D018, the time error measured at the
+corner's `max_dt`, none without a time level there), the residual, the bar at the pair,
+whether the pair lies outside either fine triple, and a note. No threshold (default 13).
 """
 const CORNERS_HEADER = [
     "corner", "label", "run", "finest", "combined", "id", "ncells", "max_dt_s", "value", "predicted", "residual", "bar",
@@ -1933,18 +1992,26 @@ end
 """
     combination_levels(settings::NamedTuple, runs::AbstractDict, c::NamedTuple) -> NamedTuple
 
-The runs of `[[combined]]` entry `c`: the time sequence's runs, and the space sequence's
-runs coarse to fine up to the one at the time sequence's N, the shared point (W8b
-question 1: BN's triple ending at 800); an `ArgumentError` if the finest run of the time
-sequence is not a level of the space sequence.
+The runs of `[[combined]]` entry `c`: the time sequence's runs, followed, where `c` has a
+fine time set (`time_fine`, D018), by that set's runs finer than the shared run (`fine`,
+the set, else `nothing`), all coarse to fine; and the space sequence's runs coarse to fine
+up to the one at the time sequence's N, the shared point (W8b question 1: BN's triple
+ending at 800); an `ArgumentError` if the finest run of the time sequence is not a level
+of the space sequence.
 """
 function combination_levels(settings::NamedTuple, runs::AbstractDict, c::NamedTuple)
     space = only(filter(s -> s.name == c.space, settings.sequences))
     time = only(filter(s -> s.name == c.time, settings.sequences))
+    time_fine = get(c, :time_fine, nothing)
+    fine = time_fine === nothing ? nothing : only(filter(s -> s.name == time_fine, settings.sequences))
     shared = last(time.runs)
     k = findfirst(==(shared), space.runs)
     k === nothing && throw(ArgumentError("combined $(c.name): the finest run $shared of $(time.name) is not a level of $(space.name)"))
-    return (; space, time, space_runs = [runs[id] for id in space.runs[1:k]], time_runs = [runs[id] for id in time.runs], shared = runs[shared])
+    time_ids = fine === nothing ? time.runs : [time.runs; fine.runs[2:end]]
+    return (;
+        space, time, fine, space_runs = [runs[id] for id in space.runs[1:k]], time_runs = [runs[id] for id in time_ids],
+        shared = runs[shared],
+    )
 end
 
 """
@@ -1993,10 +2060,12 @@ end
 # W8b question 3: no extrapolation of an entry read at the D001 cycle on the plain route.
 const D001_PLAIN_NOTE = "read at the D001 cycle on the plain route: never extrapolated (W8b question 3); its budget is the Newton combination's plain row"
 
-# Open decision 24: cut levels change no target.
+# Open decision 24: cut levels change no target. With a fine time set (D018, item 27) the
+# time triple is the set's.
 const CUT_TRIPLE_NOTE = "a level of the time triple was cut: τ at the upper end of its interval, the combined error gated on the class there; the bracket in refinement.csv is a diagnostic (open decision 24)"
 
-# Open decision 22: the two corner residuals use different τ.
+# Open decision 22: the two corner residuals use different τ; only without a fine time set
+# (D018, item 29).
 const CORNER_TAU_NOTE = "corner residual at the τ of the time sequence's run on the shared grid (open decision 18); corners.csv uses the corner run's own τ (open decision 22)"
 
 """
@@ -2031,6 +2100,31 @@ function triple_fallback_part(results::AbstractVector)
             return Pair{String, Any}["css (fallback level in fine triple)" => nothing]
     end
     return Pair{String, Any}[]
+end
+
+"""
+    time_level_fallback_part(run::NamedTuple, fine::NamedTuple) -> Vector{Pair{String, Any}}
+
+The bar part missing in the column of the time level `run` when it is not a run of the
+fine time set `fine` (a `[[sequences]]` entry, D018) and was read at a converged fallback
+cycle (P1, item 28): its value enters the measured time error of every pair at its
+`max_dt`, and its distance from the cyclic steady state is not measured, so the part is
+named `css (fallback level in time error)`; empty otherwise.
+"""
+time_level_fallback_part(run::NamedTuple, fine::NamedTuple) =
+    (!(run.id in fine.runs) && at_fallback(run)) ? Pair{String, Any}["css (fallback level in time error)" => nothing] : Pair{String, Any}[]
+
+"""
+    fine_time_set(settings::NamedTuple, time::AbstractString) -> Union{Nothing, NamedTuple}
+
+The fine time set (the `[[sequences]]` entry named by `time_fine`, D018) of the
+`[[combined]]` entries whose `time` is the sequence named `time`, or `nothing` if there is
+none; `check_refinement_names` makes it the same for every such entry (item 25).
+"""
+function fine_time_set(settings::NamedTuple, time::AbstractString)
+    k = findfirst(c -> c.time == time && get(c, :time_fine, nothing) !== nothing, settings.combined)
+    k === nothing && return nothing
+    return only(filter(s -> s.name == settings.combined[k].time_fine, settings.sequences))
 end
 
 """
@@ -2122,12 +2216,22 @@ The rows of `targets.csv` and of `corners.csv` (W8b questions 1-4; X1 plan Secs.
   cyclic steady state (`plain_css_error`) as the iterative error. On the Newton route an
   entry read at the D001 cycle gets a second row, `route = plain`, adding the D001 offset
   and |δ_iter| at the last plain cycle of the Newton run's plain twin (W8b question 3);
-- for each fixed-N row: the time error at its N (`fixed_n_time_source`), no space error,
-  the solver part and, at a plain run, its distance to the cyclic steady state (F4);
+- with a fine time set (`time_fine`, D018): the space and fine studies gate (F2), the
+  shared point is the set's level 3, the time error at each coarse and fine step is
+  measured, φ(h1, τ_j) - φ_ox (F1, `measured_pair_error`; none, with a note, where that
+  value is excluded), the fine triple sets `outside_fine_triples`, the cut note and the
+  fallback-triple part, and a coarse level read at a converged fallback cycle leaves its
+  column incomplete (`time_level_fallback_part`, item 28);
+- for each fixed-N row: the time error at its N (`fixed_n_time_source`; a borrowed
+  sequence with a fine time set measures it against that set's limit, gated on its
+  class, F3; a source level outside the set read at a converged fallback cycle leaves
+  the row incomplete, item 28), no space error, the solver part and, at a plain run, its distance to the
+  cyclic steady state (F4);
 - a part that was not measured leaves the bar a lower bound, named in `missing_parts`,
   `within_atol_over_3 = "incomplete"`, and out of the one-third check (placeholder);
 - then each corner against the combination whose shared run is its finest run, or with
-  a note when no combination has it; a different Newton `tol` is noted.
+  a note when no combination has it (with a fine time set, by the time error measured at
+  its `max_dt`, item 29); a different Newton `tol` is noted.
 """
 function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, results::AbstractDict)
     rows, corner_rows = Vector{Any}[], Vector{Any}[]
@@ -2147,6 +2251,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
             space_noise = solver_noise(settings, runs, getter, space_seq, row.id; same_steps = same)
             space = refinement_result(space_seq, levels.space_runs, getter, row.id, space_noise, refinement)
             time = get(results, (levels.time.name, row.id), nothing)
+            fine = levels.fine === nothing ? nothing : get(results, (levels.fine.name, row.id), nothing)
             # W8b question 3: an entry read at the D001 cycle is never extrapolated on the plain route,
             # neither here nor at a corner (two_by is stored after this guard).
             if route == "plain" && row.cycle == "d001"
@@ -2160,14 +2265,35 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                 push!(guarded, (; shared = levels.shared.id, combined = c.name, id = row.id))
                 continue
             end
-            ok = space !== nothing && time !== nothing && space.result !== nothing && time.result !== nothing &&
-                space.class == :resolved && time.class == :resolved
-            two = ok ? two_variable_error(; space = space.result, time = time.result) : nothing
-            ok && (two_by[(c.name, row.id)] = (; two, levels))
-            triple_parts = triple_fallback_part([space, time])
-            cut_note = (time !== nothing && any(m -> m.cut, time.measures[1:min(3, length(time.measures))])) ? CUT_TRIPLE_NOTE : ""
+            class_of = (r::Union{Nothing, NamedTuple}) -> r === nothing ? "missing" : string(r.class)
+            if levels.fine === nothing
+                ok = space !== nothing && time !== nothing && space.result !== nothing && time.result !== nothing &&
+                    space.class == :resolved && time.class == :resolved
+                two = ok ? two_variable_error(; space = space.result, time = time.result) : nothing
+                # The study whose fine triple sets outside_fine_triples, the cut note and the fallback-triple rule.
+                triple_study = time
+                pair_note = ok ? "" : "no combined error: space study $(class_of(space)), time study $(class_of(time))"
+            else
+                # D018 (F2): the space and fine studies gate; the coarse study's class does not.
+                k = fine === nothing ? nothing : findfirst(run -> run.id == levels.shared.id, fine.used)
+                ok = space !== nothing && fine !== nothing && space.result !== nothing && fine.result !== nothing &&
+                    space.class == :resolved && fine.class == :resolved && k !== nothing
+                two = ok ? two_variable_error(; space = space.result, time = fine.result, shared_level = k) : nothing
+                triple_study = fine
+                pair_note = ok ? "time limit and order from $(levels.fine.name) (D018)" :
+                    "no combined error: space study $(class_of(space)), fine time study $(levels.fine.name) $(class_of(fine)) (D018)"
+            end
+            # D018 (F1): the time error measured at each time level on the shared grid, φ(h1, τ_j) - φ_ox.
+            time_errors = nothing
+            if ok && levels.fine !== nothing
+                measured = (t::NamedTuple) -> t.id == levels.shared.id ? two.e_time : measured_time_error(getter(t, row.id), two.φ_ox)
+                time_errors = Dict(t.max_dt => (; run = t, et = measured(t)) for t in levels.time_runs if haskey(values[t.id], row.id))
+            end
+            ok && (two_by[(c.name, row.id)] = (; two, levels, time_errors))
+            triple_parts = triple_fallback_part([space, triple_study])
+            cut_note = (triple_study !== nothing && any(m -> m.cut, triple_study.measures[1:min(3, length(triple_study.measures))])) ? CUT_TRIPLE_NOTE : ""
             space_triple = space === nothing ? Int[] : [run.ncells for run in space.used[1:min(3, length(space.used))]]
-            time_triple = time === nothing ? Float64[] : [run.max_dt for run in time.used[1:min(3, length(time.used))]]
+            time_triple = triple_study === nothing ? Float64[] : [run.max_dt for run in triple_study.used[1:min(3, length(triple_study.used))]]
             # Pairs only at levels where the row is read (a near-feed profile point needs N ≥ its min_ncells).
             pairs = [(s, t) for s in levels.space_runs for t in levels.time_runs if haskey(values[s.id], row.id) && haskey(values[t.id], row.id)]
             routes = (route == "newton" && row.cycle == "d001") ? ("newton", "plain") : (route,)
@@ -2181,12 +2307,20 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                         find_pair_run(ordered, levels.shared, ncells, max_dt), Some(nothing),
                     )
                     outside = !(ncells in space_triple) || !(max_dt in time_triple)
-                    note = ok ? "" : "no combined error: space study $(space === nothing ? "missing" : space.class), time study $(time === nothing ? "missing" : time.class)"
+                    note = pair_note
                     e, es, et = nothing, nothing, nothing
-                    if ok
+                    if ok && time_errors === nothing
                         rh, rτ = levels.shared.ncells / ncells, level_measure(t, "max_dt").h / τ_shared
                         e = pair_error(two, rh, rτ)
                         es, et = two.e_space * rh^two.p_x, two.e_time * rτ^two.p_t
+                    elseif ok
+                        rh = levels.shared.ncells / ncells
+                        es, et = two.e_space * rh^two.p_x, time_errors[max_dt].et
+                        if et === nothing
+                            note = join_notes(note, "no time error at $max_dt s: $(excluded_note(values[t.id][row.id], t.id))")
+                        else
+                            e = measured_pair_error(two, rh, et)
+                        end
                     end
                     parts = Pair{String, Any}["solver" => space_noise.noise]
                     css, d001 = (; value = nothing, source = ""), (; offset = nothing, delta = nothing)
@@ -2199,6 +2333,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                     end
                     route == "newton" && append!(parts, fallback_part(run))
                     append!(parts, triple_parts)
+                    levels.fine === nothing || append!(parts, time_level_fallback_part(t, levels.fine))
                     bar = target_bar(es, et, parts)
                     push!(entries, (; ncells, max_dt, run, outside, e, es, et, solver = space_noise.noise, css, d001, bar, note))
                 end
@@ -2211,7 +2346,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                     residual = (is_corner && x.e !== nothing && corner_value !== nothing) ? corner_value - (two.φ_o + x.e.e_d) : nothing
                     note = join_notes(
                         x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (placeholder, open for decision)",
-                        is_corner ? CORNER_TAU_NOTE : "", cut_note,
+                        (is_corner && levels.fine === nothing) ? CORNER_TAU_NOTE : "", cut_note,
                     )
                     push!(
                         rows, Any[
@@ -2243,8 +2378,36 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
             else
                 r, x = source.result, source.result.result
                 label = source.borrowed ? "borrowed from $(source.sequence.name) ($(source.id))" : "fixed N: no space error"
-                for (k, level) in enumerate(r.used)
-                    et = (x === nothing || x.class != :resolved) ? nothing : x.e_d[k]
+                # D018 (F3): a borrowed time sequence with a fine time set measures e_time against that set's limit.
+                fine_set = source.borrowed ? fine_time_set(settings, source.sequence.name) : nothing
+                levels_et = NamedTuple[]
+                if fine_set === nothing
+                    for (k, level) in enumerate(r.used)
+                        et = (x === nothing || x.class != :resolved) ? nothing : x.e_d[k]
+                        note = et === nothing ? "no time error: $(r.class)" : label
+                        push!(levels_et, (; level, et, note, outside = k > 3, parts = triple_fallback_part([r])))
+                    end
+                else
+                    f = get(results, (fine_set.name, source.id), nothing)
+                    φ_ox = (f !== nothing && f.result !== nothing && f.class == :resolved) ? f.result.φ_o : nothing
+                    fine_triple = f === nothing ? Float64[] : [run.max_dt for run in f.used[1:min(3, length(f.used))]]
+                    for id in reverse(source.sequence.runs)
+                        level = runs[id]
+                        v = getter(level, source.id)
+                        v === missing && continue
+                        et = φ_ox === nothing ? nothing : measured_time_error(v, φ_ox)
+                        note = if φ_ox === nothing
+                            "no time error: fine time set $(fine_set.name) $(f === nothing ? "missing" : f.class) (D018)"
+                        elseif et === nothing
+                            "no time error at $(level.max_dt) s: $(excluded_note(values[level.id][source.id], level.id))"
+                        else
+                            join_notes(label, "time limit from $(fine_set.name) (D018)")
+                        end
+                        parts = [triple_fallback_part([f]); time_level_fallback_part(level, fine_set)]
+                        push!(levels_et, (; level, et, note, outside = !(level.max_dt in fine_triple), parts))
+                    end
+                end
+                for (; level, et, note, outside, parts) in levels_et
                     # The source sequence's own level first (open decision 23), else the run at the entry's N
                     # matching the level as find_pair_run does (route settings, tolerances).
                     j = findfirst(at_n) do rr
@@ -2252,18 +2415,17 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                             rr.css_tol == level.css_tol && rr.route == level.route && rr.script == level.script
                     end
                     run = any(rr -> rr.id == level.id, at_n) ? level : (j === nothing ? nothing : at_n[j])
-                    parts = Pair{String, Any}["solver" => r.noise.noise]
+                    bar_parts = Pair{String, Any}["solver" => r.noise.noise]
                     css = (; value = nothing, source = "")
                     if route == "plain"
                         css = run === nothing ? (; value = nothing, source = "no run at this pair") : plain_css_error(settings, runs, values, run, row)
-                        push!(parts, (css.value === nothing ? get(css, :missing_name, "css") : "css") => css.value)
+                        push!(bar_parts, (css.value === nothing ? get(css, :missing_name, "css") : "css") => css.value)
                     elseif route == "newton"
-                        append!(parts, fallback_part(run))
+                        append!(bar_parts, fallback_part(run))
                     end
-                    append!(parts, triple_fallback_part([r]))
-                    bar = target_bar(nothing, et, parts)
-                    note = et === nothing ? "no time error: $(r.class)" : label
-                    push!(entries, (; run, max_dt = level.max_dt, et, outside = k > 3, noise = r.noise.noise, css, bar, note))
+                    append!(bar_parts, parts)
+                    bar = target_bar(nothing, et, bar_parts)
+                    push!(entries, (; run, max_dt = level.max_dt, et, outside, noise = r.noise.noise, css, bar, note))
                 end
             end
             labels = [pair_label(row.ncells, x.max_dt) for x in entries]
@@ -2310,20 +2472,31 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
             haskey(values[run.id], id) || continue
             value = usable(values[run.id][id])
             rh = entry.levels.shared.ncells / run.ncells
-            rτ = level_measure(run, "max_dt").h / level_measure(entry.levels.shared, "max_dt").h
-            e = pair_error(entry.two, rh, rτ)
-            predicted = entry.two.φ_o + e.e_d
+            if entry.time_errors === nothing
+                rτ = level_measure(run, "max_dt").h / level_measure(entry.levels.shared, "max_dt").h
+                e = pair_error(entry.two, rh, rτ)
+                prediction_note = "prediction at the corner run's own τ; targets.csv uses the time sequence's τ at that max_dt (open decision 22)"
+            else
+                # D018 (item 29): the measured time error at the corner's max_dt, as in targets.csv.
+                level = get(entry.time_errors, run.max_dt, nothing)
+                e = (level === nothing || level.et === nothing) ? nothing : measured_pair_error(entry.two, rh, level.et)
+                prediction_note = if level === nothing
+                    "no time level at $(run.max_dt) s in $(entry.levels.time.name) or $(entry.levels.fine.name): no prediction (D018)"
+                elseif level.et === nothing
+                    "no time error at $(run.max_dt) s: $(excluded_note(values[level.run.id][id], level.run.id)); no prediction (D018)"
+                else
+                    "prediction with the time error measured at $(run.max_dt) s, time limit and order from $(entry.levels.fine.name) (D018)"
+                end
+            end
+            predicted = e === nothing ? nothing : entry.two.φ_o + e.e_d
             space_triple = [r.ncells for r in entry.levels.space_runs[max(1, end - 2):end]]
             time_triple = [r.max_dt for r in entry.levels.time_runs[max(1, end - 2):end]]
             outside = !(run.ncells in space_triple) || !(run.max_dt in time_triple)
             push!(
                 corner_rows, Any[
                     corner.name, corner.label, run.id, corner.finest, name, id, run.ncells, run.max_dt, value, predicted,
-                    difference(value, predicted), e.bar, outside,
-                    join_notes(
-                        value === nothing ? excluded_note(values[run.id][id], run.id) : "", tol_note,
-                        "prediction at the corner run's own τ; targets.csv uses the time sequence's τ at that max_dt (open decision 22)",
-                    ),
+                    difference(value, predicted), e === nothing ? nothing : e.bar, outside,
+                    join_notes(value === nothing ? excluded_note(values[run.id][id], run.id) : "", tol_note, prediction_note),
                 ],
             )
         end
