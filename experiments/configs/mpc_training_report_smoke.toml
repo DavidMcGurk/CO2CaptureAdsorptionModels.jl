@@ -1,0 +1,49 @@
+# Smoke configuration of experiments/mpc_training_report.jl (test TD15): the report over the
+# nominal smoke run of experiments/mpc_training.jl, which the test copies into a temporary
+# results root under the directory name below. One run on one machine and no pairs, so
+# P4, P5, P6, P8 (cluster), P9 and P10 are not evaluated; the smoke run starts from the
+# initial bed, not the launch's Newton start, so no cost is pooled, nothing is projected
+# and P8 (Mac) is not evaluated either. Not a result.
+seed = 1
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+reference_file = "test/reference/haghpanah2013.toml"
+purity_entry = "v7-purity-min-pl0.07bar"
+recovery_entry = "v7-recovery-min-pl0.07bar"
+energy_entry = "v7-energy-pl0.07bar"
+batch_template = "experiments/configs/mpc_training/pilot/batch/mpc_training_pilot.toml"
+manifest_template = "experiments/configs/mpc_training/pilot/cluster/mpc_training_pilot.toml"
+pilot_batch = "experiments/configs/mpc_training/pilot/batch/mpc_training_pilot.toml"
+
+# As experiments/configs/mpc_training_report.toml.
+[criteria]
+plant_rule_divisor = 3.0
+machines_divisor = 30.0
+b_fp_mol = 1.0e-12
+memory_fraction = 0.75
+max_concurrency = 10
+qos_walltime_s = 259200.0
+qos_fraction = 0.5
+mac_total_limit_s = 86400.0
+timeout_factor = 2.0
+concurrency_slowdown = 1.8
+
+# Two of the smoke run's three cycles follow its warm-up cycle: lag 1 only.
+[coverage]
+bins = 2
+lags = [1]
+
+[[runs]]
+stem = "mpc_training_smoke"
+mac = "mpc_training_report_smoke_run"
+
+[[projection]]
+name = "smoke_set"
+runs = 3
+cycles_after_warmup = 2
+warmup_cycles = 1

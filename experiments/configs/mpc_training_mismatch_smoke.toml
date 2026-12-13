@@ -1,0 +1,107 @@
+# Mismatch smoke configuration of experiments/mpc_training.jl (test TD2 (b) of the MPC
+# plan): mpc_training_smoke.toml with another seed and a mismatch chosen by hand as two
+# isotherm factors (question 9 (a)), smoke inputs, not the mild or severe levels of
+# question 20, and tighter t_ads bounds with a second recording time. Three cycles at
+# N = 10 from the initial bed, the first a warm-up. Every value
+# of [decisions], [timing], [recording], [feed] and [excitation] is a smoke input chosen
+# to run in seconds around the base case of Table 4 (t_ads = 15 s, P_I = 0.2 bar), not a
+# design value of question 20. Not a result.
+seed = 2
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+max_dt = 1.0                # s
+first_dt = 0.05             # s; 0.05 × max_dt (X1 plan, question 2)
+min_dt = 0.015625           # s; 2^-6, the plant tests' shortest first or last step
+nonlinear_tolerance = 1e-6  # Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+simulator = "fresh"         # plan Sec. 2.3, question 3: a fresh simulator per call for the plant
+
+[run]
+cycles = 3
+warmup_cycles = 1
+states_cycles_per_file = 2  # so that the smoke run writes a full and a last, shorter state file
+
+[initial]
+route = "initial_bed"
+
+# Bounds on the decision (s, Pa). t_ads is kept within [10, 10.5] s, so that the
+# recording time 9 s below always lies in (t_ads - latency, t_ads) and is an invalid
+# sample (TD2 (b)).
+[decisions]
+t_ads_min = 10.0
+t_ads_max = 10.5
+P_I_min = 15000.0
+P_I_max = 30000.0
+
+# The re-planning timing, whose decision points are recording points in the training
+# runs (plan Sec. 2.4, training mode), s; on the step grid of max_dt = 1 s.
+[timing]
+start = 2.0
+coarse = 4.0
+fine = 2.0
+window = 3.0
+latency = 2.0
+min_gap = 0.015625
+
+# Adsorption-step recording times besides the decision points (s): the grid time nearest
+# half the nominal 15 s adsorption step (7 s and 8 s are equally near; 7 s taken), and
+# 9 s, less than the latency before every t_ads the bounds allow.
+[recording]
+adsorption_times = [7.0, 9.0]
+
+# Question 12 (a): bed and wall temperatures at five positions inside the N = 10 cell
+# centres, pressure at both ends of the 1 m column (m). Sampled every 2 s: the 1 s of
+# question 12 (a) is not a point of the step grid at max_dt = 1 s and first_dt = 0.05 s,
+# whose doubling phase ends at 1.55 s.
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]
+P_positions = [0.0, 1.0]
+wall = true
+sampling_interval = 2.0
+
+# The parametric family of plan Sec. 2.11 (question 17 (a)), long enough for three
+# cycles at t_ads_max (3 × 105 s). Times in s, y and flow factors dimensionless.
+[feed]
+kind = "parametric"
+hold = 4.0
+duration = 320.0
+load_range = [0.0, 1.0]
+level_dwell = 60.0
+ramp_rate = 0.01
+load_table = [0.0, 1.0]
+y_table = [0.12, 0.18]
+flow_table = [0.9, 1.1]
+sigma_y = 0.005
+theta_y = 60.0
+sigma_f = 0.02
+theta_f = 60.0
+rho = 0.5
+y_range = [0.05, 0.25]
+flow_range = [0.7, 1.3]
+
+# The excitation policy of plan Sec. 2.11 (B2, question 16 (a)): K in s per unit purity,
+# amplitudes in s and Pa, dwell in cycles. K is small enough that the baseline stays
+# inside the t_ads bounds from the low purities of the first cycles from the initial bed.
+[excitation]
+feedback = true
+K = 2.0
+band = 0.01
+Pu_target = 0.9
+shares = [0.5, 0.25, 0.25]
+amplitude_t_ads = [1.0, 2.0]
+amplitude_P_I = [1000.0, 2000.0]
+dwell = [1, 2]
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The mismatch as explicit factors on the stated inputs (W0).
+[departures]
+isotherm.b_0.CO2 = 1.1
+isotherm.q_sd.CO2 = 0.9
