@@ -10,6 +10,7 @@ CLAUDE.local.md
 # Local working notes
 docs/setup-todo.md
 docs/investigations/
+docs/plans/local/
 
 # Julia (Manifest.toml is committed on purpose: it pins the environment)
 *.jl.cov
