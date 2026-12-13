@@ -80,7 +80,7 @@ export bed_inventory, mean_temperatures, balance_residual, balance_bound
 # Refinement analysis of X1 (W7).
 export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error
 export extrapolated_relative_error, gci_fine, discretisation_error, classify_sequence, near_noise_floor
-export step_measure, step_measure_bounds, two_variable_error, pair_error, numerical_error_bar
+export step_measure, step_measure_bounds, two_variable_error, pair_error, measured_pair_error, numerical_error_bar
 export iteration_error, iteration_error_small, one_third_check
 
 end
