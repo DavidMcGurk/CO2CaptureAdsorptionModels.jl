@@ -68,13 +68,14 @@ end
     inventory_beta_checks(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> Nothing
 
 The beta assertions on one cycle (`inventory_beta_forms`): the stream and inventory forms
-differ by r_CO2 / n_fed (INV-5), so by at most B_k / n_fed (INV-6). B_k alone, as the
-approved test list states it: the rounding term B_fp (1e-12 mol) is left out.
+differ by r_CO2 / n_fed (INV-5) when no device carries flow outside its own steps, so by
+at most B_k / n_fed (INV-6). B_k alone, as the approved test list states it: the rounding
+term B_fp (1e-12 mol) is left out.
 """
 function inventory_beta_checks(
         model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
     )
-    @testset "beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
+    @testset "β2: beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
         forms = inventory_beta_forms(model, records, start, stop)
         @test forms.bound > 0
         @test abs(forms.stream - forms.inventory) <= forms.bound

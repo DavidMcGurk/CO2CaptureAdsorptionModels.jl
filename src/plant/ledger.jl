@@ -238,15 +238,20 @@ stream totals of the formal statement's end-of-cycle function h_cyc:
   Haghpanah-layer functions `purity` and `recovery`, Eqs. (60), (61);
 - `beta`: the bed's CO2 change per CO2 fed (1), the MPC-layer output l = beta, from the
   CO2 stream totals as the formal statement (Prediction model) defines it:
-  beta = Delta N_bed / n_fed = (n_fed - n_evac - n_raff - n_bd) / n_fed. Not a Haghpanah
-  equation (plan question 27); its inventory form differs from it by r_CO2 / n_fed
-  (plant-interface derivation, INV-5);
+  beta = (n_fed - n_evac - n_raff - n_bd) / n_fed, each the CO2 amount. Not a Haghpanah
+  equation. This departs from the plant-interface derivation's answer (a) to its
+  question 1 (2026-12-10), which saves the inventory form Delta N_bed,CO2 / n_fed
+  (INV-1, INV-4); the stream form was decided on 2026-12-13 (plan question 27). By INV-5,
+  beta - Delta N_bed,CO2 / n_fed = (r_CO2 - O) / n_fed, where O is the signed CO2 of the
+  device-step pairs the stream totals leave out (feed in bd and evac; product in press
+  and evac; extract in press, ads and bd); this is r_CO2 / n_fed if every such pair is
+  zero, as for devices closed by Mocca's `Closed()` law;
 - `E_press`, `E_ads`, `E_bd`, `E_evac`, `E_total`: J; `E_T`: J kg⁻¹, Eq. (70);
 - `t_cycle`: the realised cycle time, the sum of the step durations, s;
 - `productivity`: mol m⁻³ s⁻¹, Eq. (71) on the bed volume (M5 (a)) and the realised
   `t_cycle`.
 Errors are those of `purity`, `recovery`, `E_T` and `productivity`.
-Ref: [haghpanah2013, Eqs. (60), (61), (70), (71); E3, M4, M5 (a), U9]; beta: formal statement, Prediction model (plan question 27)
+Ref: [haghpanah2013, Eqs. (60), (61), (70), (71); E3, M4, M5 (a), U9]; [formal statement, Prediction model; plan question 27]; [plant-interface derivation, INV-4, INV-5]
 """
 function cycle_outcome(ledger::Ledger, p::Haghpanah2013Parameters)
     c, e = p.column, p.energy

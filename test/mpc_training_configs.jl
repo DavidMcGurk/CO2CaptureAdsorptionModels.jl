@@ -539,6 +539,9 @@ end
         # At the lean edge: a training range overlapping the band 0.08 < y_feed < 0.12 from above.
         entering_lean = td1_write_design(d -> td8_lean_edge!(d)["classes"]["training"]["y_range"] = [0.11, 0.22])
         @test (text = td1_refusal(entering_lean); text !== nothing && occursin("[classes.training]", text) && occursin("held_out", text))
+        # An inverted held-out band: the open interval lo < y_feed < hi is empty.
+        inverted = td1_write_design(d -> d["held_out"]["y_feed"] = [0.13, 0.12])
+        @test (text = td1_refusal(inverted); text !== nothing && occursin("[held_out] y_feed", text) && occursin("lo < hi", text))
         # A class load range whose relation plus margin_sigmas σ leaves the class range.
         narrow = td1_write_design(d -> d["classes"]["training"]["load_range"] = [0.0, 0.9])
         @test (text = td1_refusal(narrow); text !== nothing && occursin("margin_sigmas", text))

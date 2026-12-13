@@ -103,7 +103,7 @@ wall = true
 sampling_interval = 1.0
 
 # PROVISIONAL feed family parameters (Sec. 2.11, question 17 (a)): no disturbance design
-# exists yet (question 20, Tue 15 Dec). The feed CO2 range is 0.12-0.15 (question 29: coal
+# exists yet (question 20). The feed CO2 range is 0.12-0.15 (question 29: coal
 # flue gas, IPCC 2005 special report, Table 2.1; Husebye et al. 2012, Table 1). y_feed
 # rises linearly with the load from 0.125 at load 0 to 0.145 at load 1 (the direction:
 # CO2 rises with load, Roeder and Kather 2014; the two values are provisional), and the
