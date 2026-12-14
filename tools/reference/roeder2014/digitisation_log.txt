@@ -1,0 +1,33 @@
+PDF: Roeder and Kather (2013) Paper.pdf, SHA-256 f9163e6ebc648b45abe607227c4f38a987dfadf7d7a0969a265a85d94c37896d
+Figure 3: vector graphics, 3016 painted paths on the page; frame lines at y = 274.429 and 387.155 pt, x = 281.655 and 435.096 pt
+   tick labels next to the major tick marks: load ['40', '50', '60', '70', '80', '90', '100'], left ['9', '10', '11', '12', '13', '14'], right ['200', '300', '400', '500', '600', '700']
+   load axis: labelled tick spacings [21.926, 21.926, 21.924, 21.893, 21.925, 21.926] pt (range 0.033 pt)
+   left axis: labelled tick spacings [22.532, 22.565, 22.532, 22.565, 22.532] pt (range 0.033 pt)
+   right axis: labelled tick spacings [22.532, 22.565, 22.532, 22.565, 22.532] pt (range 0.033 pt)
+   drawing grid step: 0.033 pt (largest range of the labelled tick spacings)
+   calibration: load 0.456204 %/pt, CO2 0.0443553 vol%/pt, flow 4.43553 (kg/s)/pt
+   check, largest distance from the calibration (pt): load major 0.016, load minor 0.014, left major 0.013, left minor 0.016, right major 0.013, right minor 0.016, vertical gridlines 0.015, horizontal gridlines 0.031; minor ticks 8 load, 5 left, 5 right; gridlines 7 vertical, 4 horizontal
+   tolerance fixed before any comparison: 2 grid steps = 0.066 pt = 0.0029 vol% (CO2) and 0.293 kg/s (flow)
+   CO2 content: 7 markers, sizes 2.344-2.345 pt wide, 2.342-2.343 pt high; its 6 connecting segments, extended, pass within 0.035 pt of the marker centres they join
+      load  40.0 %: centre x 292.599 pt (-0.015 pt from the tick, calibrated load 39.993 %), y 303.8065 pt -> 10.3030 vol%
+      load  50.0 %: centre x 314.523 pt (-0.011 pt from the tick, calibrated load 49.995 %), y 324.8215 pt -> 11.2352 vol%
+      load  60.0 %: centre x 336.449 pt (-0.005 pt from the tick, calibrated load 59.997 %), y 343.9225 pt -> 12.0824 vol%
+      load  70.0 %: centre x 358.373 pt (-0.001 pt from the tick, calibrated load 70.000 %), y 357.2495 pt -> 12.6735 vol%
+      load  80.0 %: centre x 380.264 pt (-0.029 pt from the tick, calibrated load 79.987 %), y 365.5635 pt -> 13.0423 vol%
+      load  90.0 %: centre x 402.190 pt (-0.024 pt from the tick, calibrated load 89.989 %), y 373.2500 pt -> 13.3832 vol%
+      load 100.0 %: centre x 424.115 pt (-0.019 pt from the tick, calibrated load 99.991 %), y 380.6730 pt -> 13.7125 vol%
+   flue gas mass flow: 7 markers, sizes 2.543-2.544 pt wide, 2.968-2.970 pt high; its 6 connecting segments, extended, pass within 0.025 pt of the marker centres they join
+      load  40.0 %: centre x 292.598 pt (-0.016 pt from the tick, calibrated load 39.993 %), y 296.6310 pt -> 298.4777 kg/s
+      load  50.0 %: centre x 314.524 pt (-0.010 pt from the tick, calibrated load 49.995 %), y 306.6605 pt -> 342.9639 kg/s
+      load  60.0 %: centre x 336.448 pt (-0.006 pt from the tick, calibrated load 59.997 %), y 315.7655 pt -> 383.3494 kg/s
+      load  70.0 %: centre x 358.373 pt (-0.002 pt from the tick, calibrated load 69.999 %), y 325.5965 pt -> 426.9552 kg/s
+      load  80.0 %: centre x 380.265 pt (-0.029 pt from the tick, calibrated load 79.987 %), y 336.2850 pt -> 474.3644 kg/s
+      load  90.0 %: centre x 402.190 pt (-0.024 pt from the tick, calibrated load 89.989 %), y 346.6770 pt -> 520.4585 kg/s
+      load 100.0 %: centre x 424.115 pt (-0.019 pt from the tick, calibrated load 99.992 %), y 356.6400 pt -> 564.6497 kg/s
+Checks against the values printed on p. 211 (not readings):
+   CO2 content at 100 % load: read 13.7125 +/- 0.0029 vol%, V1 prints 13.6 vol%; difference +0.1125 vol% (+38.4 tolerances); half the last printed digit is 0.05 vol%
+   CO2 content at 40 % load: read 10.3030 +/- 0.0029 vol%, V2 prints 10.3 vol%; difference +0.0030 vol% (+1.0 tolerances); half the last printed digit is 0.05 vol%
+   flue-gas mass flow at 100 % load: read 564.650 +/- 0.293 kg/s, V4 prints 564.7 kg/s; difference -0.050 kg/s (-0.2 tolerances); half the last printed digit is 0.05 kg/s
+   flue-gas mass flow at 40 % load: read 298.478 +/- 0.293 kg/s; V5 x V4 = 52.9 % of 564.7 kg/s = 298.726 kg/s; difference -0.249 kg/s (-0.8 tolerances); half the last printed digit of V5 is 0.282 kg/s
+   ratio of the read flows, 40 % to 100 % load: 52.861 %; V5 prints 52.9 %
+10 readings; no marker covered (vector paths are read whole)
