@@ -179,10 +179,19 @@ end
     @test count(line -> startswith(line, "#SBATCH --mem"), lines) == 1
     @test "export JULIA_CPU_TARGET=cascadelake" in lines
     @test "export RESULTS_ROOT=$(Base.shell_escape(root))" in lines
-    member_line = Base.shell_escape(
-        julia, "--startup-file=no", "--project=$repository", joinpath(repository, "experiments", "array_member.jl"), path,
+
+    # TD12 (d): the member runs with -C cascadelake, which its children inherit (TD12 (f),
+    # (g)); JULIA_CPU_TARGET alone would leave them at -C native.
+    exec_line = "exec " * Base.shell_escape(
+        julia, "-C", "cascadelake", "--startup-file=no", "--project=$repository",
+        joinpath(repository, "experiments", "array_member.jl"), path,
     ) * " \"\$SLURM_ARRAY_TASK_ID\""
-    @test count(line -> endswith(line, member_line), lines) == 1
+    @test count(==(exec_line), lines) == 1
+    # TD12 (e): LD_LIBRARY_PATH unset once, before exec, so that Julia loads its bundled
+    # libraries and not the copies of UCL's modules.
+    @test count(==("unset LD_LIBRARY_PATH"), lines) == 1
+    unset_index, exec_index = findfirst(==("unset LD_LIBRARY_PATH"), lines), findfirst(==(exec_line), lines)
+    @test unset_index !== nothing && exec_index !== nothing && unset_index < exec_index
 
     # D-HH:MM:SS for a walltime over one day: 90061 s = 1 d 1 h 1 min 1 s; 3 days exactly.
     @test "#SBATCH --time=1-01:01:01" in split(script(manifest_file(sandbox, repository, GENERATED_MEMBERS; job = merge(TEST_JOB, Dict("walltime_s" => 90061)))), '\n')
@@ -200,6 +209,18 @@ end
         message = refusal(() -> script(manifest_file(sandbox, repository, members; job)))
         @test message !== nothing && all(name -> occursin(name, message), named)
     end
+end
+
+@testset "TD12 (f): a Julia child keeps an explicit -C, and JULIA_CPU_TARGET alone leaves -C native [Base.julia_cmd of Julia $VERSION; MPC plan Sec. 2.13]" begin
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    probe = "print(join(Base.julia_cmd().exec, '\\n'))"
+    child_exec(command::Cmd) = split(readchomp(command), '\n')
+    target(exec::AbstractVector{<:AbstractString}) = exec[findfirst(==("-C"), exec) + 1]
+    # The host's own LLVM CPU name, valid for -C on any machine the tests run on.
+    explicit = child_exec(addenv(`$julia -C $(Sys.CPU_NAME) --startup-file=no -e $probe`, "JULIA_CPU_TARGET" => nothing))
+    @test count(==("-C"), explicit) == 1 && target(explicit) == Sys.CPU_NAME
+    from_environment = child_exec(addenv(`$julia --startup-file=no -e $probe`, "JULIA_CPU_TARGET" => Sys.CPU_NAME))
+    @test count(==("-C"), from_environment) == 1 && target(from_environment) == "native"
 end
 
 @testset "TD12 (c): start_run records SLURM_ARRAY_JOB_ID and SLURM_ARRAY_TASK_ID when set, neither when not [MPC plan Sec. 2.13]" begin

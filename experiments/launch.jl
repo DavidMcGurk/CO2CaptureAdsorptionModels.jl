@@ -240,10 +240,21 @@ function batch_problems(commit::AbstractString, records::AbstractDict)
 end
 
 """
+    child_julia_cmd(base::Cmd = Base.julia_cmd()) -> Cmd
+
+The Julia command for a child process: `base`, which by default carries this process's
+`-C` CPU target and package-image flags, with `--startup-file=no` added unless `base`
+already has it.
+"""
+function child_julia_cmd(base::Cmd = Base.julia_cmd())
+    return "--startup-file=no" in base.exec ? base : `$base --startup-file=no`
+end
+
+"""
     member_command(member::NamedTuple, repository::AbstractString, root::AbstractString, batch::AbstractString) -> Cmd
 
-The command that runs batch `member`: `Base.julia_cmd()` (so the child uses this
-process's package-image flags) with `--startup-file=no`, `--project=<repository>` and
+The command that runs batch `member`: `child_julia_cmd()` (so the child uses this
+process's CPU target and package-image flags, without a startup file) with `--project=<repository>` and
 `--threads=<julia_threads>`, then the member's script and config; its environment adds
 `OPENBLAS_NUM_THREADS = blas_threads`, `GIT_OPTIONAL_LOCKS = 0` (so that concurrent
 `git status` calls take no index lock), `CCAM_RUN_LABEL`, `CCAM_BATCH = batch` and
@@ -252,7 +263,7 @@ process's package-image flags) with `--startup-file=no`, `--project=<repository>
 function member_command(
         member::NamedTuple, repository::AbstractString, root::AbstractString, batch::AbstractString,
     )
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$repository --threads=$(member.julia_threads) $(member.script) $(member.config)`
+    command = `$(child_julia_cmd()) --project=$repository --threads=$(member.julia_threads) $(member.script) $(member.config)`
     return addenv(command, member_environment(member, root, batch)...)
 end
 
@@ -435,7 +446,7 @@ and the wall time (s). Throws if it fails, or if afterwards the tree is not clea
 function prepare_repository(run::Run, repository::AbstractString)
     manifest = manifest_sha256(repository)
     code = "using Pkg; Pkg.instantiate(; workspace = true); Pkg.precompile(; workspace = true)"
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$repository -e $code`
+    command = `$(child_julia_cmd()) --project=$repository -e $code`
     stdout_log, stderr_log = "prepare.stdout.log", "prepare.stderr.log"
     started = time()
     process = Base.run(pipeline(ignorestatus(command); stdout = new_log(run, stdout_log), stderr = new_log(run, stderr_log)))

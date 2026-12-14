@@ -344,3 +344,22 @@ exit(0)
         @test message !== nothing && occursin("member_timeout", message)
     end
 end
+
+@testset "TD12 (g): child_julia_cmd keeps the parent's -C and gives --startup-file=no once; member_command uses it [MPC plan Sec. 2.13]" begin
+    sandbox = launcher_sandbox()
+    child = sandbox_global(sandbox, :child_julia_cmd)
+    @testset "parent $case" for (case, base) in (
+            "with --startup-file=no" => `julia -C some-target -Jsys.so -g1 --startup-file=no`,
+            "without --startup-file=no" => `julia -C some-target -Jsys.so -g1`,
+        )
+        exec = Base.invokelatest(child, base).exec
+        @test exec[1:3] == ["julia", "-C", "some-target"]
+        @test count(==("--startup-file=no"), exec) == 1
+        @test count(==("-C"), exec) == 1
+    end
+
+    member = (; label = "stub_a-r1", script = "stub.jl", config = "stub_a.toml", julia_threads = 1, blas_threads = 1)
+    command = Base.invokelatest(sandbox_global(sandbox, :member_command), member, mktempdir(), mktempdir(), "batch")
+    @test command.exec[2:3] == ["-C", unsafe_string(Base.JLOptions().cpu_target)]
+    @test count(==("--startup-file=no"), command.exec) == 1
+end
