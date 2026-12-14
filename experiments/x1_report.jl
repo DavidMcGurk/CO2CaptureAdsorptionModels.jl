@@ -1957,7 +1957,7 @@ function css_distance_rows(settings::NamedTuple, runs::AbstractDict, ordered::Ab
     for run in ordered, row in settings.map
         d = css_distance(settings, runs, values, run, row)
         d === nothing && continue
-        note = d.δ_iter === nothing ? "a ratio is undefined or 1: no estimate (celik2008 A1-A3)" : ""
+        note = d.δ_iter === nothing ? "a ratio is undefined or lambda_ave is 1: no estimate (celik2008 A1-A3)" : ""
         push!(rows, Any[run.id, row.id, d.cycle, d.window, join_list(d.λ), d.λ_ave, d.ε_iter, d.δ_iter, d.twin, d.route, note])
     end
     return rows
