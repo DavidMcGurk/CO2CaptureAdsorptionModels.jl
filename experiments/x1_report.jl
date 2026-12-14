@@ -1935,15 +1935,8 @@ function css_distance(settings::NamedTuple, runs::AbstractDict, values::Abstract
         push!(φ, v)
     end
     estimate = iteration_error(φ; window)
-    twin = findfirst(pair -> pair.plain == run.id, settings.pairs)
-    twin_id, route = nothing, nothing
-    if twin !== nothing
-        newton = runs[settings.pairs[twin].newton]
-        twin_id = newton.id
-        v = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
-        route = difference(v, last(φ))
-    end
-    return (; estimate..., cycle = run.last_cycle, window, twin = twin_id, route)
+    t = twin_route_difference(settings, runs, values, run, row)
+    return (; estimate..., cycle = run.last_cycle, window, twin = t === nothing ? nothing : t.twin, route = t === nothing ? nothing : t.route)
 end
 
 """
@@ -1964,6 +1957,24 @@ function css_distance_rows(settings::NamedTuple, runs::AbstractDict, ordered::Ab
 end
 
 """
+    twin_route_difference(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple) -> Union{Nothing, NamedTuple}
+
+The route difference of the plain `run` for map `row`: its Newton twin's (`[[newton_plain]]`)
+value minus the plain run's value at its last cycle, for any row the two runs read
+(performance or profile), in the row's unit, with `twin`, the twin's run id; `route` is
+`nothing` where either value is missing. `nothing` where the run has no twin (W8b P2 (b),
+question 4; D017).
+"""
+function twin_route_difference(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple)
+    twin = findfirst(pair -> pair.plain == run.id, settings.pairs)
+    twin === nothing && return nothing
+    newton = runs[settings.pairs[twin].newton]
+    v = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
+    last_value = haskey(values[run.id], row.id) ? value_of(run_values(run, NamedTuple[row]; cycle = run.last_cycle), row.id) : nothing
+    return (; twin = newton.id, route = difference(v, last_value))
+end
+
+"""
     plain_css_error(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple) -> NamedTuple
 
 The distance of a plain run from its cyclic steady state for map `row`, as it enters the
@@ -1973,16 +1984,12 @@ exists (a profile row without a twin), or where the twin was read at a converged
 cycle (P1), with `missing_name`, the name the bar gives the missing part.
 """
 function plain_css_error(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, run::NamedTuple, row::NamedTuple)
-    twin = findfirst(pair -> pair.plain == run.id, settings.pairs)
-    if twin !== nothing
-        newton = runs[settings.pairs[twin].newton]
+    t = twin_route_difference(settings, runs, values, run, row)
+    if t !== nothing
         # P1: a twin read at a converged fallback cycle is not at the steady state (D010).
-        at_fallback(newton) &&
-            return (; value = nothing, source = "twin $(newton.id) read at a fallback cycle", missing_name = "css (twin at fallback cycle)")
-        v = haskey(values[newton.id], row.id) ? usable(values[newton.id][row.id]) : nothing
-        last_value = haskey(values[run.id], row.id) ? value_of(run_values(run, NamedTuple[row]; cycle = run.last_cycle), row.id) : nothing
-        d = difference(v, last_value)
-        d === nothing || return (; value = abs(d), source = "route difference to $(newton.id)", missing_name = "css")
+        at_fallback(runs[t.twin]) &&
+            return (; value = nothing, source = "twin $(t.twin) read at a fallback cycle", missing_name = "css (twin at fallback cycle)")
+        t.route === nothing || return (; value = abs(t.route), source = "route difference to $(t.twin)", missing_name = "css")
     end
     d = css_distance(settings, runs, values, run, row)
     (d === nothing || d.δ_iter === nothing) && return (; value = nothing, source = "not measured: lower bound only (no twin, no per-cycle values)", missing_name = "css")
@@ -2072,8 +2079,8 @@ const CORNER_TAU_NOTE = "corner residual at the τ of the time sequence's run on
     fallback_part(run::Union{Nothing, NamedTuple}) -> Vector{Pair{String, Any}}
 
 The bar part a Newton level read at a converged fallback cycle lacks (D010,
-`FALLBACK_NOTE`): its distance from the cyclic steady state is not measured, so under the
-P1 placeholder it is named `css (fallback cycle)`; empty for any other run.
+`FALLBACK_NOTE`): its distance from the cyclic steady state is not measured, so under
+P1 (decided 2026-12-11) it is named `css (fallback cycle)`; empty for any other run.
 """
 fallback_part(run::Union{Nothing, NamedTuple}) =
     (run !== nothing && at_fallback(run)) ? Pair{String, Any}["css (fallback cycle)" => nothing] : Pair{String, Any}[]
@@ -2134,8 +2141,7 @@ The bar of a target row: `numerical_error_bar` of the space and time errors `es`
 at the pair and the iterative error, the sum of the measured `parts` (`name => value`,
 value `nothing` where not measured, each a magnitude). `bar` is the sum over the measured
 parts and `missing_parts` the names of the others: with any missing, `bar` is a lower
-bound and the row is incomplete (placeholder for F1/F3 until the user decides how
-unmeasured parts enter, plan Sec. 3 "Open for decision"). `nothing` without `et`.
+bound and the row is incomplete (P1, decided 2026-12-11). `nothing` without `et`.
 
 Ref: [eca2019, Eq. (4); Sec. 5.12; U4]
 """
@@ -2228,7 +2234,7 @@ The rows of `targets.csv` and of `corners.csv` (W8b questions 1-4; X1 plan Secs.
   the row incomplete, item 28), no space error, the solver part and, at a plain run, its distance to the
   cyclic steady state (F4);
 - a part that was not measured leaves the bar a lower bound, named in `missing_parts`,
-  `within_atol_over_3 = "incomplete"`, and out of the one-third check (placeholder);
+  `within_atol_over_3 = "incomplete"`, and out of the one-third check (P1);
 - then each corner against the combination whose shared run is its finest run, or with
   a note when no combination has it (with a fine time set, by the time error measured at
   its `max_dt`, item 29); a different Newton `tol` is noted.
@@ -2345,7 +2351,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
                     is_corner = x.run !== nothing && any(corner -> corner.run == x.run.id, settings.corners)
                     residual = (is_corner && x.e !== nothing && corner_value !== nothing) ? corner_value - (two.φ_o + x.e.e_d) : nothing
                     note = join_notes(
-                        x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (placeholder, open for decision)",
+                        x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (P1)",
                         (is_corner && levels.fine === nothing) ? CORNER_TAU_NOTE : "", cut_note,
                     )
                     push!(
@@ -2433,7 +2439,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
             third = smallest_complete(labels, [x.bar for x in entries], order, row.atol)
             name = source === nothing ? "" : source.sequence.name
             for x in entries
-                note = join_notes(x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (placeholder, open for decision)")
+                note = join_notes(x.note, isempty(x.bar.missing_parts) ? "" : "lower bound: $(x.bar.missing_parts) not measured (P1)")
                 push!(
                     rows, Any[
                         name, route, row.id, row.unit, row.class, row.atol, row.ncells, x.max_dt, x.run === nothing ? nothing : x.run.id,
@@ -2527,12 +2533,13 @@ function iterative_error_rows(settings::NamedTuple, runs::AbstractDict, values::
         finest = first(r.used)
         if finest.script == "cycle"
             d = css_distance(settings, runs, values, finest, by_id[id])
+            t = twin_route_difference(settings, runs, values, finest, by_id[id])
             twin_decides = false
-            if d !== nothing && d.route !== nothing
-                twin_decides = !at_fallback(runs[d.twin])
-                note = twin_decides ? "route difference to $(d.twin) (W8b P2 (b): the verdict where a Newton twin exists)" :
-                    "twin $(d.twin) read at a fallback cycle: no verdict"
-                push!(parts, ("css_route_difference", abs(d.route), twin_decides, note))
+            if t !== nothing && t.route !== nothing
+                twin_decides = !at_fallback(runs[t.twin])
+                note = twin_decides ? "route difference to $(t.twin) (W8b P2 (b): the verdict where a Newton twin exists)" :
+                    "twin $(t.twin) read at a fallback cycle: no verdict"
+                push!(parts, ("css_route_difference", abs(t.route), twin_decides, note))
             end
             δ = (d === nothing || d.δ_iter === nothing) ? nothing : d.δ_iter
             note = δ === nothing ? "no per-cycle estimate (celik2008 A1-A3)" : "celik2008 Eq. (A3) at cycle $(d.cycle)"
