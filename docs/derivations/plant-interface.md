@@ -13,7 +13,7 @@ M = `~/.julia/packages/Mocca/9V8b5/src`, J = `~/.julia/packages/Jutul/1svOo/src`
 | X2a derivation (`docs/derivations/haghpanah2013-x2a-inventory-balance.md`, verified 2026-12-03), Sec. 4.1: $`\mathrm dI_i/\mathrm dt = N_i(0) - N_i(L)`$ with $`I_i = A L \int_0^1 [\varepsilon\, y_i P/(RT) + (1-\varepsilon)\, q_i]\,\mathrm dZ`$, from [haghpanah2013, Eq. (A.2)], Assumptions 2, 6, 8 and Eq. (42) | The continuous quantity that INV-1 discretises |
 | E1 (a): $`q_i`$ per unit particle volume | The factor $`(1-\varepsilon)`$ on the adsorbed term |
 | Table 3: $`\varepsilon`$, $`L`$, $`r_{in}`$ | Cell volumes |
-| [haghpanah2013, Eqs. (62)–(64); E3, E4 (b), M3] | Amounts through the open bed ends. The model-equations document, a draft on another branch, labels the same sum (ME27); the label is a cross-reference only |
+| [haghpanah2013, Eqs. (62)–(64); E3, E4 (b), M3] | Amounts through the open bed ends |
 | [haghpanah2013, Eq. (61)] | The amount fed, $`n_{fed}`$ (denominator of the recovery) |
 | D004 | Backward Euler in time; restarts between calls |
 | D005 | Mocca's gas constant $`R_M`$ in its gas concentration |
