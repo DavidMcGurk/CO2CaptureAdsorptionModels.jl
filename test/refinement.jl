@@ -371,7 +371,7 @@ end
     @test ForwardDiff.derivative(x -> measured_pair_error(made, 4.0, x).e_d, -0.05) ≈ 1.0 rtol = 1.0e-14
 end
 
-@testset "EB32: geometric per-cycle values give λ = ρ and δ_iter as printed, positive; a ratio above 2 is capped before averaging [celik2008, Eqs. (A1)-(A3), U5 (b), U6 (a), U7 (a)]" begin
+@testset "EB32: geometric per-cycle values give λ = ρ and δ_iter = |Δ|/|λ_ave - 1|, positive; a ratio above 2 is capped before averaging [celik2008, Eqs. (A1)-(A3), U5 (b), U6 (a), U7 (b)]" begin
     for ρ in (0.5, 0.95)
         # 15 cycles: the last change, 0.3 ρ^14 (≥ 1.8e-5 at ρ = 0.5), stays far above round-off of φ ≈ 2.
         # rtol 1e-9: each change carries a relative round-off of about 4e-16 / 1.8e-5 ≈ 2e-11.
@@ -381,7 +381,7 @@ end
         @test result.λ_ave ≈ ρ rtol = 1.0e-9
         Δ = φ[end] - φ[end - 1]
         @test result.ε_iter ≈ Δ / (ρ - 1) rtol = 1.0e-9
-        @test result.δ_iter ≈ abs(Δ / (ρ - 1)) / abs(ρ - 1) rtol = 1.0e-9
+        @test result.δ_iter ≈ abs(Δ) / abs(ρ - 1) rtol = 1.0e-9
         @test result.δ_iter > 0
     end
     # Changes 1, 1, 1, 3, 1, 0.5: ratios 1, 1, 3, 1/3, 0.5; the 3 is capped at 2 before
@@ -390,9 +390,12 @@ end
     result = iteration_error(φ; window = 5)
     @test result.λ ≈ [1.0, 1.0, 3.0, 1 / 3, 0.5] rtol = RT
     @test result.λ_ave ≈ (1.0 + 1.0 + 2.0 + 1 / 3 + 0.5) / 5 rtol = RT
-    # A last ratio of exactly 1 (no contraction) leaves the estimate undefined, not infinite.
+    # Eq. (A3) divides by λ_ave, not by the last ratio 0.5, which would give 1.
+    @test result.δ_iter ≈ 0.5 / abs((1.0 + 1.0 + 2.0 + 1 / 3 + 0.5) / 5 - 1) rtol = RT
+    # A last ratio of exactly 1 leaves Eq. (A1) undefined, not infinite; Eq. (A3) needs only λ_ave = 0.6.
     stalled = iteration_error(cumsum([0.0, 1.0, 0.5, 0.25, 0.125, 0.0625, 0.0625]); window = 5)
-    @test stalled.ε_iter === nothing && stalled.δ_iter === nothing
+    @test stalled.ε_iter === nothing
+    @test stalled.δ_iter ≈ 0.0625 / 0.4 rtol = RT
 end
 
 @testset "EB35: the iteration error passes when at most a tenth of the extrapolated relative error [celik2008, Sec. 8.1, U3]" begin

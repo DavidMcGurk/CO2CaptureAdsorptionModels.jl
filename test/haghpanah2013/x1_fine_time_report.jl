@@ -304,7 +304,7 @@ end
         end
         # A fine plain level with no twin: |δ_iter| at its last cycle (as EB24's (40, 1 s)).
         y = target("C_plain", "v5-purity", 80, 0.5)
-        @test y["run"] == "pf80_05" && close(y["e_it_css"], EB24_RHO^5 / (1 - EB24_RHO)) && occursin("estimate", y["e_it_css_source"])
+        @test y["run"] == "pf80_05" && close(y["e_it_css"], EB24_RHO^5) && occursin("estimate", y["e_it_css_source"])
 
         # Without time_fine: CTo's own capped limit and Eq. (4) with p_t = 1 off its levels.
         old = eb24_rows(tables["targets.csv"], "combined" => "C_old", "id" => "v5-purity")
@@ -404,7 +404,7 @@ end
         # Plain: complete only at pairs with a run; the CSS part the route difference at (80, 1 s), else |δ_iter|.
         noise_p = abs(value("pn80_tight", 6, "purity") - value("pn80", 6, "purity"))
         route_difference = abs(value("nn80", 0, "purity") - value("pn80", 6, "purity"))
-        delta = EB24_RHO^5 / (1 - EB24_RHO)
+        delta = EB24_RHO^5
         with_run = [(20, 1.0), (40, 1.0), [(80, dt) for dt in steps]...]
         plain_bars = [
             (; n, dt, bar = EB24_A * eb24_h(n) + e_time(τ(80, dt)) + noise_p + ((n, dt) == (80, 1.0) ? route_difference : delta))
@@ -519,7 +519,7 @@ end
         end
         d001 = css_reached(by_id["tp80"].errors)
         offset = abs(value("tp80", d001, "recovery") - value("tn80", 0, "recovery"))
-        delta_t = EB24_RHO^7 / (1 - EB24_RHO)
+        delta_t = EB24_RHO^7
         newton_bar = EB24_A * eb24_h(80) + e_time6(τ6(1.0)) + noise_t
         @test close(target("C_t6", id, 80, 1.0; route = "newton")["bar"], newton_bar)
         w = target("C_t6", id, 80, 1.0; route = "plain")

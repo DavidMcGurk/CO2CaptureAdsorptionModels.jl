@@ -358,7 +358,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
         @test length(eb24_rows(tables["targets.csv"], "combined" => "C_plain", "id" => "v5-purity")) == 9
         noise = abs(value("pn80_tight", 6) - value("pn80", 6))
         route_difference = abs(last_value("nn80") - last_value("pn80"))      # 0.5 + rho^6
-        delta = EB24_RHO^5 / (1 - EB24_RHO)                                 # celik2008 (A1)-(A3), as printed
+        delta = EB24_RHO^5                                                  # celik2008 (A1)-(A3) with U7 (b): |Δ|/|λ_ave - 1|
         # A pair with a run and a Newton twin: the route difference as its CSS distance.
         x = target("C_plain", "v5-purity", 80, 1.0)
         @test (x["route"], x["run"], x["outside_fine_triples"]) == ("plain", "pn80", "false")
@@ -382,7 +382,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
         # The D001 entry on the Newton combination: the bar adds the D001 offset and |δ_iter| of the plain twin.
         d001 = css_reached(by_id["tp80"].errors)
         offset = abs(value("tp80", d001) - value("tn80", 0))
-        delta_t = EB24_RHO^7 / (1 - EB24_RHO)
+        delta_t = EB24_RHO^7
         noise_t = abs(value("tn80_tight", 0) - value("tn80", 0))
         τ1_t = eb24_tau(80, 1.0; table6 = true)
         # W8b question 3: a newton row (solver part only) and a plain row (+ D001 offset + |δ_iter|).
@@ -472,7 +472,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
     @testset "css_distance.csv and iterative_error_check.csv" begin
         d = only(eb24_rows(tables["css_distance.csv"], "run" => "pn40", "id" => "v5-purity"))
         @test eb24_list(d["lambda"]) ≈ fill(EB24_RHO, 3) rtol = 1.0e-9
-        @test close(d["delta_iter"], EB24_RHO^5 / (1 - EB24_RHO))
+        @test close(d["delta_iter"], EB24_RHO^5)
         twin = only(eb24_rows(tables["css_distance.csv"], "run" => "pn80", "id" => "v5-purity"))
         @test twin["newton_twin"] == "nn80"
         @test close(twin["route_difference"], last_value("nn80") - last_value("pn80"))
@@ -486,7 +486,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
             @test row["passes"] == expected
         end
         @test occursin("route difference decides", only(r for r in checks if r["part"] == "css_delta_iter")["note"])
-        @test close(only(r for r in checks if r["part"] == "css_delta_iter")["delta"], EB24_RHO^5 / (1 - EB24_RHO))
+        @test close(only(r for r in checks if r["part"] == "css_delta_iter")["delta"], EB24_RHO^5)
         # A missing solver floor (SP: its set's step patterns differ) gives no delta and no verdict.
         sp = only(eb24_rows(tables["iterative_error_check.csv"], "sequence" => "SP", "id" => "v5-purity", "part" => "solver"))
         @test sp["delta"] == "" && sp["passes"] == "" && occursin("step patterns", sp["note"])

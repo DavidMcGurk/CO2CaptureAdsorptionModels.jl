@@ -387,29 +387,30 @@ Ref: [eca2019, Sec. 5.12; U4]
 numerical_error_bar(e_x::Real, e_t::Real, e_it::Real) = abs(e_x) + abs(e_t) + abs(e_it)
 
 """
-    iteration_error(φ::AbstractVector{<:Real}; window::Integer) -> NamedTuple
+    iteration_error(φ_iter::AbstractVector{<:Real}; window::Integer) -> NamedTuple
 
 The distance of a plain-cycle run from its cyclic steady state, from the per-cycle values
-φ of one observable (cycle order, the last the cycle read, n + 1): `λ`, the ratios
+φ_iter of one observable (cycle order, the last the cycle read, n + 1): `λ`, the ratios
 |φ^{j} - φ^{j-1}| / |φ^{j-1} - φ^{j-2}| of the last `window` cycles (Eq. (A2), A4 (b),
 A5 (a), reported uncapped); `λ_ave`, their mean with each capped at 2 (U5 (b));
 `ε_iter = (φ^{n+1} - φ^n)/(λ_n - 1)` with λ_n the last ratio (Eq. (A1)); and
-`δ_iter = |ε_iter| / |λ_ave - 1|` (Eq. (A3) as printed, U7 (a); its magnitude, U6 (a)).
-`ε_iter` and `δ_iter` are `nothing` where a ratio needed is undefined (a zero change) or
-equal to 1. Values in the unit of φ.
+`δ_iter = |φ^{n+1} - φ^n| / |λ_ave - 1|` (Eq. (A3) with the norm of the change as its
+numerator, U7 (b); its magnitude, U6 (a)).
+`ε_iter` is `nothing` where a ratio is undefined (a zero change) or λ_n is 1, and `δ_iter`
+where a ratio is undefined or λ_ave is 1. Values in the unit of φ_iter.
 
 Ref: [celik2008, Eqs. (A1)-(A3); A4, A5, U5, U6, U7]
 """
-function iteration_error(φ::AbstractVector{<:Real}; window::Integer)
+function iteration_error(φ_iter::AbstractVector{<:Real}; window::Integer)
     window >= 1 || throw(ArgumentError("window $window must be at least one cycle"))
-    length(φ) >= window + 2 || throw(ArgumentError("$(length(φ)) cycles are too few for $window ratios"))
-    Δ = diff(φ)
+    length(φ_iter) >= window + 2 || throw(ArgumentError("$(length(φ_iter)) cycles are too few for $window ratios"))
+    Δ = diff(φ_iter)
     changes = Δ[(end - window):end]
     λ = [abs(changes[j]) / abs(changes[j - 1]) for j in 2:length(changes)]
     λ_ave = sum(x -> min(x, LAMBDA_LIMIT), λ) / length(λ)
-    defined = all(isfinite, λ) && last(λ) != 1 && λ_ave != 1
-    ε_iter = defined ? last(Δ) / (last(λ) - 1) : nothing
-    δ_iter = defined ? abs(ε_iter) / abs(λ_ave - 1) : nothing
+    ratios_defined = all(isfinite, λ)
+    ε_iter = ratios_defined && last(λ) != 1 ? last(Δ) / (last(λ) - 1) : nothing
+    δ_iter = ratios_defined && λ_ave != 1 ? abs(last(Δ)) / abs(λ_ave - 1) : nothing
     return (; λ, λ_ave, ε_iter, δ_iter)
 end
 
