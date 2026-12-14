@@ -45,3 +45,4 @@ A Stop hook runs the fast tests whenever code changed during a turn and sends fa
 - After changing code that carries a `Ref:` tag, run the `spec-verifier` agent on it before reporting that you are done.
 - Report with evidence: the command you ran and its output, not a statement that it works.
 - When compacting, keep the list of modified files, the spec items in use and any failing tests.
+- Worktrees go under `~/Projects/.worktrees/`. Remove each with `git worktree remove`, and delete its branch, as soon as it is no longer required: its PR merged or closed and nothing in it unpushed. Check `git worktree list` after every merge and at the start of a session. A parked branch keeps its branch but not its folder; never delete a worktree folder with `rm`.
