@@ -7,8 +7,9 @@
 # experiments/configs/mpc_training/pilot/batch/, cluster array from .../pilot/cluster/,
 # copied back into results/); the report refuses a name that is not a directory of the
 # results root. Filled on 2026-12-14 from the provenance of the pilot's run directories
-# (run_label, and slurm_array_job_id for the cluster); the cluster's restart (training r9)
-# is added once it has run.
+# (run_label, and slurm_array_job_id for the cluster). On the cluster, training r1 and its
+# restart r9 are the runs repeated at 8adbcaf (array tasks 616106_5 and 616107_1) after the
+# restart-source fix (#58); the first cluster restart was refused by the host check.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report simulates nothing.
@@ -75,7 +76,7 @@ cluster = "mpc_training_20261214T121655.759Z_aa1b54a"
 [[runs]]
 stem = "mpc_train_pilot_training_r1"
 mac = "mpc_training_20261214T132712.153Z_aa1b54a"
-cluster = "mpc_training_20261214T121657.326Z_aa1b54a"
+cluster = "mpc_training_20261214T151154.427Z_8adbcaf"
 
 [[runs]]
 stem = "mpc_train_pilot_training_r2"
@@ -115,6 +116,7 @@ cluster = "mpc_training_20261214T121659.624Z_aa1b54a"
 [[runs]]
 stem = "mpc_train_pilot_training_r9"
 mac = "mpc_training_20261214T134141.635Z_aa1b54a"
+cluster = "mpc_training_20261214T152731.869Z_8adbcaf"
 
 # Configured pairs (see the run list of the pilot): the hold-interval pair (P9); the layout
 # pair (P6), the interface's run first and the run on Mocca's own layout second; the restart
