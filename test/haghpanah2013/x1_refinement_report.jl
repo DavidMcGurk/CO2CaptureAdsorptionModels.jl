@@ -193,7 +193,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
 
     inputs = mktempdir()
     full_map = TOML.parsefile(joinpath(repository, "tools", "x1_observables.toml"))
-    ids = ["v5-purity", "v10-uds-purity-n050", "v10-uds-purity-n075", "v7-purity-min-pl0.07bar", "v2-y-tau1500"]
+    ids = ["v5-purity", "v10-uds-purity-n050", "v10-uds-purity-n075", "v7-purity-min-pl0.07bar", "v2-y-tau1500", "v6-a-press-z0.10"]
     map_path = joinpath(inputs, "observables.toml")
     rows = [row for row in full_map["observables"] if row["id"] in ids]
     fronts = [row for row in full_map["front_widths"] if row["id"] == "h7-width-y0.060-0.120"]
@@ -487,6 +487,17 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
         end
         @test occursin("route difference decides", only(r for r in checks if r["part"] == "css_delta_iter")["note"])
         @test close(only(r for r in checks if r["part"] == "css_delta_iter")["delta"], EB24_RHO^5)
+        # P2 (b) and D017 for a profile row (V6), which has no per-cycle values: the route
+        # difference to the Newton twin decides; Eq. (A3) has no estimate and no verdict.
+        profile = eb24_rows(tables["iterative_error_check.csv"], "sequence" => "CT_plain", "id" => "v6-a-press-z0.10")
+        @test sort([row["part"] for row in profile]) == ["css_delta_iter", "css_route_difference", "solver"]
+        route = only(r for r in profile if r["part"] == "css_route_difference")
+        profile_difference = eb33_expected(by_id["nn80"], "v6-a-press-z0.10", header) - eb33_expected(by_id["pn80"], "v6-a-press-z0.10", header)
+        @test close(route["delta"], abs(profile_difference))
+        ratio = parse(Float64, route["delta"]) / abs(parse(Float64, route["phi_1"]))
+        @test route["passes"] == string(ratio <= parse(Float64, route["e_ext"]) / 10)
+        estimate = only(r for r in profile if r["part"] == "css_delta_iter")
+        @test estimate["delta"] == "" && estimate["passes"] == ""
         # A missing solver floor (SP: its set's step patterns differ) gives no delta and no verdict.
         sp = only(eb24_rows(tables["iterative_error_check.csv"], "sequence" => "SP", "id" => "v5-purity", "part" => "solver"))
         @test sp["delta"] == "" && sp["passes"] == "" && occursin("step patterns", sp["note"])
