@@ -208,14 +208,14 @@ function state_differences(a::PlantState, b::PlantState)
 end
 
 """
-    ramp_pressure(P_start::Real, P_end::Real, λ::Real, t::Real) -> Real
+    ramp_pressure(P_start::Real, P_end::Real, lambda::Real, t::Real) -> Real
 
 The boundary pressure (Pa) of a valve step a time `t` (s) after its start, moving from
-`P_start` to `P_end` (Pa) at the rate `λ` (s⁻¹): `P_end + (P_start - P_end) exp(-λ t)`,
+`P_start` to `P_end` (Pa) at the rate `lambda` (s⁻¹): `P_end + (P_start - P_end) exp(-lambda t)`,
 the dimensional form of the three ramps with the step's own start as time origin.
 Ref: [haghpanah2013, Eqs. (57)-(59); U11 (a)]
 """
-ramp_pressure(P_start::Real, P_end::Real, λ::Real, t::Real) = P_end + (P_start - P_end) * exp(-λ * t)
+ramp_pressure(P_start::Real, P_end::Real, lambda::Real, t::Real) = P_end + (P_start - P_end) * exp(-lambda * t)
 
 """
     plant_balance(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> NamedTuple
@@ -247,45 +247,45 @@ function uniform_bed(N::Integer; P::Real, y_CO2::Real, q::NTuple{2, Real}, T::Re
 end
 
 """
-    synthetic_device(Δt::AbstractVector{<:Real}; F::AbstractVector{<:Real}, y_up::AbstractMatrix{<:Real}, T_up::AbstractVector{<:Real}, c_up::AbstractVector{<:Real}, P_in::AbstractVector{<:Real}, P_out::AbstractVector{<:Real}) -> DeviceRecord
+    synthetic_device(dt::AbstractVector{<:Real}; F::AbstractVector{<:Real}, y_up::AbstractMatrix{<:Real}, T_up::AbstractVector{<:Real}, c_up::AbstractVector{<:Real}, P_in::AbstractVector{<:Real}, P_out::AbstractVector{<:Real}) -> DeviceRecord
 
-A device record of steps of the lengths `Δt` (s) with end times `cumsum(Δt)`; the other
+A device record of steps of the lengths `dt` (s) with end times `cumsum(dt)`; the other
 fields as in `DeviceRecord` (mol s⁻¹, 1, K, mol m⁻³, Pa, Pa).
 """
 function synthetic_device(
-        Δt::AbstractVector{<:Real};
+        dt::AbstractVector{<:Real};
         F::AbstractVector{<:Real}, y_up::AbstractMatrix{<:Real}, T_up::AbstractVector{<:Real},
         c_up::AbstractVector{<:Real}, P_in::AbstractVector{<:Real}, P_out::AbstractVector{<:Real},
     )
-    return DeviceRecord(cumsum(Δt), Δt, F, y_up, T_up, c_up, P_in, P_out)
+    return DeviceRecord(cumsum(dt), dt, F, y_up, T_up, c_up, P_in, P_out)
 end
 
 """
-    closed_device(Δt::AbstractVector{<:Real}, T::Real, c::Real, P::Real) -> DeviceRecord
+    closed_device(dt::AbstractVector{<:Real}, T::Real, c::Real, P::Real) -> DeviceRecord
 
-A device record of steps of the lengths `Δt` (s) with zero flow, the composition
+A device record of steps of the lengths `dt` (s) with zero flow, the composition
 (1/2, 1/2) and the constant temperature `T` (K), concentration `c` (mol m⁻³) and
 pressure `P` (Pa) on both ports.
 """
-function closed_device(Δt::AbstractVector{<:Real}, T::Real, c::Real, P::Real)
-    n = length(Δt)
+function closed_device(dt::AbstractVector{<:Real}, T::Real, c::Real, P::Real)
+    n = length(dt)
     return synthetic_device(
-        Δt; F = zeros(n), y_up = fill(1 / 2, 2, n), T_up = fill(T, n), c_up = fill(c, n),
+        dt; F = zeros(n), y_up = fill(1 / 2, 2, n), T_up = fill(T, n), c_up = fill(c, n),
         P_in = fill(P, n), P_out = fill(P, n),
     )
 end
 
 """
-    synthetic_segment(step::Symbol, Δt::AbstractVector{<:Real}, device::DeviceRecord; decision::CycleDecision, feed::FeedInput, P_1::AbstractVector{<:Real}, n_gas::AbstractVector{<:Real}, T_closed::Real, c_closed::Real, P_closed::Real, t_start::Real = 0) -> SegmentRecord
+    synthetic_segment(step::Symbol, dt::AbstractVector{<:Real}, device::DeviceRecord; decision::CycleDecision, feed::FeedInput, P_1::AbstractVector{<:Real}, n_gas::AbstractVector{<:Real}, T_closed::Real, c_closed::Real, P_closed::Real, t_start::Real = 0) -> SegmentRecord
 
-A segment record of cycle 1 for `step`, from `t_start` to `t_start + sum(Δt)` in
+A segment record of cycle 1 for `step`, from `t_start` to `t_start + sum(dt)` in
 step-local time (s), whose open device (feed for `:press` and `:ads`, product for `:bd`,
 extract for `:evac`) is `device` and whose other two are
-`closed_device(Δt, T_closed, c_closed, P_closed)`; `P_1` is the first-cell pressure (Pa)
-and `n_gas` the bed's gas moles (mol) after each step of `Δt`.
+`closed_device(dt, T_closed, c_closed, P_closed)`; `P_1` is the first-cell pressure (Pa)
+and `n_gas` the bed's gas moles (mol) after each step of `dt`.
 """
 function synthetic_segment(
-        step::Symbol, Δt::AbstractVector{<:Real}, device::DeviceRecord;
+        step::Symbol, dt::AbstractVector{<:Real}, device::DeviceRecord;
         decision::CycleDecision, feed::FeedInput, P_1::AbstractVector{<:Real}, n_gas::AbstractVector{<:Real},
         T_closed::Real, c_closed::Real, P_closed::Real, t_start::Real = 0,
     )
@@ -298,8 +298,8 @@ function synthetic_segment(
     else
         throw(ArgumentError("step must be one of $CYCLE_STEPS, got $step"))
     end
-    devices = map(name -> name == open ? device : closed_device(Δt, T_closed, c_closed, P_closed), PLANT_DEVICES)
-    return SegmentRecord(1, step, t_start, t_start + sum(Δt), decision, feed, Δt, devices..., P_1, n_gas)
+    devices = map(name -> name == open ? device : closed_device(dt, T_closed, c_closed, P_closed), PLANT_DEVICES)
+    return SegmentRecord(1, step, t_start, t_start + sum(dt), decision, feed, dt, devices..., P_1, n_gas)
 end
 
 """
@@ -310,9 +310,9 @@ step lengths (s).
 """
 function concatenate(records::AbstractVector{<:DeviceRecord})
     joined = (name::Symbol) -> reduce(vcat, [getfield(record, name) for record in records])
-    Δt = joined(:Δt)
+    dt = joined(:Δt)
     y_up = reduce(hcat, [record.y_up for record in records])
-    return DeviceRecord(cumsum(Δt), Δt, joined(:F), y_up, joined(:T_up), joined(:c_up), joined(:P_in), joined(:P_out))
+    return DeviceRecord(cumsum(dt), dt, joined(:F), y_up, joined(:T_up), joined(:c_up), joined(:P_in), joined(:P_out))
 end
 
 """

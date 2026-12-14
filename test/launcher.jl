@@ -290,3 +290,76 @@ end
     @test root_check(joinpath(parent, "results"), worktree, nothing) === nothing
     @test root_check(joinpath(repository, "results"), repository, nothing) === nothing
 end
+
+# A member that sleeps far longer than TD14's timeout and then exits, so that a timeout
+# that is not applied fails the test instead of hanging it. Libc.systemsleep blocks in the
+# C library, not on a libuv timer (a stub with `sleep(600)` was once seen not to return).
+const SLEEPER_SCRIPT = """
+Libc.systemsleep(120)
+exit(0)
+"""
+
+@testset "TD14: a member that outlives the batch's member_timeout is killed, the batch fails and batch.toml is written; a bad timeout is refused [MPC plan W13, Sec. 2.13]" begin
+    sandbox = launcher_sandbox()
+    repository = launcher_repository(mktempdir())
+    write(joinpath(repository, "sleeper.jl"), SLEEPER_SCRIPT)
+    test_git(repository, ["add", "sleeper.jl"])
+    test_git(repository, ["commit", "-q", "-m", "sleeper member"])
+    # Test inputs: the timeout is far below the sleeper's 120 s and far above the start of
+    # a stub that loads no package, also on a loaded machine.
+    timeout = 30.0
+    config = batch_config([("sleeper.jl", "stub_a.toml", 1), ("stub.jl", "stub_b.toml", 1)])
+    config["member_timeout"] = timeout
+    root = mktempdir()
+    started = time()
+    batch_directory = launch(sandbox, write_batch_config(config), repository, root)
+    elapsed = time() - started
+    @test elapsed < 300
+    path = joinpath(batch_directory, "batch.toml")
+    @test isfile(path)
+    record = TOML.parsefile(path)
+    @test get(record, "failed", nothing) === true
+    members = Dict(member["label"] => member for member in get(record, "members", []))
+    @test sort!(collect(keys(members))) == ["stub_a-r1", "stub_b-r1"]
+    sleeper, stub = members["stub_a-r1"], members["stub_b-r1"]
+    @test sleeper["timed_out"] === true
+    @test sleeper["timeout_s"] == timeout
+    @test sleeper["termsignal"] != 0 || sleeper["exitcode"] != 0
+    @test stub["timed_out"] === false
+    @test stub["exitcode"] == 0 && stub["termsignal"] == 0
+    problems = get(record, "problems", String[])
+    @test any(problem -> occursin("stub_a-r1", problem) && occursin("timed out", problem), problems)
+    @test !any(problem -> occursin("stub_b-r1", problem), problems)
+
+    plan = sandbox_global(sandbox, :batch_plan)
+    @testset "member_timeout = $(repr(value)) refused" for value in (0.0, -1.0, Inf, "30", true)
+        bad = deepcopy(config)
+        bad["member_timeout"] = value
+        message = try
+            withenv(() -> Base.invokelatest(plan, bad, repository), TEST_GIT_ENV...)
+            nothing
+        catch caught
+            caught isa ArgumentError ? sprint(showerror, caught) : rethrow()
+        end
+        @test message !== nothing && occursin("member_timeout", message)
+    end
+end
+
+@testset "TD12 (g): child_julia_cmd keeps the parent's -C and gives --startup-file=no once; member_command uses it [MPC plan Sec. 2.13]" begin
+    sandbox = launcher_sandbox()
+    child = sandbox_global(sandbox, :child_julia_cmd)
+    @testset "parent $case" for (case, base) in (
+            "with --startup-file=no" => `julia -C some-target -Jsys.so -g1 --startup-file=no`,
+            "without --startup-file=no" => `julia -C some-target -Jsys.so -g1`,
+        )
+        exec = Base.invokelatest(child, base).exec
+        @test exec[1:3] == ["julia", "-C", "some-target"]
+        @test count(==("--startup-file=no"), exec) == 1
+        @test count(==("-C"), exec) == 1
+    end
+
+    member = (; label = "stub_a-r1", script = "stub.jl", config = "stub_a.toml", julia_threads = 1, blas_threads = 1)
+    command = Base.invokelatest(sandbox_global(sandbox, :member_command), member, mktempdir(), mktempdir(), "batch")
+    @test command.exec[2:3] == ["-C", unsafe_string(Base.JLOptions().cpu_target)]
+    @test count(==("--startup-file=no"), command.exec) == 1
+end

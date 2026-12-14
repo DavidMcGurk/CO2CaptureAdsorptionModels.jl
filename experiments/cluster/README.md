@@ -1,6 +1,6 @@
 # Job arrays on UCL's Myriad (W14)
 
-A batch on the cluster is an array manifest (`experiments/common/array_manifest.jl`): `seed`, a `[job]` table with the memory (`memory_bytes`, a whole number of MiB) and walltime (`walltime_s`) of each task, and `[[members]]` tables with `script`, `config` and `replicates`, as in a launcher batch. Task k runs the k-th member, with the command and environment the launcher would give it (`experiments/array_member.jl`), from the clone's commit. Every member records the batch name `array_<manifest stem>`, its label, `SLURM_ARRAY_JOB_ID`, `SLURM_ARRAY_TASK_ID` and `JULIA_CPU_TARGET` in its provenance. The design is in `docs/plans/mpc-interface-and-training-data.md`, Sec. 2.13; the cluster facts are in its Sec. 11 (2026-12-10).
+A batch on the cluster is an array manifest (`experiments/common/array_manifest.jl`): `seed`, a `[job]` table with the memory (`memory_bytes`, a whole number of MiB) and walltime (`walltime_s`) of each task, and `[[members]]` tables with `script`, `config` and `replicates`, as in a launcher batch. Task k runs the k-th member, with the command and environment the launcher would give it (`experiments/array_member.jl`), from the clone's commit. Every member records the batch name `array_<manifest stem>`, its label, `SLURM_ARRAY_JOB_ID`, `SLURM_ARRAY_TASK_ID`, `JULIA_CPU_TARGET` and the run-time target `julia_jit_cpu_target` in its provenance. The design is in `docs/plans/mpc-interface-and-training-data.md`, Sec. 2.13; the cluster facts are in its Sec. 11 (2026-12-10).
 
 The job script is generated from the manifest by `slurm_array.jl` with these settings, which are Myriad's and fixed in the script:
 
@@ -11,7 +11,9 @@ The job script is generated from the manifest by `slurm_array.jl` with these set
 | `--account` | `allusers` | the association's account |
 | `--ntasks`, `--cpus-per-task` | 1, 1 | every member must have `julia_threads = blas_threads = 1` |
 | `--mem`, `--time` | from `[job]` | `DefMemPerNode` is UNLIMITED, so memory is always given |
-| `JULIA_CPU_TARGET` | `cascadelake` | the Gold 6240's single target: one machine code on every task |
+| `JULIA_CPU_TARGET` | `cascadelake` | the Gold 6240's single target for the package images |
+| `julia -C` | `cascadelake` | the target of the code compiled at run time, which `JULIA_CPU_TARGET` does not set; the member's child inherits it, so every task runs one machine code (recorded as `julia_jit_cpu_target`) |
+| `LD_LIBRARY_PATH` | unset | UCL's modules put their own builds of libraries Julia bundles (libcurl, zstd, OpenSSL, zlib) on it, and Julia then fails to load |
 
 Nothing here is submitted by Claude.
 
@@ -24,9 +26,14 @@ Nothing here is submitted by Claude.
    sha256sum julia-1.13.4-linux-x86_64.tar.gz   # compare with the checksum on julialang.org/downloads
    tar xzf julia-1.13.4-linux-x86_64.tar.gz
    ```
-2. **Environment**, in `~/.bashrc`, so that the login shell and every job agree:
+2. **Environment**, the same for the login shell and every job. `julia` on the path is a wrapper in `~/opt/bin` that unsets `LD_LIBRARY_PATH` (see the table) before it starts Julia; the job script calls Julia's own executable and unsets the variable itself. Create the wrapper once, then add the two `export` lines to `~/.bashrc`:
    ```sh
-   export PATH="$HOME/opt/julia-1.13.4/bin:$PATH"
+   mkdir -p ~/opt/bin
+   printf '%s\n' '#!/bin/bash' 'unset LD_LIBRARY_PATH' 'exec "$HOME/opt/julia-1.13.4/bin/julia" "$@"' > ~/opt/bin/julia
+   chmod +x ~/opt/bin/julia
+   ```
+   ```sh
+   export PATH="$HOME/opt/bin:$PATH"
    export JULIA_CPU_TARGET=cascadelake
    ```
    The depot is the default `~/.julia` (do not set `JULIA_DEPOT_PATH`). Home is the scratch: 1 TB, not backed up, so nothing that cannot be rebuilt or copied back lives only there. Package images built under another `JULIA_CPU_TARGET` do not load under this one, so every Julia process on Myriad uses this value.

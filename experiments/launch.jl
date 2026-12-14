@@ -13,7 +13,8 @@
 # first phase) and one `[[phases]]` table per phase, run in the listed order, each with
 # `concurrency` and `[[phases.members]]` tables with `script` and `config` (paths
 # relative to the repository) and `replicates`. Replicate k of a member is labelled
-# `<config stem>-r<k>`. The launcher loads the package as it starts, before `prepare`
+# `<config stem>-r<k>`. An optional `member_timeout` (s) kills any member still running
+# after that long (MPC plan W13). The launcher loads the package as it starts, before `prepare`
 # runs, so a fresh worktree is instantiated and precompiled by hand first
 # (experiments/README.md).
 using CO2CaptureAdsorptionModels
@@ -25,12 +26,30 @@ using TOML: TOML
 # Base.include: the tests include this script into a bare Module(), which has no `include`.
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "config_checks.jl"))
 
-const BATCH_ENTRIES = ("seed", "prepare", "phases")
+const BATCH_ENTRIES = ("seed", "prepare", "phases", "member_timeout")
 const PHASE_ENTRIES = ("concurrency", "members")
 const MEMBER_ENTRIES = ("script", "config", "replicates")
 const BATCH_RECORD = "batch.toml"
 const PROGRESS_RECORD = "progress.csv"
 const POWER_RECORD = "power.txt"
+# Seconds between the SIGTERM of a member past its timeout and the SIGKILL that follows if
+# it is still running.
+const TIMEOUT_GRACE = 10.0
+
+"""
+    member_timeout(config::AbstractDict) -> Union{Nothing, Float64}
+
+The batch config's optional `member_timeout`, the longest a member may run (s), or
+`nothing` without one; an `ArgumentError` naming it unless it is a positive, finite
+number (MPC plan W13).
+"""
+function member_timeout(config::AbstractDict)
+    haskey(config, "member_timeout") || return nothing
+    value = config["member_timeout"]
+    (value isa Real && !(value isa Bool) && isfinite(value) && value > 0) ||
+        throw(ArgumentError("[batch] member_timeout must be a positive, finite number of s, got $(repr(value))"))
+    return Float64(value)
+end
 
 """
     table_list(table::AbstractDict, name::AbstractString, where_::AbstractString) -> Vector{AbstractDict}
@@ -143,7 +162,8 @@ a NamedTuple of `label` (`<config stem>-r<k>`), `script` and `config` (absolute 
 member config's `[execution]` table.
 
 Throws an `ArgumentError` naming the offending entry and value for an unknown entry at
-any level, a missing or invalid `seed` or `prepare`, a phase without members, a
+any level, a missing or invalid `seed` or `prepare`, an invalid `member_timeout`
+(`member_timeout`), a phase without members, a
 `concurrency` or `replicates` below 1, a script or config that is not a git-tracked file in
 `repository`, a member config without valid `[execution]` settings, a config listed
 more than once in the batch (repeat it through `replicates`), or two configs with the
@@ -154,6 +174,7 @@ function batch_plan(config::AbstractDict, repository::AbstractString)
     config_seed(config)
     prepare = get(config, "prepare", nothing)
     prepare isa Bool || throw(ArgumentError("[batch] prepare must be true or false, got $(repr(prepare))"))
+    member_timeout(config)
     seen = Dict{String, String}()
     labels = Dict{String, String}()
     phases = map(enumerate(table_list(config, "phases", "the batch config"))) do (k, phase)
@@ -219,10 +240,21 @@ function batch_problems(commit::AbstractString, records::AbstractDict)
 end
 
 """
+    child_julia_cmd(base::Cmd = Base.julia_cmd()) -> Cmd
+
+The Julia command for a child process: `base`, which by default carries this process's
+`-C` CPU target and package-image flags, with `--startup-file=no` added unless `base`
+already has it.
+"""
+function child_julia_cmd(base::Cmd = Base.julia_cmd())
+    return "--startup-file=no" in base.exec ? base : `$base --startup-file=no`
+end
+
+"""
     member_command(member::NamedTuple, repository::AbstractString, root::AbstractString, batch::AbstractString) -> Cmd
 
-The command that runs batch `member`: `Base.julia_cmd()` (so the child uses this
-process's package-image flags) with `--startup-file=no`, `--project=<repository>` and
+The command that runs batch `member`: `child_julia_cmd()` (so the child uses this
+process's CPU target and package-image flags, without a startup file) with `--project=<repository>` and
 `--threads=<julia_threads>`, then the member's script and config; its environment adds
 `OPENBLAS_NUM_THREADS = blas_threads`, `GIT_OPTIONAL_LOCKS = 0` (so that concurrent
 `git status` calls take no index lock), `CCAM_RUN_LABEL`, `CCAM_BATCH = batch` and
@@ -231,7 +263,7 @@ process's package-image flags) with `--startup-file=no`, `--project=<repository>
 function member_command(
         member::NamedTuple, repository::AbstractString, root::AbstractString, batch::AbstractString,
     )
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$repository --threads=$(member.julia_threads) $(member.script) $(member.config)`
+    command = `$(child_julia_cmd()) --project=$repository --threads=$(member.julia_threads) $(member.script) $(member.config)`
     return addenv(command, member_environment(member, root, batch)...)
 end
 
@@ -267,18 +299,20 @@ end
 record_time(time::Dates.DateTime) = Dates.format(time, CO2CaptureAdsorptionModels.RECORD_TIME_FORMAT)
 
 """
-    run_member(run::Run, member::NamedTuple, phase::Integer, concurrency::Integer, repository::AbstractString, root::AbstractString) -> Dict{String, Any}
+    run_member(run::Run, member::NamedTuple, phase::Integer, concurrency::Integer, repository::AbstractString, root::AbstractString; timeout::Union{Nothing, Real}) -> Dict{String, Any}
 
 Run batch `member` of `phase` as a child process (`member_command`), with its stdout and
 stderr in the write-once logs `<label>.stdout.log` and `<label>.stderr.log` of the batch
 run directory, wait for it, append its line to `progress.csv` and return its record:
 label, phase, concurrency, script and config (relative to `repository`), replicate,
 command, environment, log names, UTC spawn and exit times, exit code and terminating
-signal.
+signal, and `timed_out`. With a `timeout` (s), a member still running that long after
+its spawn is sent SIGTERM, and SIGKILL `TIMEOUT_GRACE` s later if it still runs; its
+record then has `timed_out = true`, and `timeout_s` holds the timeout (MPC plan W13).
 """
 function run_member(
         run::Run, member::NamedTuple, phase::Integer, concurrency::Integer,
-        repository::AbstractString, root::AbstractString,
+        repository::AbstractString, root::AbstractString; timeout::Union{Nothing, Real},
     )
     batch = basename(run.directory)
     command = member_command(member, repository, root, batch)
@@ -286,7 +320,19 @@ function run_member(
     redirected = pipeline(command; stdout = new_log(run, stdout_log), stderr = new_log(run, stderr_log))
     spawn_time = now(UTC)
     process = Base.run(redirected; wait = false)
+    timed_out = Ref(false)
+    grace = Ref{Union{Nothing, Timer}}(nothing)
+    timer = timeout === nothing ? nothing : Timer(timeout) do _
+            process_running(process) || return
+            timed_out[] = true
+            kill(process, Base.SIGTERM)
+            grace[] = Timer(TIMEOUT_GRACE) do _
+                process_running(process) && kill(process, Base.SIGKILL)
+        end
+    end
     wait(process)
+    timer === nothing || close(timer)
+    grace[] === nothing || close(grace[])
     exit_time = now(UTC)
     record = Dict{String, Any}(
         "label" => member.label, "phase" => phase, "concurrency" => concurrency,
@@ -295,8 +341,9 @@ function run_member(
         "environment" => Dict{String, Any}(member_environment(member, root, batch)),
         "stdout_log" => stdout_log, "stderr_log" => stderr_log,
         "spawn_time" => record_time(spawn_time), "exit_time" => record_time(exit_time),
-        "exitcode" => Int(process.exitcode), "termsignal" => Int(process.termsignal),
+        "exitcode" => Int(process.exitcode), "termsignal" => Int(process.termsignal), "timed_out" => timed_out[],
     )
+    timeout === nothing || (record["timeout_s"] = Float64(timeout))
     append_output(
         run, PROGRESS_RECORD,
         join((member.label, phase, record["spawn_time"], record["exit_time"], record["exitcode"], record["termsignal"]), ',') * "\n",
@@ -305,20 +352,21 @@ function run_member(
 end
 
 """
-    run_phase(run::Run, phase::NamedTuple, index::Integer, repository::AbstractString, root::AbstractString) -> Vector{Dict{String, Any}}
+    run_phase(run::Run, phase::NamedTuple, index::Integer, repository::AbstractString, root::AbstractString; timeout::Union{Nothing, Real}) -> Vector{Dict{String, Any}}
 
 Run the members of `phase` (number `index`), at most `phase.concurrency` at a time,
-each started when a slot frees, in the listed order; return their records
-(`run_member`) in that order once all have exited.
+each started when a slot frees, in the listed order, each under the member `timeout` (s,
+or `nothing`); return their records (`run_member`) in that order once all have exited.
 """
 function run_phase(
-        run::Run, phase::NamedTuple, index::Integer, repository::AbstractString, root::AbstractString,
+        run::Run, phase::NamedTuple, index::Integer, repository::AbstractString, root::AbstractString;
+        timeout::Union{Nothing, Real},
     )
     slots = Base.Semaphore(phase.concurrency)
     records = Vector{Dict{String, Any}}(undef, length(phase.members))
     @sync for (k, member) in enumerate(phase.members)
         @async Base.acquire(slots) do
-            records[k] = run_member(run, member, index, phase.concurrency, repository, root)
+            records[k] = run_member(run, member, index, phase.concurrency, repository, root; timeout)
         end
     end
     return records
@@ -398,7 +446,7 @@ and the wall time (s). Throws if it fails, or if afterwards the tree is not clea
 function prepare_repository(run::Run, repository::AbstractString)
     manifest = manifest_sha256(repository)
     code = "using Pkg; Pkg.instantiate(; workspace = true); Pkg.precompile(; workspace = true)"
-    command = `$(Base.julia_cmd()) --startup-file=no --project=$repository -e $code`
+    command = `$(child_julia_cmd()) --project=$repository -e $code`
     stdout_log, stderr_log = "prepare.stdout.log", "prepare.stderr.log"
     started = time()
     process = Base.run(pipeline(ignorestatus(command); stdout = new_log(run, stdout_log), stderr = new_log(run, stderr_log)))
@@ -439,12 +487,15 @@ end
     member_outcome!(record::AbstractDict, directories::AbstractDict) -> Tuple{Union{Dict{String, Any}, Nothing}, Vector{String}}
 
 Add the member's run directory, found in `directories` by its label, to its `record`,
-and return its provenance record (or `nothing`) with the problems found: a non-zero exit
-code or signal, and no run directory or more than one (`member_directory!`).
+and return its provenance record (or `nothing`) with the problems found: a member killed
+at its timeout (`timed_out`), a non-zero exit code or signal, and no run directory or more
+than one (`member_directory!`).
 """
 function member_outcome!(record::AbstractDict, directories::AbstractDict)
     label = record["label"]
     problems = String[]
+    get(record, "timed_out", false) === true &&
+        push!(problems, "member $label: timed out after $(record["timeout_s"]) s and was killed")
     (record["exitcode"] == 0 && record["termsignal"] == 0) ||
         push!(problems, "member $label: exit code $(record["exitcode"]), signal $(record["termsignal"])")
     provenance, found = member_directory!(record, directories)
@@ -485,8 +536,8 @@ provenance keys `run_label` and `batch`.
 
 At the end `batch.toml` holds `commit`, `batch`, `failed`, `problems`, the `prepare`
 record if any, and one `[[members]]` table per member, with its run directory. The
-batch is failed if a member exited with a non-zero code or a signal, has not exactly one
-run directory, or fails `batch_problems`; each problem names the member. `main` then
+batch is failed if a member timed out, exited with a non-zero code or a signal, has not
+exactly one run directory, or fails `batch_problems`; each problem names the member. `main` then
 returns normally; the command line exits with code 1.
 """
 function main(
@@ -496,6 +547,7 @@ function main(
     repository, root = abspath(repository), abspath(root)
     config = TOML.parsefile(config_path)
     phases = batch_plan(config, repository)
+    timeout = member_timeout(config)
     git_dirty(repository) && throw(
         ArgumentError(
             "the repository $(repr(repository)) has uncommitted changes or untracked files; " *
@@ -517,7 +569,7 @@ function main(
         config["prepare"] && (prepared = prepare_repository(run, repository))
         for (k, phase) in enumerate(phases)
             k > 1 && record_power(run, "before phase $k")
-            append!(members, run_phase(run, phase, k, repository, root))
+            append!(members, run_phase(run, phase, k, repository, root; timeout))
         end
         record_power(run, "end")
     finally

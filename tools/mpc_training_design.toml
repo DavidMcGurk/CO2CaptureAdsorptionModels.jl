@@ -1,0 +1,317 @@
+# Design file of the MPC training-data runs (docs/plans/mpc-interface-and-training-data.md,
+# Secs. 2.11-2.13, W12): the PILOT of Sec. 2.12 only. tools/mpc_training_configs.jl turns
+# it into one run config per run, a run list, the launcher batch config and the cluster
+# array manifest:
+#
+#     julia --project tools/mpc_training_configs.jl tools/mpc_training_design.toml experiments/configs/mpc_training/pilot
+#
+# into an empty or absent output directory; the output is committed and test TD1
+# (test/mpc_training_configs.jl) checks it byte for byte.
+#
+# Every number marked PROVISIONAL is a placeholder for the numbers of question 20
+# (disturbance design, mismatch levels, held-out range, bounds, excitation parameters,
+# timing), chosen only so that the pilot can run and measure cost, memory and coverage.
+# None is a cited or decided value; each is listed in `provisional` and copied into the
+# header of every generated config. Times in s, pressures in Pa, fractions dimensionless.
+
+# The design seed: the mismatch factors are drawn from StableRNG(seed) (plan Sec. 2.11,
+# B1), plant by plant in the order of [[plants]], field by field in the order of
+# [mismatch] fields, one rand() each. It is written into each config's header for
+# traceability only; no run draws from it.
+seed = 20261214
+set = "pilot"
+provisional = [
+    "case (the provisional nominal point, Sec. 2.14)", "numerics.min_dt", "run.warmup_cycles", "decision_offsets",
+    "timing", "measurements.T_positions", "feed", "classes", "held_out", "excitation", "mismatch.levels",
+    "batch.concurrency", "batch.member_timeout",
+]
+
+# Nominal point. PROVISIONAL: the provisional MPC nominal point of the plan (Table 6 row at
+# 0.07 bar with t_ads = 63.2 s, X1 plan Sec. 1; written as the departure operating.t_ads =
+# t_ads / the row's t_ads, as tools/x1_configs.jl writes point TM) until the official retune
+# names a run (plan Sec. 2.14).
+[case]
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+t_ads = 63.2   # s
+
+# The frozen plant (plan Sec. 11, 2026-12-11: N = 100, max_dt = 1/8 s, T* = 1e-6;
+# first_dt = 0.05 max_dt, X1 question 2 (a); fresh simulator, question 3).
+[numerics]
+ncells = 100
+max_dt = 0.125            # s
+first_dt_factor = 0.05    # first_dt = first_dt_factor × max_dt
+# PROVISIONAL: not fixed by the freeze. 2^-8 s, the largest power of two below first_dt =
+# 0.00625 s (min_dt ≤ first_dt is required), dyadic as the plant tests' 2^-6 s.
+min_dt = 0.00390625       # s
+nonlinear_tolerance = 1.0e-6
+simulator = "fresh"
+
+# The Newton start (question 13 (a); D010). Adopted from tools/x1_levels.toml [css] (X1
+# default 5; M2) at T* = 1e-6 (M15, M22), as the TN run the plant was checked on; not set
+# for the MPC plant by the plan.
+[css]
+method = "newton"
+tol = 1.0e-9
+handover = 3
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500
+warm_start = false
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6
+fallback_max_cycles = 500
+nonlinear_tolerance = 1.0e-6
+keep_step_pattern = false
+
+[run]
+# PROVISIONAL: five flagged cycles carry the bed from Mocca's layout onto the interface's
+# and the trajectory (Sec. 2.11, question 13); the pilot's per-cycle rows show if it is enough.
+warmup_cycles = 5
+# W11 open point 12: about 10 cycles per state file, so that a killed run loses at most 10.
+states_cycles_per_file = 10
+
+# Cycles after the warm-up: Sec. 2.12 (pilot: "a 20-cycle run and a full-length run";
+# full length 250 cycles after warm-up, the table of Sec. 2.12, question 18).
+[lengths]
+short = 20
+full = 250
+
+# PROVISIONAL decision bounds, relative to the nominal point (Sec. 2.14): ±20 s on t_ads
+# (about a third of the nominal step) and ±20 kPa on P_I (inside [P_L, P_H] at this row).
+[decision_offsets]
+t_ads_offset = [-20.0, 20.0]     # s
+P_I_offset = [-20000.0, 20000.0] # Pa
+
+# PROVISIONAL re-planning timing (Sec. 2.4; the decision points are recording points):
+# start 20 s into adsorption, every 10 s, every 2 s within 10 s of the planned stop, the
+# plan's "about 4 s" solve time t_solve, boundaries merged within min_dt. All multiples of max_dt.
+[timing]
+start = 20.0
+coarse = 10.0
+fine = 2.0
+window = 10.0
+t_solve = 4.0
+min_gap = 0.00390625
+
+# Question 12 (a): a 1 s sampling interval, pressure at both ends, wall temperature.
+# PROVISIONAL: the five temperature positions (m), spread over the 1 m column.
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]
+P_positions = [0.0, 1.0]
+wall = true
+sampling_interval = 1.0
+
+# PROVISIONAL feed family parameters (Sec. 2.11, question 17 (a)): no disturbance design
+# exists yet (question 20). The feed CO2 range is 0.12-0.15 (question 29: coal
+# flue gas, IPCC 2005 special report, Table 2.1; Husebye et al. 2012, Table 1). y_feed
+# rises linearly with the load from 0.125 at load 0 to 0.145 at load 1 (the direction:
+# CO2 rises with load, Roeder and Kather 2014; the two values are provisional), and the
+# flow factor is 1 ± 0.1 linearly in the load; a level is held 30 min and ramps take
+# 15 min over the full load range; AR(1) noise of 0.001 in y_feed (the earlier 0.005
+# scaled with the table span, keeping the ratio of σ to the span at 0.05; unsourced, a
+# stated assumption) and 0.02 in the flow factor with a 10 min correlation time,
+# uncorrelated. The hold interval is the coarse decision interval (plan Sec. 8,
+# default 7); a run may halve it.
+[feed]
+load_table = [0.0, 1.0]
+y_table = [0.125, 0.145]
+flow_table = [0.9, 1.1]
+level_dwell = 1800.0       # s
+# The ramp rate is (last - first of load_table) / ramp_time, load s⁻¹.
+ramp_time = 900.0          # s for a ramp over the whole load table
+sigma_y = 0.001
+corr_time_y = 600.0        # s
+sigma_f = 0.02
+corr_time_f = 600.0        # s
+rho = 0.0
+# The stated multiple of σ that ramps plus noise must keep inside a class range (rule of
+# Sec. 2.11); the tool refuses a class whose load range does not leave it.
+margin_sigmas = 3.0
+
+# PROVISIONAL held-out range (B4, question 18: an edge range): y_feed = [lo, hi] is the
+# open interval lo < y_feed < hi, at either edge of the feed range; here the lean edge,
+# 0.12 < y_feed < 0.13, the bottom of the 0.12-0.15 range (question 29).
+# A training class's y_range ends at or below lo or starts at or above hi, so training
+# runs never enter it; every test run does. The tool refuses a design that breaks either.
+[held_out]
+y_feed = [0.12, 0.13]
+
+# PROVISIONAL run classes (B4): the load range the levels are drawn from and the range a
+# trajectory is rejected outside of (never clipped). Training starts above the held-out
+# band with the 3σ margin: its loads 0.45 to 1 give y_feed 0.125 + 0.45 × 0.02 = 0.134 to
+# 0.145, and 0.134 - 0.003 ≥ 0.13, 0.145 + 0.003 ≤ 0.15. Test covers the whole range,
+# 0.125 - 0.003 ≥ 0.12.
+[classes.training]
+load_range = [0.45, 1.0]
+y_range = [0.13, 0.15]
+flow_range = [0.8, 1.2]
+
+[classes.test]
+load_range = [0.0, 1.0]
+y_range = [0.12, 0.15]
+flow_range = [0.8, 1.2]
+
+# PROVISIONAL excitation (Sec. 2.11 B2, question 16 (a)): the baseline acts outside ±0.005
+# around a target purity of 0.9 (the V7 purity constraint of the 0.07 bar row) with 100 s
+# per unit purity (1 s for a 0.01 miss); perturbations of 2 and 6 s and 2 and 6 kPa, the
+# full bounds in a fifth of the blocks, dwell of 1 to 4 cycles.
+[excitation]
+K_baseline = 100.0
+band = 0.005
+Pu_target = 0.9
+shares = [0.5, 0.3, 0.2]
+amplitude_t_ads = [2.0, 6.0]       # s
+amplitude_P_I = [2000.0, 6000.0]   # Pa
+dwell = [1, 4]
+
+# Mismatch (question 9 (a)): factors on the isotherm components that departures allow
+# (b_0, d_0, q_sb, q_sd; q_sb.N2 refused; components whose value is zero left out). Each
+# factor of a plant at level L is 1 + h_L (2u - 1), u = rand() of the design stream.
+# PROVISIONAL: the uniform form and the half-widths h of the levels.
+[mismatch]
+fields = ["isotherm.b_0.CO2", "isotherm.b_0.N2", "isotherm.d_0.CO2", "isotherm.q_sb.CO2", "isotherm.q_sd.CO2"]
+
+[mismatch.levels]
+mild = 0.05
+severe = 0.15
+
+# The plants of the pilot: the nominal plant and one severe draw (Sec. 2.12).
+[[plants]]
+name = "nominal"
+level = "none"
+
+[[plants]]
+name = "severe1"
+level = "severe"
+
+# Run seeds: run r (from 1, in the order of [[runs]]) tries start + (r - 1) stride + j,
+# j = 0, 1, ..., attempts - 1, and takes the first whose parametric feed draw (the run's
+# feed stream, training_streams of experiments/mpc_training.jl) the class range accepts;
+# the rejections are counted in the run list. A run with seed_from takes that run's seed.
+[seeds]
+start = 1001
+stride = 1000
+attempts = 200
+
+# The launcher batch of the pilot (Mac) and the cluster array manifest. PROVISIONAL:
+# concurrency 4 and a 72 h member timeout, until the pilot measures memory and time (the
+# report writes the launch batches, Sec. 2.13). The array task's memory is the plan's 4 GB
+# (Sec. 2.12), as 4 GiB; its walltime the 72 h of QOS 1cpu72h (Sec. 11, 2026-12-10).
+[batch]
+concurrency = 4
+member_timeout = 259200.0   # s
+prepare = true
+
+[cluster]
+memory_bytes = 4294967296   # 4 GiB
+walltime_s = 259200         # 72 h
+
+# The pilot's runs (Sec. 2.12): on the nominal plant and on one severe draw, a 20-cycle
+# and a full-length run of each policy class (feedback rule with perturbations;
+# space-filling without feedback), the 20-cycle runs of class training and the
+# full-length runs of class test; a pair for the hold-interval effect (P9): two
+# 20-cycle space-filling runs on the nominal plant without feed noise (sigma 0), so that
+# both follow the same load ramps and decisions, the second with the hold interval halved;
+# a pair for the layout (P6): two 20-cycle runs on the nominal plant at the nominal
+# decision (policy "nominal") and the constant design feed, the second on Mocca's own
+# layout, one Mocca call per cycle (layout "mocca"); and a restart (P4) of the nominal
+# 20-cycle feedback run from the saved start of its cycle 16, after 10 of its 20 cycles
+# after the warm-up, in a new process (it runs in the batch's second phase and from the
+# second array manifest, after its source).
+[[runs]]
+name = "nominal_feedback_full"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_space_filling_full"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe1_feedback_full"
+plant = "severe1"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe1_space_filling_full"
+plant = "severe1"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_feedback_short"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "short"
+
+[[runs]]
+name = "nominal_space_filling_short"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "short"
+
+[[runs]]
+name = "severe1_feedback_short"
+plant = "severe1"
+policy = "feedback"
+class = "training"
+length = "short"
+
+[[runs]]
+name = "severe1_space_filling_short"
+plant = "severe1"
+policy = "space_filling"
+class = "training"
+length = "short"
+
+[[runs]]
+name = "nominal_hold"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "short"
+feed_noise = false
+
+[[runs]]
+name = "nominal_hold_halved"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "short"
+feed_noise = false
+hold_factor = 0.5
+seed_from = "nominal_hold"
+
+[[runs]]
+name = "nominal_layout_interface"
+plant = "nominal"
+policy = "nominal"
+class = "training"
+length = "short"
+feed = "constant"
+
+[[runs]]
+name = "nominal_layout_mocca"
+plant = "nominal"
+policy = "nominal"
+class = "training"
+length = "short"
+feed = "constant"
+layout = "mocca"
+seed_from = "nominal_layout_interface"
+
+[[runs]]
+name = "nominal_restart"
+restart_from = "nominal_feedback_short"
+restart_cycle = 16

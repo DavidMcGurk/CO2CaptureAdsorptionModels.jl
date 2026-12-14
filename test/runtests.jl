@@ -46,6 +46,7 @@ if TIER in ("fast", "all")
         # A2b: parallel-safe run directories, provenance, appended outputs (PF1, PF2, PF4),
         # the launcher (PF13-PF15) and the throughput report (PF16).
         include("runs_parallel.jl")
+        # The launcher's member timeout (TD14 of the MPC plan, W13) is tested there too.
         include("launcher.jl")
         # W14 of the MPC plan: the Slurm job array, its member script, provenance and
         # end-of-batch check (TD12, TD13); uses the throwaway repositories of launcher.jl.
@@ -101,6 +102,22 @@ if TIER in ("fast", "all")
         include("plant/segments.jl")
         include("plant/ledger.jl")
         include("plant/inventory.jl")
+        # The plant interface, stage 2 without simulation: the decision protocol (PI22),
+        # measurements (PI25), feed trajectories (TD9) and the excitation policy (TD6, TD7).
+        include("plant/timing.jl")
+        include("plant/measurement.jl")
+        include("plant/feed.jl")
+        include("plant/excitation.jl")
+        # The plant interface, stage 2, the cycle driver (PI12, PI13 (b), PI23) on the N = 10
+        # fixture models.
+        include("plant/driver.jl")
+        # The training-data generator (W11): its smoke runs and state files (TD2-TD5, TD10,
+        # TD11, TD17, TD18); uses the smoke-run helpers of smoke.jl.
+        include("mpc_training.jl")
+        # The training configs of the pilot (W12; TD1, TD8, no simulation) and the pilot
+        # report (W15; TD15), whose smoke run reuses the nominal run of mpc_training.jl.
+        include("mpc_training_configs.jl")
+        include("mpc_training_report.jl")
     end
 end
 

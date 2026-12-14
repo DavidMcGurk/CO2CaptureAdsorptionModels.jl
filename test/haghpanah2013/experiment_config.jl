@@ -231,11 +231,28 @@ end
         false
     end
     @test x2c_loaded
+    # The MPC training configs (W11 of the MPC plan) likewise, by their script's
+    # mpc_training_settings: their [numerics] and [css] are not those of cycle.jl or
+    # css_cycle.jl. A missing script fails the mpc_training configs only.
+    mpc = Module(gensym(:mpc_training))
+    mpc_loaded = try
+        Base.include(mpc, joinpath(root, "experiments", "mpc_training.jl"))
+        true
+    catch caught
+        caught isa SystemError || rethrow()
+        false
+    end
+    @test mpc_loaded
     # The array manifests of the Slurm wrapper (W14 of the MPC plan; [job] and [[members]],
     # no [phases]) are checked by its own reader, read_array_manifest, which also expands
     # the members with the launcher's batch_plan.
     array = Module(gensym(:array_check))
     Base.include(array, joinpath(root, "experiments", "array_check.jl"))
+    # The MPC pilot report configs (W15 of the MPC plan) by their script's report_settings,
+    # in a synthetic results root holding a directory for each run they name, as for the
+    # throughput report below.
+    mpc_report = Module(gensym(:mpc_training_report))
+    Base.include(mpc_report, joinpath(root, "experiments", "mpc_training_report.jl"))
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -250,17 +267,51 @@ end
     x2d_configs = String[]
     x2b_configs = String[]
     x2c_configs = String[]
+    mpc_configs = String[]
     css_configs = String[]
     x1_report_configs = String[]
     batch_configs = String[]
     array_manifests = String[]
     run_lists = String[]
+    mpc_report_configs = String[]
+    mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
     end
     @testset "$(relpath(file, root))" for file in sort!(files)
         config = TOML.parsefile(file)
+        # The generated MPC training configs (W12 of the MPC plan, experiments/configs/mpc_training/):
+        # run configs by mpc_training_settings, the batch by the launcher, the manifest by its
+        # reader, the run list against the configs beside it.
+        if occursin(joinpath("configs", "mpc_training", ""), file)
+            name = relpath(file, root)
+            if haskey(config, "phases")
+                @test launcher_loaded && !isempty(withenv(() -> call_sandbox(launcher, :batch_plan, config, root), TEST_GIT_ENV...))
+                push!(mpc_generated["batches"], name)
+            elseif haskey(config, "job") && haskey(config, "members")
+                @test !isempty(withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...).members)
+                push!(mpc_generated["manifests"], name)
+            elseif basename(file) == "run_list.toml"
+                stems = sort!([splitext(f)[1] for f in readdir(dirname(file)) if startswith(f, "mpc_train_")])
+                @test sort!([entry["stem"] for entry in config["runs"]]) == stems
+                push!(mpc_generated["run_lists"], name)
+            else
+                @test CO2CaptureAdsorptionModels.config_seed(config) isa Int
+                @test mpc_loaded && call_sandbox(mpc, :mpc_training_settings, config) isa NamedTuple
+                push!(mpc_generated["configs"], name)
+            end
+            continue
+        end
+        if startswith(basename(file), "mpc_training_report")
+            push!(mpc_report_configs, relpath(file, root))
+            runs_root = mktempdir()
+            for run in config["runs"], machine in ("mac", "cluster")
+                haskey(run, machine) && mkpath(joinpath(runs_root, run[machine]))
+            end
+            @test call_sandbox(mpc_report, :report_settings, config, runs_root, root) isa NamedTuple
+            continue
+        end
         if haskey(config, "phases")
             # batch_plan runs git on each member path: in the isolated git environment of
             # test/runs.jl, as in PF15, so that variables a git hook sets do not redirect it.
@@ -294,6 +345,11 @@ end
         if startswith(basename(file), "x2c_front_time")
             push!(x2c_configs, relpath(file, root))
             @test x2c_loaded && call_sandbox(x2c, :x2c_settings, config, root) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "mpc_training")
+            push!(mpc_configs, relpath(file, root))
+            @test mpc_loaded && call_sandbox(mpc, :mpc_training_settings, config) isa NamedTuple
             continue
         end
         haskey(config, "case") && @test call(:case_parameters, config) isa Haghpanah2013Parameters
@@ -356,6 +412,7 @@ end
         "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
     )
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
+    @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
     @test array_manifests == [joinpath("experiments", "configs", "cluster", "smoke.toml")]
     @test x1_report_configs == joinpath.("experiments", "configs", ["x1_report.toml", "x1_report_smoke.toml"])
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
@@ -405,4 +462,13 @@ end
         @test [(p["execution"]["julia_threads"], p["execution"]["blas_threads"]) for p in probes] == [(1, 1), (4, 1), (1, 10)]
     end
     @test run_lists == [joinpath("experiments", "configs", "x1", "run_list", "x1_runs.toml")]
+    # W12 and W15 of the MPC plan: the pilot's generated configs (TD1 checks them against
+    # the design file), one batch, two manifests and one run list; the report configs.
+    @test mpc_report_configs == joinpath.("experiments", "configs", ["mpc_training_report.toml", "mpc_training_report_smoke.toml"])
+    pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
+    @test !isempty(mpc_generated["configs"]) && all(startswith(pilot), mpc_generated["configs"])
+    @test mpc_generated["batches"] == [joinpath(pilot, "batch", "mpc_training_pilot.toml")]
+    # The restarts of P4 have their own manifest, submitted after the first (MPC plan Sec. 2.12).
+    @test mpc_generated["manifests"] == joinpath.(pilot, "cluster", ["mpc_training_pilot.toml", "mpc_training_pilot_restart.toml"])
+    @test mpc_generated["run_lists"] == [joinpath(pilot, "run_list.toml")]
 end

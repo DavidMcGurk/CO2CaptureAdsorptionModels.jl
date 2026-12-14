@@ -198,7 +198,7 @@ is_plain_file_name(name::AbstractString) = !isempty(name) && name == basename(na
 The hardware, thread and job fields of the provenance, read from the running process:
 the CPU model, LLVM CPU name, logical and usable CPU threads, total memory in bytes,
 machine triple, interactive and GC thread counts, BLAS thread count and configuration,
-and each variable of `ENVIRONMENT_PROVENANCE` that is set, as a string. A variable that
+the CPU target of the code compiled at run time (`-C`, `julia_jit_cpu_target`), and each variable of `ENVIRONMENT_PROVENANCE` that is set, as a string. A variable that
 is not set has no key.
 """
 function machine_provenance()
@@ -213,6 +213,7 @@ function machine_provenance()
         "gc_threads" => Threads.ngcthreads(),
         "blas_threads" => BLAS.get_num_threads(),
         "blas_config" => string(BLAS.get_config()),
+        "julia_jit_cpu_target" => unsafe_string(Base.JLOptions().cpu_target),
     )
     for (variable, key) in ENVIRONMENT_PROVENANCE
         value = get(ENV, variable, nothing)

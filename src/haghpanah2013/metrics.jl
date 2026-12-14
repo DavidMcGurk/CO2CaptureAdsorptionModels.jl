@@ -90,7 +90,7 @@ end
 Volumetric flow at the bed face of each step of `rec`, m³ s⁻¹: F / c_up, which equals
 ε π r_in² v at the face, the Q of Eqs. (66)-(69), with v the interstitial velocity. Used
 for the valve steps (pressurisation, blowdown, evacuation; plan Q2); the adsorption step
-uses v̄ = 1 instead (Eq. 14).
+uses v̄ = 1 instead (Eq. 14), or, in the MPC plant, each segment's own v_feed (D012).
 Ref: [haghpanah2013, Eqs. (66)-(69)]
 """
 face_flow(rec::DeviceRecord) = rec.F ./ rec.c_up
@@ -157,8 +157,8 @@ end
 Energy of the adsorption step, J, from the face volumetric flow `Q` (m³ s⁻¹) and the
 pressure `P` (Pa) at Z = 0 at the end of each step of length `Δt` (s): compression from
 P_f to P, as printed, with no zero branch, so steps with P < P_f subtract. For the
-adsorption step, Q = ε π r_in² v_feed (v̄ = 1, Eq. 14) and P from
-`inlet_face_pressure` (plan Q2).
+adsorption step, Q = ε π r_in² v_feed (v̄ = 1, Eq. 14; in the MPC plant, each segment's
+own v_feed, D012) and P from `inlet_face_pressure` (plan Q2).
 Ref: [haghpanah2013, Eq. (67)]
 """
 function E_ads(Q::AbstractVector{<:Real}, P::AbstractVector{<:Real}, Δt::AbstractVector{<:Real}, e::EnergyParameters)

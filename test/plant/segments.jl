@@ -71,7 +71,7 @@ The accepted ministep lengths `dt` (s) of consecutive segments divided among the
 `records`, each taking as many as it holds ministeps.
 """
 function split_ministeps(dt::AbstractVector{<:Real}, records::AbstractVector{<:SegmentRecord})
-    stops = cumsum([length(record.Δt) for record in records])
+    stops = cumsum([length(record.dt) for record in records])
     starts = [1; stops[1:(end - 1)] .+ 1]
     return [Float64[dt[k] for k in a:min(b, length(dt))] for (a, b) in zip(starts, stops)]
 end
@@ -299,7 +299,7 @@ Whether two `advance` results hold bitwise the same state, devices included, the
 position and the same ministep lengths.
 """
 function same_segment(a::Tuple, b::Tuple)
-    return bitwise_equal(a[1], b[1]) && a[2] == b[2] && a[3].Δt == b[3].Δt
+    return bitwise_equal(a[1], b[1]) && a[2] == b[2] && a[3].dt == b[3].dt
 end
 
 @testset "PI4: segment stages at nominal decisions and elapsed = 0 equal Mocca's compiled stages; feed rate; D_L [frozen path cycle_process; plan Secs. 2.3, 2.5; haghpanah2013, Eq. (42)]" begin
@@ -320,7 +320,7 @@ end
     D_L_model = only(model.process.parameters[BED][:AxialDispersion])
     @test D_L_model == only(frozen.parameters[BED][:AxialDispersion])
     # rtol 1e-12: Eq. (42), one sum of two products, in another operation order; a few ulp.
-    @test D_L_model ≈ CO2CaptureAdsorptionModels.D_L(model.p) rtol = 1.0e-12
+    @test isapprox(D_L_model, CO2CaptureAdsorptionModels.D_L(model.p); rtol = 1.0e-12)
 end
 
 @testset "PI5: step layout P3, segment_steps and step_grid [plan Sec. 2.3, question 3; D004]" begin
@@ -520,8 +520,8 @@ end
             @test 0 < caught.completed < caught.requested
             @test 0 < caught.t_simulated < caught.t_requested
             # Sums of at most n report steps: n additions.
-            @test caught.t_simulated ≈ sum(requested[1:caught.completed]) rtol = length(requested) * eps()
-            @test caught.t_requested ≈ 4.0 rtol = length(requested) * eps()
+            @test isapprox(caught.t_simulated, sum(requested[1:caught.completed]); rtol = length(requested) * eps())
+            @test isapprox(caught.t_requested, 4.0; rtol = length(requested) * eps())
             message = sprint(showerror, caught)
             @test occursin("press", message) && occursin("$(caught.t_simulated) s", message) && occursin("$(caught.t_requested) s", message)
         end
@@ -574,7 +574,7 @@ end
         @test length(tail) == 1
 
         # The head is a prefix of the one call: bitwise at the break.
-        n_head = length(head.Δt)
+        n_head = length(head.dt)
         @test 0 < n_head < length(whole.states)
         n_head < length(whole.states) && @test bitwise_equal(get_state(model, whole.states[n_head]).bed, head_state.bed)
 
@@ -626,7 +626,7 @@ end
         # P_end + (P_start − P_end) exp(−λ (t_el + Δt)), with Δt the first resumed
         # ministep from Jutul's report; PLANT_PORT_RTOL, the port equation's criterion.
         expected = ramp_pressure(ramp.P_start, ramp.P_end, o.λ, run.t_break + first(run.dt_tail))
-        @test first(observed) ≈ expected rtol = PLANT_PORT_RTOL
+        @test isapprox(first(observed), expected; rtol = PLANT_PORT_RTOL)
     end
 end
 
@@ -645,10 +645,10 @@ end
         accepted = take_accepted!(rows)
         @test position == CyclePosition(2, :press, 0.0)
         @test [record.step for record in records] == collect(CYCLE_STEPS)
-        @test length(accepted) == sum(record -> length(record.Δt), records)
+        @test length(accepted) == sum(record -> length(record.dt), records)
         # Exact: a record's ministep lengths are those Jutul ran, from the model's own hook
         # (plan Sec. 11, finding (1)), which the test's hook sees too.
-        @test reduce(vcat, [record.Δt for record in records]) == accepted
+        @test reduce(vcat, [record.dt for record in records]) == accepted
         dt = split_ministeps(accepted, records)
         ads, bd = records[step_index(:ads)], records[step_index(:bd)]
 
@@ -665,7 +665,7 @@ end
         ledger = combine([segment_ledger(model, record) for record in records])
         @test ledger.duration == [o.t_press, t_ads, o.t_bd, o.t_evac]
         # Four durations summed, possibly in another order; a few ulp.
-        @test cycle_outcome(ledger, p).t_cycle ≈ o.t_press + t_ads + o.t_bd + o.t_evac rtol = 1.0e-12
+        @test isapprox(cycle_outcome(ledger, p).t_cycle, o.t_press + t_ads + o.t_bd + o.t_evac; rtol = 1.0e-12)
         # Each open pair holds the moles of its whole realised record; exact, because the
         # other segments add zeros to that entry.
         @testset "moles of $device in $step" for (device, step) in ((FEED_DEVICE, :ads), (PRODUCT_DEVICE, :ads), (PRODUCT_DEVICE, :bd))
@@ -696,7 +696,7 @@ end
     state, position, records = advance_to(model, states[3], CyclePosition(1, :bd, 0.0), CyclePosition(2, :press, 0.0), decision, feed)
     accepted = take_accepted!(rows)
     @test [record.step for record in records] == [:bd, :evac]
-    @test length(accepted) == sum(record -> length(record.Δt), records)
+    @test length(accepted) == sum(record -> length(record.dt), records)
     dt = split_ministeps(accepted, records)
     @test position == CyclePosition(2, :press, 0.0)
     _, _, press = advance(model, state, position, 2.0, decision, feed)
@@ -788,7 +788,7 @@ end
         if record.step == :ads
             # Q_feed = ε A v_feed at the bed-side pressure and the feed temperature; the
             # device law converges to PLANT_PORT_RTOL of its flow.
-            Q_feed = c.ε * π * c.r_in^2 * feed.v_feed
+            Q_feed = c.ε * pi * c.r_in^2 * feed.v_feed
             @test all(isapprox.(device.F ./ device.c_up .* device.P_in ./ device.P_out, Q_feed; rtol = PLANT_PORT_RTOL))
         end
     end
@@ -936,16 +936,16 @@ end
     @test advance(model, state, position, 1.0, decision, feed)[2] == CyclePosition(1, :press, 2.0)
 end
 
-@testset "PI40: one decision per cycle, held in the position [plan Sec. 2.11, B3, TD5; D011; decision of 2026-12-09]" begin
+@testset "PI40: one decision per cycle, fixed by the first blowdown segment and held in the position [plan Sec. 2.11, B3, TD5; D011; decisions of 2026-12-09 and 2026-12-11]" begin
     (; p, states, state0, feed) = plant_fixtures()
     o = p.operating
     # Test inputs inside `plant_bounds`: the nominal decision d; d′ with both values
     # changed, d_P with only P_I and d_t with only t_ads changed (PI10's and PI11's).
     d = nominal_decision(p)
-    d′ = CycleDecision(o.t_ads - 4.0, 1.5 * o.P_I)
+    d2 = CycleDecision(o.t_ads - 4.0, 1.5 * o.P_I)
     d_P = CycleDecision(o.t_ads, 1.5 * o.P_I)
     d_t = CycleDecision(o.t_ads + 2.5, o.P_I)
-    @test d′.t_ads != d.t_ads && d′.P_I != d.P_I && o.P_L < d′.P_I < o.P_H
+    @test d2.t_ads != d.t_ads && d2.P_I != d.P_I && o.P_L < d2.P_I < o.P_H
     rows = NamedTuple[]
     model = plant_model(; post_ministep_hook = recording_hook(rows))
     # The message and the number of ministeps the hook saw, accepted or not.
@@ -962,9 +962,11 @@ end
         end
     end
 
-    # 3 s of adsorption under d from the fixture's end of pressurisation; (d)-(g) and (i)
-    # start from here.
-    state_c, position_c, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 3.0, d, feed)
+    # 3 s of adsorption under d from the fixture's end of pressurisation; (b) and (i) start
+    # from here.
+    state_a, position_a, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 3.0, d, feed)
+    # 3 s of blowdown under d from the fixture's end of adsorption; (c)-(g) start from here.
+    state_c, position_c, _ = advance(model, states[3], CyclePosition(1, :bd, 0.0), 3.0, d, feed)
 
     @testset "(a) constructor, equality and hash" begin
         @test CyclePosition(1, :press, 0.0).decision === nothing
@@ -977,24 +979,42 @@ end
         @test Dict(with => 1)[without] == 1
     end
 
-    @testset "(b) pressurisation does not fix the decision" begin
+    @testset "(b) pressurisation and adsorption do not fix the decision" begin
         state, position, _ = advance(model, state0, CyclePosition(1, :press, 0.0), 2.0, d, feed)
         @test position == CyclePosition(1, :press, 2.0)
         @test position.decision === nothing
-        accepted = refusal(() -> advance(model, state, position, o.t_press - 2.0, d′, feed))
+        accepted = refusal(() -> advance(model, state, position, o.t_press - 2.0, d2, feed))
         @test accepted.message === nothing && accepted.ministeps > 0
         # A start that carries a decision passes it through, and refuses another one.
         carrying = CyclePosition(1, :press, 0.0, d)
         _, position, _ = advance(model, state0, carrying, 2.0, d, feed)
         @test position == CyclePosition(1, :press, 2.0)
         @test position.decision === d
-        refused = refusal(() -> advance(model, state0, carrying, 2.0, d′, feed))
-        test_names_both(refused.message, d, d′)
+        refused = refusal(() -> advance(model, state0, carrying, 2.0, d2, feed))
+        test_names_both(refused.message, d, d2)
+        @test refused.ministeps == 0
+        # Two adsorption segments under different plans are both accepted, and neither
+        # leaves a decision in the position.
+        @test position_a == CyclePosition(1, :ads, 3.0)
+        @test position_a.decision === nothing
+        empty!(rows)
+        _, position, _ = advance(model, state_a, position_a, 1.0, d2, feed)
+        @test length(rows) > 0
+        @test position == CyclePosition(1, :ads, 4.0)
+        @test position.decision === nothing
+        # As in pressurisation, an adsorption start that carries a decision passes it
+        # through and refuses another one.
+        carrying = CyclePosition(1, :ads, 0.0, d)
+        _, position, _ = advance(model, states[2], carrying, 2.0, d, feed)
+        @test position == CyclePosition(1, :ads, 2.0)
+        @test position.decision === d
+        refused = refusal(() -> advance(model, states[2], carrying, 2.0, d2, feed))
+        test_names_both(refused.message, d, d2)
         @test refused.ministeps == 0
     end
 
-    @testset "(c) adsorption fixes the decision" begin
-        @test position_c == CyclePosition(1, :ads, 3.0)
+    @testset "(c) blowdown fixes the decision" begin
+        @test position_c == CyclePosition(1, :bd, 3.0)
         @test position_c.decision === d
     end
 
@@ -1021,14 +1041,12 @@ end
         @test accepted.message === nothing && accepted.ministeps == 0
     end
 
-    # Adsorption, blowdown and evacuation of cycle 1 under d, each run to its end; (g), (h).
-    state_bd, position_bd, _ = advance(model, state_c, position_c, o.t_ads - 3.0, d, feed)
-    state_evac, position_evac, _ = advance(model, state_bd, position_bd, o.t_bd, d, feed)
+    # Blowdown from (c)'s position and evacuation of cycle 1 under d, each run to its end;
+    # (g), (h).
+    state_evac, position_evac, _ = advance(model, state_c, position_c, o.t_bd - 3.0, d, feed)
     state_next, position_next, _ = advance(model, state_evac, position_evac, o.t_evac, d, feed)
 
-    @testset "(g) carried across step boundaries" begin
-        @test position_bd == CyclePosition(1, :bd, 0.0)
-        @test position_bd.decision === d
+    @testset "(g) carried from blowdown into evacuation" begin
         @test position_evac == CyclePosition(1, :evac, 0.0)
         @test position_evac.decision === d
     end
@@ -1039,16 +1057,16 @@ end
         state, position, _ = advance(model, state_next, position_next, o.t_press, d, feed)
         @test position == CyclePosition(2, :ads, 0.0)
         @test position.decision === nothing
-        accepted = refusal(() -> advance(model, state, position, 1.0, d′, feed))
+        accepted = refusal(() -> advance(model, state, position, 1.0, d2, feed))
         @test accepted.message === nothing && accepted.ministeps > 0
     end
 
     @testset "(i) a position built without a decision accepts another one" begin
-        hand_built = CyclePosition(1, :ads, 3.0)
+        hand_built = CyclePosition(1, :bd, 3.0)
         @test hand_built == position_c
-        _, position, _ = advance(model, state_c, hand_built, 1.0, d′, feed)
-        @test position == CyclePosition(1, :ads, 4.0)
-        @test position.decision === d′
+        _, position, _ = advance(model, state_c, hand_built, 1.0, d2, feed)
+        @test position == CyclePosition(1, :bd, 4.0)
+        @test position.decision === d2
     end
 
     @testset "(j) two rollouts from one start on one model, t_ads = $(o.t_ads - 4.0) s and $(o.t_ads + 2.5) s" begin
@@ -1057,6 +1075,15 @@ end
             decision = CycleDecision(t_ads, o.P_I)
             _, position, _ = advance(model, states[2], start, 2.0, decision, feed)
             @test position == CyclePosition(1, :ads, 2.0)
+            @test position.decision === nothing
+        end
+        @test start.decision === nothing
+        # The same pair in blowdown, P_I = $(o.P_I) Pa and $(1.5 * o.P_I) Pa: each carries its own.
+        start = CyclePosition(1, :bd, 0.0)
+        for P_I in (o.P_I, 1.5 * o.P_I)
+            decision = CycleDecision(o.t_ads, P_I)
+            _, position, _ = advance(model, states[3], start, 2.0, decision, feed)
+            @test position == CyclePosition(1, :bd, 2.0)
             @test position.decision === decision
         end
         @test start.decision === nothing
@@ -1067,17 +1094,31 @@ end
         state, position, _ = advance_to(model, states[3], CyclePosition(1, :bd, 0.0), target, d, feed)
         @test position == target
         @test position.decision === d
-        refused = refusal(() -> advance_to(model, state, position, CyclePosition(1, :evac, 0.0), d′, feed))
-        test_names_both(refused.message, d, d′)
+        refused = refusal(() -> advance_to(model, state, position, CyclePosition(1, :evac, 0.0), d2, feed))
+        test_names_both(refused.message, d, d2)
         @test refused.ministeps == 0
         # Also when there is nothing to simulate.
-        refused = refusal(() -> advance_to(model, state, position, position, d′, feed))
-        test_names_both(refused.message, d, d′)
+        refused = refusal(() -> advance_to(model, state, position, position, d2, feed))
+        test_names_both(refused.message, d, d2)
         @test refused.ministeps == 0
         # A target that carries a decision is not what is returned.
         next_cycle = CyclePosition(2, :press, 1.0, d)
         _, reached, _ = advance_to(model, states[4], CyclePosition(1, :evac, 0.0), next_cycle, d, feed)
         @test reached == next_cycle
         @test reached.decision === nothing
+    end
+
+    @testset "(l) an adsorption segment under the initial plan, then one under a revised plan from the second decision point tau + t_solve" begin
+        # PI12's case (test inputs): the initial plan d until 6 s, the revised plan d′ from
+        # there; the step ends at d′.t_ads.
+        state, position, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 6.0, d, feed)
+        @test position == CyclePosition(1, :ads, 6.0)
+        @test position.decision === nothing
+        empty!(rows)
+        _, position, record = advance(model, state, position, d2.t_ads - 6.0, d2, feed)
+        @test length(rows) > 0
+        @test position == CyclePosition(1, :bd, 0.0)
+        @test position.decision === nothing
+        @test record.t_end == d2.t_ads
     end
 end

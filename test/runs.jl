@@ -193,6 +193,7 @@ const PROVENANCE_FIELDS = (
     "hostname", "seed", "start_time", "end_time", "departures",
     "cpu_model", "cpu_name", "cpu_threads", "effective_cpu_threads", "total_memory_bytes", "machine",
     "interactive_threads", "gc_threads", "blas_threads", "blas_config", "maxrss_bytes",
+    "julia_jit_cpu_target",
 )
 
 @testset "R7: every provenance field is present and non-empty [experiments rule; A2b W2]" begin

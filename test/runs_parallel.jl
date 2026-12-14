@@ -112,6 +112,19 @@ const ENVIRONMENT_FIELDS = (
     end
 end
 
+@testset "TD12 (h): the provenance records the CPU target of the running process, julia_jit_cpu_target [MPC plan Sec. 2.13]" begin
+    repository = test_repository(mktempdir())
+    config = test_config(mktempdir())
+    # JULIA_CPU_TARGET sets only the package images' target; the code compiled at run time
+    # follows -C, which Base.JLOptions() holds (TD12 (f)).
+    run = withenv("JULIA_CPU_TARGET" => "td12h-environment") do
+        test_start_run("x1", config; root = mktempdir(), repository, start_time = T0)
+    end
+    record = provenance_record(run)
+    @test get(record, "julia_jit_cpu_target", nothing) == unsafe_string(Base.JLOptions().cpu_target)
+    @test get(record, "julia_cpu_target", nothing) == "td12h-environment"
+end
+
 @testset "PF4: outputs are appended only to files the run created, in whole lines [experiments rule (write-once); A2b W4]" begin
     repository = test_repository(mktempdir())
     config = test_config(mktempdir())
