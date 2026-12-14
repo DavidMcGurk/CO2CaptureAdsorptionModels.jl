@@ -277,7 +277,7 @@ function feed_settings(config::AbstractDict, p::Haghpanah2013Parameters, t_neede
     design = FeedDesign(;
         hold = real("hold", "s"), duration = real("duration", "s"), v_0 = o.v_feed,
         load_range = pair("load_range", "load"), level_dwell = real("level_dwell", "s"),
-        ramp_rate = real("ramp_rate", "load s⁻¹"), load_table = list("load_table", "load"), y_table = list("y_table", "1"),
+        ramp_rate = real("ramp_rate", "load/s"), load_table = list("load_table", "load"), y_table = list("y_table", "1"),
         flow_table = list("flow_table", "1"), sigma_y = real("sigma_y", "1"), corr_time_y = real("corr_time_y", "s"),
         sigma_f = real("sigma_f", "1"), corr_time_f = real("corr_time_f", "s"), rho = real("rho", "1"),
         y_range = pair("y_range", "1"), flow_range = pair("flow_range", "1"),

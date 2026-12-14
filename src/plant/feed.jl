@@ -45,7 +45,7 @@ struct FeedTrajectory{V <: Real}
             )
             require_positive_finite(:flow_factor, flow_factor[k], "")
         end
-        require_positive_finite(:v_0, v_0, "m s⁻¹")
+        require_positive_finite(:v_0, v_0, "m/s")
         return new{V}(kind, t, y_feed, flow_factor, v_0, t_end)
     end
 end
@@ -186,8 +186,8 @@ function FeedDesign(;
         flow_range::Tuple{Real, Real},
     )
     for (name, value, unit) in (
-            (:hold, hold, "s"), (:duration, duration, "s"), (:v_0, v_0, "m s⁻¹"),
-            (:level_dwell, level_dwell, "s"), (:ramp_rate, ramp_rate, "load s⁻¹"), (:corr_time_y, corr_time_y, "s"),
+            (:hold, hold, "s"), (:duration, duration, "s"), (:v_0, v_0, "m/s"),
+            (:level_dwell, level_dwell, "s"), (:ramp_rate, ramp_rate, "load/s"), (:corr_time_y, corr_time_y, "s"),
             (:corr_time_f, corr_time_f, "s"),
         )
         require_positive_finite(name, value, unit)

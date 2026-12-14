@@ -672,7 +672,7 @@ end
     end
 end
 
-@testset "β3: cycles.csv beta: the stream-total formula on the row's own ledger columns, bit for bit [formal statement, Prediction model; plan question 27]" begin
+@testset "beta3: cycles.csv beta: the stream-total formula on the row's own ledger columns, bit for bit [formal statement, Prediction model; plan question 27]" begin
     cycles = td_table(td_nominal_run().directory, "cycles.csv")
     @test "beta" in cycles.header
     @test length(cycles.rows) >= 2

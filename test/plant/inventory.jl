@@ -75,7 +75,7 @@ term B_fp (1e-12 mol) is left out.
 function inventory_beta_checks(
         model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
     )
-    @testset "β2: beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
+    @testset "beta2: beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
         forms = inventory_beta_forms(model, records, start, stop)
         @test forms.bound > 0
         @test abs(forms.stream - forms.inventory) <= forms.bound
@@ -97,7 +97,7 @@ end
     # The plan's "round-off" (Sec. 4, amendment of 2026-12-09): an N-term sum of equal positive terms; Mocca's cell volume differs from ε A L / N by an ulp.
     rtol = 2 * N * eps()
     @testset "$name" for (name, inventory) in (
-            ("cell volumes ε ΔV and (1 - ε) ΔV passed in", bed_inventory(bed, fill(c.ε * dV, N), fill((1 - c.ε) * dV, N), R_M)),
+            ("cell volumes eps dV and (1 - eps) dV passed in", bed_inventory(bed, fill(c.ε * dV, N), fill((1 - c.ε) * dV, N), R_M)),
             ("through the model, with Mocca's volumes", bed_inventory(model, PlantState(bed))),
         )
         @testset "$component" for (i, component) in enumerate(("CO2", "N2"))

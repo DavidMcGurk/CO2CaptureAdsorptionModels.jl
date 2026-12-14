@@ -139,7 +139,7 @@ function check_timing(timing::DecisionTiming; max_dt::Real, first_dt::Real, min_
     is_multiple(timing.t_solve, max_dt) || throw(
         ArgumentError(
             "t_solve = $(with_unit(timing.t_solve, "s")) is not a multiple of max_dt = $(with_unit(max_dt, "s")), " *
-                "so the later effect times τ + t_solve are not on the step grid",
+                "so the later effect times tau + t_solve are not on the step grid",
         ),
     )
     for (name, interval) in ((:fine, timing.fine), (:coarse, timing.coarse))
@@ -251,7 +251,7 @@ function admit_plan(
     plan === nothing && return PlanRecord(tau, nothing, :none, "")
     earliest = earliest_stop(timing, tau)
     if plan.t_ads < earliest
-        reason = "t_ads = $(with_unit(plan.t_ads, "s")) is before τ + t_solve = $(with_unit(earliest, "s")) " *
+        reason = "t_ads = $(with_unit(plan.t_ads, "s")) is before tau + t_solve = $(with_unit(earliest, "s")) " *
             "(t_solve = $(with_unit(timing.t_solve, "s")))"
         return PlanRecord(tau, plan, :refused, reason)
     end

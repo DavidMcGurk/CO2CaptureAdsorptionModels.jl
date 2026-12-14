@@ -62,7 +62,7 @@ function css_handover(css::AbstractDict)
     (value isa AbstractFloat && 0 < value < 1) && return Float64(value)
     throw(
         ArgumentError(
-            "[css] handover must be a number of plain cycles (an integer ≥ 0) or a cycle change in (0, 1) (1), " *
+            "[css] handover must be a number of plain cycles (an integer >= 0) or a cycle change in (0, 1) (1), " *
                 "got $(repr(value))",
         ),
     )

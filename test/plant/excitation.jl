@@ -64,7 +64,7 @@ end
     policy = excitation_test_policy(; feedback = true, K_baseline = 100.0, dwell = (1, 4))
     n = 120
 
-    @testset "class shares: largest-remainder counts, exact when shares × blocks are whole" begin
+    @testset "class shares: largest-remainder counts, exact when shares * blocks are whole" begin
         @test class_counts(10, (0.5, 0.3, 0.2)) == (5, 3, 2)
         @test class_counts(20, (0.5, 0.3, 0.2)) == (10, 6, 4)
         # 7 blocks: 3.5, 2.1, 1.4 → floors 3, 2, 1 and the one left to the largest remainder.

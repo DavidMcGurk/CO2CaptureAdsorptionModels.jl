@@ -196,10 +196,10 @@ function test_against_hand(run::NamedTuple, by_hand::NamedTuple, press::SegmentR
     return nothing
 end
 
-@testset "PI12: a revised plan at the second decision point τ against a hand-built segment list with that plan from τ + t_solve [plan Sec. 2.4, rules 0-3; determinism]" begin
+@testset "PI12: a revised plan at the second decision point tau against a hand-built segment list with that plan from tau + t_solve [plan Sec. 2.4, rules 0-3; determinism]" begin
     (; d, records, model, revised, revision, revision_by_hand, every_point, every_point_by_hand) = driver_fixtures()
 
-    @testset "a non-nominal plan at the second decision point, τ = 6 s, in force from 8 s" begin
+    @testset "a non-nominal plan at the second decision point, tau = 6 s, in force from 8 s" begin
         plans = revision.record.plans
         @test [r.tau for r in plans] == [2.0, 6.0]
         @test [r.status for r in plans] == [:none, :accepted]

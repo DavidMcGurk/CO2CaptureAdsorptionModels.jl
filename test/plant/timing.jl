@@ -71,7 +71,7 @@ end
         @test run.stop.source == 2
     end
 
-    @testset "a revision too late (t_ads between τ and τ + t_solve) is refused and recorded" begin
+    @testset "a revision too late (t_ads between tau and tau + t_solve) is refused and recorded" begin
         plans = Dict(30.0 => CycleDecision(33.0, 3.0e4))
         run = protocol_run(repeated, initial, plans, o, bounds, no_boundaries)
         @test run.times == [10.0, 30.0, 50.0, 70.0, 90.0, 95.0]
@@ -84,7 +84,7 @@ end
         @test run.stop.source == 0
     end
 
-    @testset "a plan violating t_solve (t_ads before τ) is refused; the previous plan stays" begin
+    @testset "a plan violating t_solve (t_ads before tau) is refused; the previous plan stays" begin
         plans = Dict(30.0 => CycleDecision(120.0, 3.0e4), 50.0 => CycleDecision(45.0, 4.0e4))
         run = protocol_run(repeated, initial, plans, o, bounds, no_boundaries)
         @test [r.status for r in run.records[1:3]] == [:none, :accepted, :refused]
@@ -93,7 +93,7 @@ end
         @test run.stop.source == 2
     end
 
-    @testset "a plan at exactly τ + t_solve is accepted and ends the step then" begin
+    @testset "a plan at exactly tau + t_solve is accepted and ends the step then" begin
         plans = Dict(30.0 => CycleDecision(34.0, 3.0e4))
         run = protocol_run(repeated, initial, plans, o, bounds, no_boundaries)
         # After 30 s the next point would be 35 s, and 35 + 4 > 34: committed.
@@ -248,7 +248,7 @@ end
         @test timing_refusal(no_decision_timing(; min_gap = 2.0^-5); late...) === nothing
     end
 
-    @testset "an effect time τ + t_solve off the grid is refused" begin
+    @testset "an effect time tau + t_solve off the grid is refused" begin
         gap = 2.0^-6
         # One decision at 0 s, effect at 0.5 s (between 0.4375 and 0.9375 s).
         refused(single_decision_timing(; start = 0.0, t_solve = 0.5, min_gap = gap), grid, "t_solve")

@@ -74,7 +74,7 @@ end
         @test_throws ArgumentError table_feed([0.0, 10.0], [0.1, 0.1], [1.0, 1.0]; v_0 = 1.0, t_end = 5.0)
     end
 
-    @testset "AR(1) recurrence noise_{k+1} = a_ar noise_k + σ √(1 - a_ar²) ε_k on given innovations, exact" begin
+    @testset "AR(1) recurrence noise_{k+1} = a_ar noise_k + sigma sqrt(1 - a_ar^2) eps_k on given innovations, exact" begin
         noise_0, sigma, a_ar = 0.125, 0.25, 0.6
         eps = [0.5, -1.0, 2.0]
         noise = ar1_noise(noise_0, eps, sigma, a_ar)
@@ -86,14 +86,14 @@ end
         @test ar1_coefficient(10.0, 60.0) == exp(-10.0 / 60.0)
     end
 
-    @testset "correlated innovations ε₂ = ρ ε₁ + √(1 - ρ²) η on given innovations, exact" begin
+    @testset "correlated innovations eps_2 = rho eps_1 + sqrt(1 - rho^2) eta on given innovations, exact" begin
         eps_1, eta, rho = [1.0, -0.5, 0.25], [0.25, 2.0, -1.0], 0.6
         @test correlated_innovations(eps_1, eta, rho) == [rho * eps_1[k] + sqrt(1 - rho^2) * eta[k] for k in 1:3]
         @test_throws ArgumentError correlated_innovations(eps_1, eta[1:2], rho)
         @test_throws ArgumentError correlated_innovations(eps_1, eta, 1.5)
     end
 
-    @testset "innovations drawn in pairs (ε₁, η); sample correlation of n = 10 000 within 3 standard errors of ρ" begin
+    @testset "innovations drawn in pairs (eps_1, eta); sample correlation of n = 10 000 within 3 standard errors of rho" begin
         n, rho = 10_000, 0.6
         rng = StableRNG(2026)
         draws = randn(copy(rng), 2n)

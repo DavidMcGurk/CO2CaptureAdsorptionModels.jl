@@ -65,7 +65,7 @@ function ExcitationPolicy(;
     abs(sum(shares) - 1) <= 4 * eps(float(typeof(sum(shares)))) ||
         throw(ArgumentError("shares must sum to 1, got $shares with the sum $(sum(shares))"))
     1 <= dwell[1] <= dwell[2] ||
-        throw(ArgumentError("dwell must satisfy 1 ≤ min ≤ max (cycles), got $dwell"))
+        throw(ArgumentError("dwell must satisfy 1 <= min <= max (cycles), got $dwell"))
     require_within(:P_I_nominal, P_I_nominal, "Pa", :P_I_min => bounds.P_I_min, :P_I_max => bounds.P_I_max)
     V = promote_type(
         typeof(K_baseline), typeof(band), typeof(Pu_target), typeof(P_I_nominal), typeof.(shares)...,

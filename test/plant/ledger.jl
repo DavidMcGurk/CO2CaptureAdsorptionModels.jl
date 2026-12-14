@@ -351,7 +351,7 @@ end
     end
 end
 
-@testset "β1: beta from stream totals: hand-built ledger [formal statement, Prediction model; plan question 27]" begin
+@testset "beta1: beta from stream totals: hand-built ledger [formal statement, Prediction model; plan question 27]" begin
     p = haghpanah2013_parameters()
     # Test inputs (CO2, N2), mol: n_fed = 0.25 + 0.75 = 1, n_evac = 0.5, n_raff = 0.25 and
     # n_bd = 0.125 of CO2, so beta = (1 - 0.5 - 0.25 - 0.125) / 1 = 0.125. Dyadic values:
@@ -371,7 +371,7 @@ end
     @test outcome.beta === 0.125
 end
 
-@testset "β4: cycle_outcome is type-stable with its beta field, on the nominal fixture cycle [julia-code rules, Style: @inferred]" begin
+@testset "beta4: cycle_outcome is type-stable with its beta field, on the nominal fixture cycle [julia-code rules, Style: @inferred]" begin
     (; p, model, records) = plant_fixtures()
     ledger = combine([segment_ledger(model, record) for record in records])
     outcome = @inferred cycle_outcome(ledger, p)

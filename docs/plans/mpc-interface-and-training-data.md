@@ -400,10 +400,10 @@ Prefixes PI (plant interface) and TD (training data); neither is in use. All are
 
 | # | Test | Expected value, tolerance | Source | Shown to fail by |
 |---|---|---|---|---|
-| β1 | `cycle_outcome` on a hand-built ledger with dyadic CO2 amounts: n_fed = 0.25 + 0.75, n_evac = 0.5, n_raff = 0.25, n_bd = 0.125 mol | n_fed = 1 and β = 0.125, tolerance 0 (every difference and the quotient are exact in binary) | formal statement, Prediction model; question 27 | n_bd left out of β; n_fed taken from adsorption only |
-| β2 | β against the inventory form ΔN_bed,CO2/n_fed on the three PI18 cycles | B_k/n_fed > 0; \|β − β_inventory\| ≤ B_k/n_fed (B_k alone, without B_fp) | plant-interface derivation, INV-1, INV-4 to INV-6 | β scaled by 1.01; the bound set to zero |
-| β3 | The column `beta` of `cycles.csv` of the TD2 nominal smoke run (at least two cycles), every row | bit for bit equal to the formula on the row's own ledger columns, in `cycle_outcome`'s order of operations | formal statement, Prediction model; question 27; Sec. 2.11 | the column written from Re; a row-count threshold above the run's cycles |
-| β4 | `cycle_outcome` on the nominal fixture cycle | `@inferred`; β a Float64 | `.claude/rules/julia-code.md` (Style) | β `nothing` on one branch; β converted to Float32 |
+| beta1 | `cycle_outcome` on a hand-built ledger with dyadic CO2 amounts: n_fed = 0.25 + 0.75, n_evac = 0.5, n_raff = 0.25, n_bd = 0.125 mol | n_fed = 1 and β = 0.125, tolerance 0 (every difference and the quotient are exact in binary) | formal statement, Prediction model; question 27 | n_bd left out of β; n_fed taken from adsorption only |
+| beta2 | β against the inventory form ΔN_bed,CO2/n_fed on the three PI18 cycles | B_k/n_fed > 0; \|β − β_inventory\| ≤ B_k/n_fed (B_k alone, without B_fp) | plant-interface derivation, INV-1, INV-4 to INV-6 | β scaled by 1.01; the bound set to zero |
+| beta3 | The column `beta` of `cycles.csv` of the TD2 nominal smoke run (at least two cycles), every row | bit for bit equal to the formula on the row's own ledger columns, in `cycle_outcome`'s order of operations | formal statement, Prediction model; question 27; Sec. 2.11 | the column written from Re; a row-count threshold above the run's cycles |
+| beta4 | `cycle_outcome` on the nominal fixture cycle | `@inferred`; β a Float64 | `.claude/rules/julia-code.md` (Style) | β `nothing` on one branch; β converted to Float32 |
 
 **Protocol, modes and measurements (`test/plant/driver.jl`, `measurement.jl`; stage 2)**
 

@@ -1108,7 +1108,7 @@ end
         @test reached.decision === nothing
     end
 
-    @testset "(l) an adsorption segment under the initial plan, then one under a revised plan from the second decision point τ + t_solve" begin
+    @testset "(l) an adsorption segment under the initial plan, then one under a revised plan from the second decision point tau + t_solve" begin
         # PI12's case (test inputs): the initial plan d until 6 s, the revised plan d′ from
         # there; the step ends at d′.t_ads.
         state, position, _ = advance(model, states[2], CyclePosition(1, :ads, 0.0), 6.0, d, feed)

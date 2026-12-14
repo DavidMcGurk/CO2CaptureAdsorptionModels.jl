@@ -61,7 +61,7 @@ const UNITS = Dict(
     "P_L" => "Pa", "max_dt" => "s", "first_dt" => "s", "min_dt" => "s", "t_ads_min" => "s", "t_ads_max" => "s",
     "P_I_min" => "Pa", "P_I_max" => "Pa", "start" => "s", "coarse" => "s", "fine" => "s", "window" => "s",
     "t_solve" => "s", "min_gap" => "s", "adsorption_times" => "s", "T_positions" => "m", "P_positions" => "m",
-    "sampling_interval" => "s", "hold" => "s", "duration" => "s", "level_dwell" => "s", "ramp_rate" => "load s⁻¹",
+    "sampling_interval" => "s", "hold" => "s", "duration" => "s", "level_dwell" => "s", "ramp_rate" => "load/s",
     "corr_time_y" => "s", "corr_time_f" => "s", "K_baseline" => "s per unit purity", "amplitude_t_ads" => "s", "amplitude_P_I" => "Pa",
     "dwell" => "cycles",
 )
@@ -167,7 +167,7 @@ function class_margin(design::CO2CaptureAdsorptionModels.FeedDesign, class::Abst
         (minimum(values) - margin * sigma >= range[1] && maximum(values) + margin * sigma <= range[2]) || throw(
             ArgumentError(
                 "[classes.$class] load_range = $(design.load_range) gives $name from $(minimum(values)) to " *
-                    "$(maximum(values)), which with margin_sigmas = $margin times σ = $sigma leaves the class range $range",
+                    "$(maximum(values)), which with margin_sigmas = $margin times sigma = $sigma leaves the class range $range",
             ),
         )
     end
