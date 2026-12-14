@@ -848,3 +848,38 @@ end
     @test status["P4"] == ("pass", "0")
     @test status["P6"] == (within ? ("pass", "0") : ("fail", "1"))
 end
+
+@testset "TD15 (d): a configured pair is also evaluated on the cluster when both its runs are there, and P4 counts the cluster restart [plan Secs. 2.3, 2.12 (P4)]" begin
+    runs = td15_pair_runs()
+    root = mktempdir()
+    for name in (:source, :restart)
+        cp(getfield(runs, name), joinpath(root, "run_$name"))
+        cp(getfield(runs, name), joinpath(root, "run_$(name)_cluster"))
+    end
+    # The cluster copy of the restart departs from its source by one ulp of Pu in its last
+    # cycle, so its rows are no longer identical.
+    path = joinpath(root, "run_restart_cluster", "cycles.csv")
+    lines = readlines(path)
+    header = split(first(lines), ',')
+    column = findfirst(==("Pu"), header)
+    fields = split(last(lines), ',')
+    fields[column] = string(nextfloat(parse(Float64, fields[column])))
+    lines[end] = join(fields, ',')
+    write(path, join(lines, '\n') * "\n")
+
+    config = TOML.parsefile(smoke_session_config(TD15_SMOKE))
+    config["runs"] = [
+        Dict{String, Any}("stem" => String(name), "mac" => "run_$name", "cluster" => "run_$(name)_cluster") for name in (:source, :restart)
+    ]
+    config["pairs"] = [Dict{String, Any}("kind" => "restart", "first" => "source", "second" => "restart")]
+    config_path = joinpath(mktempdir(), "mpc_training_report_cluster_pair.toml")
+    open(io -> TOML.print(io, config), config_path, "w")
+    directory = td15_report(config_path, root)
+
+    rows = td15_rows(directory, "pairs.csv")
+    restarts = [r for r in rows if r["kind"] == "restart"]
+    @test [(r["first_machine"], r["second_machine"]) for r in restarts] == [("mac", "mac"), ("cluster", "cluster")]
+    @test [r["identical_rows"] for r in restarts] == ["true", "false"]
+    status = Dict(r["criterion"] => (r["status"], r["value"]) for r in td15_rows(directory, "criteria.csv"))
+    @test status["P4"] == ("fail", "1")
+end

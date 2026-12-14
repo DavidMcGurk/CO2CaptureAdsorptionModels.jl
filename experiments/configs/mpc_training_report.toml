@@ -6,7 +6,9 @@
 # The run directory names in [[runs]] are filled in once the pilot has run (Mac batch from
 # experiments/configs/mpc_training/pilot/batch/, cluster array from .../pilot/cluster/,
 # copied back into results/); the report refuses a name that is not a directory of the
-# results root. Until then this file is a template and is not run.
+# results root. Filled on 2026-12-14 from the provenance of the pilot's run directories
+# (run_label, and slurm_array_job_id for the cluster); the cluster's restart (training r9)
+# is added once it has run.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report simulates nothing.
@@ -52,26 +54,84 @@ lags = [1, 2, 5]
 # array has run, on the cluster.
 [[runs]]
 stem = "mpc_train_pilot_test_r1"
-mac = "FILL_IN_after_the_pilot"
+mac = "mpc_training_20261214T130239.432Z_aa1b54a"
+cluster = "mpc_training_20261214T121712.194Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_test_r2"
+mac = "mpc_training_20261214T130239.433Z_aa1b54a"
+cluster = "mpc_training_20261214T121652.341Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_test_r3"
+mac = "mpc_training_20261214T130239.607Z_aa1b54a"
+cluster = "mpc_training_20261214T121655.815Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_test_r4"
+mac = "mpc_training_20261214T130239.352Z_aa1b54a"
+cluster = "mpc_training_20261214T121655.759Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r1"
+mac = "mpc_training_20261214T132712.153Z_aa1b54a"
+cluster = "mpc_training_20261214T121657.326Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r2"
+mac = "mpc_training_20261214T132811.826Z_aa1b54a"
+cluster = "mpc_training_20261214T121701.285Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r3"
+mac = "mpc_training_20261214T132820.831Z_aa1b54a"
+cluster = "mpc_training_20261214T121655.607Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r4"
+mac = "mpc_training_20261214T132850.133Z_aa1b54a"
+cluster = "mpc_training_20261214T121700.266Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r5"
+mac = "mpc_training_20261214T133324.529Z_aa1b54a"
+cluster = "mpc_training_20261214T121705.554Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r6"
+mac = "mpc_training_20261214T133419.380Z_aa1b54a"
+cluster = "mpc_training_20261214T121701.716Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r7"
+mac = "mpc_training_20261214T133532.188Z_aa1b54a"
+cluster = "mpc_training_20261214T121659.489Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r8"
+mac = "mpc_training_20261214T133556.709Z_aa1b54a"
+cluster = "mpc_training_20261214T121659.624Z_aa1b54a"
+
+[[runs]]
+stem = "mpc_train_pilot_training_r9"
+mac = "mpc_training_20261214T134141.635Z_aa1b54a"
 
 # Configured pairs (see the run list of the pilot): the hold-interval pair (P9); the layout
 # pair (P6), the interface's run first and the run on Mocca's own layout second; the restart
 # (P4), the source run first and the run restarted from its cycle 16 second. Each stem needs
 # its [[runs]] entry with the Mac run directory.
-# [[pairs]]
-# kind = "hold"
-# first = "mpc_train_pilot_training_r5"
-# second = "mpc_train_pilot_training_r6"
-#
-# [[pairs]]
-# kind = "layout"
-# first = "mpc_train_pilot_training_r7"
-# second = "mpc_train_pilot_training_r8"
-#
-# [[pairs]]
-# kind = "restart"
-# first = "mpc_train_pilot_training_r1"
-# second = "mpc_train_pilot_training_r9"
+[[pairs]]
+kind = "hold"
+first = "mpc_train_pilot_training_r5"
+second = "mpc_train_pilot_training_r6"
+[[pairs]]
+kind = "layout"
+first = "mpc_train_pilot_training_r7"
+second = "mpc_train_pilot_training_r8"
+[[pairs]]
+kind = "restart"
+first = "mpc_train_pilot_training_r1"
+second = "mpc_train_pilot_training_r9"
 
 # The planning table of Sec. 2.12 (question 18): runs and cycles of the launch sets.
 # PROVISIONAL warm-up as in tools/mpc_training_design.toml.

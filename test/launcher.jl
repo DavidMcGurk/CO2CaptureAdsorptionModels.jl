@@ -294,8 +294,13 @@ end
 # A member that sleeps far longer than TD14's timeout and then exits, so that a timeout
 # that is not applied fails the test instead of hanging it. Libc.systemsleep blocks in the
 # C library, not on a libuv timer (a stub with `sleep(600)` was once seen not to return).
+# Sleeps in a loop, so that only a signal ends it: a single sleep that a SIGTERM interrupts
+# returns early on Linux, and the script would then exit 0 although it was killed.
 const SLEEPER_SCRIPT = """
-Libc.systemsleep(120)
+deadline = time() + 120
+while time() < deadline
+    Libc.systemsleep(1)
+end
 exit(0)
 """
 
