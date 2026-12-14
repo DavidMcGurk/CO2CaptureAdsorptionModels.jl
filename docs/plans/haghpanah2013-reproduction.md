@@ -1,6 +1,6 @@
 # Plan: why haghpanah2013 does not reproduce from its stated inputs
 
-Status: approved (DM, 2026-11-30). Approval covers the structure: order of work, criteria, seen/unseen partition, misfit measure and hypotheses H0–H8. The A2 test list, the X2a uncertainty model, the written predictions before X3, decisions 6–13 and any run longer than a few minutes each need their own approval. Nothing below has been started.
+Status: approved (2026-11-30). Approval covers the structure: order of work, criteria, seen/unseen partition, misfit measure and hypotheses H0–H8. The A2 test list, the X2a uncertainty model, the written predictions before X3, decisions 6–13 and any run longer than a few minutes each need their own approval. Nothing below has been started.
 
 ## 1. Goal and possible outcomes
 
@@ -29,9 +29,9 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 - **Not yet seen:**
   - the Table 6 rows at 0.05, 0.07 and 0.1 bar;
   - the 0.01 bar row, which is weak evidence because its set point is on the D006 floor;
-  - Figure 9a, once DM enters it;
+  - Figure 9a, once entered in `test/reference/`;
   - any comparisons from new specs (Sec. 2, track B).
-- Before X3, each hypothesis gets a written list of its calibration data and the unseen data it must predict, for DM to approve.
+- Before X3, each hypothesis gets a written list of its calibration data and the unseen data it must predict, for approval.
 
 ## 2. Work in dependency order
 
@@ -73,13 +73,13 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 - **Metrics (own code):**
   - Eqs. (60)–(64) with E3, E4, M3;
   - Eqs. (66)–(70) with E5, U8, M4;
-  - Eq. (71) with M5 (a) until DM decides (decision 8);
+  - Eq. (71) with M5 (a) until decision 8 is made;
   - Eq. (72) with M6;
   - the D001 criterion.
 - **Extractors:** τ at the reference levels, plateaus, exit $v/v_0$, and step-end profiles at the V6 positions.
-- **In the same change:** remove `stale_deps = (ignore = [:Mocca],)` from `test/quality.jl`, and measure the fast tier against its budget of about 2 minutes. If it is over, propose a shared compiled smoke model, or moving heavy smoke runs, for DM to approve.
+- **In the same change:** remove `stale_deps = (ignore = [:Mocca],)` from `test/quality.jl`, and measure the fast tier against its budget of about 2 minutes. If it is over, propose a shared compiled smoke model, or moving heavy smoke runs, for approval.
 - **`spec-verifier`** runs on everything that carries a `Ref:` tag.
-- **Test list for DM's approval before any code:**
+- **Test list for approval before any code:**
 
 | Test | Expected value, tolerance | Source |
 |---|---|---|
@@ -90,35 +90,39 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 | Permeability, Eqs. (6)–(7); $D_L$, Eq. (42) | closed form, rtol 1e-12 | analytical |
 | Mocca's LDF rate against Eq. (40) written independently | rtol 1e-10 | invariant |
 | Metrics on synthetic constant streams, including zero branches and backflow | closed form | analytical |
-| One-cycle CO2 and N2 balance at N = 10 | tolerance derived from the solver tolerance; derivation shown to DM | conservation |
+| One-cycle CO2 and N2 balance at N = 10 | tolerance derived from the solver tolerance; derivation shown for approval | conservation |
 | No result depends on $M_{N_2}$ (decision 4) | purity and recovery identical for two values | invariant |
 | Smoke configs | run end to end | — |
 
-**Gate G1, before any validation test or X1:** DM rules on decision 3 (decisions 1 and 2 are made).
+**Gate G1, before any validation test or X1:** decision 3 is made (decisions 1 and 2 are made).
 
 **A2b. Performance setup, before any intensive run.** No run longer than a few minutes starts before this step and gate G1 are done.
 - Profile one breakthrough and one cycle run: where the time goes (compilation, assembly, linear solve, state storage).
 - Check what Mocca and Jutul allow with threads, and which settings are safe (`JULIA_NUM_THREADS`, BLAS threads).
 - Set up parallel execution of independent runs: one process per run, each with its own run directory and provenance, so that X1 and X3 spread across cores.
 - Avoid holding every state of a long run in memory: run one cycle at a time with `restart_state`, keeping only what each experiment needs.
-- Measure runs per hour on the Mac (M3 Max, 14 cores), on the CPUs of DM's GPU machine and on the cluster, and choose where X1 and X3 run.
+- Measure runs per hour on the Mac (M3 Max, 14 cores), on the CPUs of the GPU machine and on the cluster, and choose where X1 and X3 run.
 - A GPU does not help here: each run is a small sparse implicit problem (a few thousand unknowns), and Mocca selects no GPU solver. The GPU becomes relevant for the later optimisation and control work (InfiniteOpt, ExaModels, MadNLPGPU).
 
 **A3. X1, numerical error budget**
-- **Breakthrough:** N ∈ {100, 200, 400, 800}.
-- **Cycle:** grid and time step refined partly separately, with `max_dt` ∈ {1, ½, ¼, ⅛} s at a fixed fine grid, and N ∈ {30, 60, 120, 240} at a fixed small step.
+- **Sets run** (levels, routes and the 74 configs in the X1 plan, `docs/plans/haghpanah2013-reproduction-x1-error-budget.md`, Sec. 2.3):
+  - breakthrough, base case: grid BN and BF, step BT and BT200, combined BC;
+  - cycle, base case: grid CN, step CT and combined CC on both routes, the V10 grids CV and step C30 on the plain route, and the fine steps CTF to ⅟₃₂ s on both routes;
+  - cycle, Table 6 row at 0.07 bar: grid TN, step TT, combined TC, and CTF's fine steps there (TTF);
+  - cycle, MPC point: TM; Table 6 rows at 0.02 and 0.1 bar: TR;
+  - solver settings: FP.
 - **Output:** observed convergence order and a Richardson estimate for every observable.
 - **Rules that follow from it:**
   - effects smaller than the error bar are reported as unresolved;
   - the error bar is the noise floor for X3;
   - V9 and Figure 9a are the like-for-like comparisons for upwinding (but see H7);
   - V2, V5 and V6 are compared with the Richardson limit.
-- **Steady state (decision 2):** Mocca's Newton method, checked at two grids against 500 plain cycles and against the D001 criterion, so that the error budget is not an artefact of the method.
-- **Cost:** from the report's logs, 500 plain cycles at N = 30 and `max_dt` = 1 s took about 12 min. At N = 240 and ⅛ s that grows to about a day per run, so the Newton route (decision 2) is the practical one. Where it runs is chosen in A2b; for the cluster a job script is written, then the work stops for DM.
+- **Steady state (decision 2):** Mocca's Newton method, checked at two grids against 500 plain cycles and against the D001 criterion, so that the error budget is not an artefact of the method. The departure is logged as D010. The distance of a plain run from the cyclic steady state in its error bar is the route difference to its Newton twin where there is one, else celik2008 Eq. (A3) as read in D019; where a twin exists, the iteration-error check gives its verdict on the route difference (D017).
+- **Cost:** measured by the A2b benchmarks and projected per run by the throughput report (`experiments/throughput_report.jl`; X1 plan Sec. 5), which supersede the estimate from the report's logs. Where it runs is chosen in A2b; for the cluster a job script is written and the work stops there.
 - **Bed-end flows (D008, D009):** each cycle run also reports the paper's integrands of Eqs. (62)–(64) on its own face values next to Mocca's flows, and the backflow per step through each outlet valve, so the parts of D008 and D009 that do not vanish under refinement are measured separately from the Richardson estimate.
-- Evidence run IDs are added to D003, D004, D008 and D009, revised in place under their IDs.
+- D001, D003–D005 and D007–D009 cite the X1 report `x1_report_20261214T112122.663Z_f6bcd09`, revised in place under their IDs.
 
-**A4. Validation tests V2–V9 at the stated inputs** (tier `validation`), with the grid and step from X1 and the tolerance rule of decision 1: each test asserts the reference tolerance alone, at a grid and step where X1's estimate of the remaining numerical error is at most one third of that tolerance, cited by run ID in the test's comment. Where that grid is unaffordable, the test runs at the finest affordable grid and reports the miss with the estimated numerical error; the tolerance is never widened. Most tests are expected to fail, and each failure is reported as a result.
+**A4. Validation tests V2–V11 at the stated inputs** (tier `validation`; V10 and V11 added), with the grid and step from X1 and the tolerance rule of decision 1: each test asserts the reference tolerance alone, at a grid and step where X1's estimate of the remaining numerical error is at most one third of that tolerance, cited by run ID in the test's comment. Where that grid is unaffordable, the test runs at the finest affordable grid and reports the miss with the estimated numerical error; the tolerance is never widened. V10's WENO entries are not X1 targets (X1 plan question 16). X1 checks V11 at the Table 6 row at 0.07 bar, and at the other rows per X1 plan question 12. Most tests are expected to fail, and each failure is reported as a result.
 
 **A5. X2, analyses that do not use Mocca** (local, seconds). Tests first.
 - **X2a, Figure 8 inventory balance.** From the V6 entries, the V5 purity and recovery, and an own Eq. (37). The adsorption feed implied through V5's recovery (IC4) and the purity (IC5) are labelled calibration fit, since V5 is already seen. (Amended 2026-12-03, X2a test list question 1.)
@@ -128,10 +132,10 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
   - **Limits:** the balance identifies only the group $v\,t\,\varepsilon/(L(1-\varepsilon)\rho_s\,\Delta q)$, not $v$ alone. The Figure 8b equilibrium check depends only on $q/q_{s,0}$, so it cannot test $\rho_s$ or the loading basis (spec E1).
 - **X2b, steady-state exit velocity** against the Figure 4a exit velocity after the heat front (`v2-v-tau6000`), from Eqs. (6)–(7) integrated; the plateau and early exit velocities go to X2e. It also tests the rival "$r_p$ halved everywhere" (pressure drop ×4). (Amended 2026-12-03, X2b test list question 2.)
 - **X2c, stoichiometric time of the breakthrough.** Compares the CO2 that the column holds at the feed state, gas and adsorbed, with the CO2 retained over the whole V2 exit curve. Constrains the capacity group $`\frac{1-\varepsilon}{\varepsilon}\,\chi\,\rho_s\,\hat q^*_{CO_2}`$ (spec E1), with $`\hat q^*_{CO_2}`$ the Eq. (37) loading per kg and $`\chi`$ the factor of the basis; $`q_{s,0}`$ cancels, and $`v_{feed}`$ enters only through the final pressure drop, which is what separates it from X2a. (Amended 2026-12-03, X2c test list question 2.)
-- **X2d, productivity basis (M5).** From the Table 6 row at 0.02 bar and the printed 0.49 mol m⁻³ s⁻¹: the CO2 per cycle each reading implies, against what the feed and the bed capacity allow. Independent of Mocca. Its result goes to DM for decision 8.
+- **X2d, productivity basis (M5).** From the Table 6 row at 0.02 bar and the printed 0.49 mol m⁻³ s⁻¹: the CO2 per cycle each reading implies, against what the feed and the bed capacity allow. Independent of Mocca. Its result is the input to decision 8.
 - **X2e, equilibrium theory of the adiabatic breakthrough** (decision 6): the limit of the paper's verified mass and energy balances with no mass-transfer resistance and no dispersion. It predicts the plateau composition and temperature and the speeds of the CO2 and heat fronts. A Mocca-independent check of $\Delta H$ (H4) and capacity (H1) against V2. It is also a tier-2 test of this package's model, which must approach it as dispersion and mass-transfer resistance vanish.
 - **X2f, constant-pattern front width** (decision 6): the LDF front width in the same limit, approximate here because the breakthrough is adiabatic and has dispersion. A scaling check of H2 only, never used to identify it; H7 affects the same width.
-- Both derivations are written up in `docs/derivations/haghpanah2013-limits.md`, each step citing the spec's equations, and verified by DM like a spec before any test or analysis uses them.
+- Both derivations are written up in `docs/derivations/haghpanah2013-limits.md`, each step citing the spec's equations, and verified like a spec before any test or analysis uses them.
 - Dropped: the printed times in seconds (V3, V4). Spec A3 already records seconds = τ for this case, so the comparison cannot change a decision.
 
 **A6. X3, identifiability and sensitivity**
@@ -155,51 +159,51 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
   - a scaled sensitivity matrix $\partial(r/\sigma)/\partial \ln\theta$ on features (front centre and width, plateaus, CO2 fed, N2 in the extract), where $\sigma$ is the reference atol combined with the X1 error;
   - central differences at ±5 %, checked at ±10 % and against the noise floor, at two points (decision 7): the stated inputs and the H8 candidate;
   - SVD, singular values and null-space directions, with a threshold on the singular values fixed in advance. No named identifiability index, which would need a spec;
-  - if the two points' matrices disagree strongly, that marks non-linearity across the range, and DM decides whether a global method (Morris, with a spec and a dependency) is worth adding.
+  - if the two points' matrices disagree strongly, that marks non-linearity across the range, and it is then decided whether a global method (Morris, with a spec and a dependency) is worth adding.
 - **Cross-check:** Mocca's `performance_gradient` covers only its own purity and recovery, and only for inputs that are Jutul parameters or feed and step places. The plan uses it only there.
 - Discriminating runs in pairs at equal $\alpha$, then prediction of the unseen data, then confirmation of the finalists by the validation routes: 500 plain cycles for V5 and V6, the D001 criterion for V7 and V8.
 - **Cost:** about 150–250 runs, where A2b decides.
 
 **A7. Synthesis.** Outcome classified as (1), (2) or (3). Every table and figure is generated from `results/` at a clean commit.
 
-### Track B: sources already in hand (optional, DM verifies)
+### Track B: sources already in hand (optional, verified before use)
 
 The existing specs cover their papers' SI where needed. Two sources in `docs/papers/` would still need spec coverage before they can be used:
 - **ward2022, SI Sec. S.3** (Table S1, Figure S1; an independent reimplementation at five Table 6 rows): outside the ward2022 spec's current scope ($\Delta H$ only). Extending that scope would let M5 (decision 8) and X3 cite Figure S1.
 - **krishnamurthy2014** (same group, same 13X, experimental VSA): no spec yet. Only if the experiments need same-group evidence on the LDF form or $\Delta H$.
 
-Drafted with the `draft-spec` skill; comparisons only after DM verifies.
+Drafted with the `draft-spec` skill; comparisons only after verification.
 
 ## 3. Experiments
 
 | Exp | Question | Varied | Compared with | Cost | Where |
 |---|---|---|---|---|---|
-| X1 | Numerical error | N, `max_dt` | all observables | about 25 runs; finest cycle runs take hours to a day | chosen in A2b |
+| X1 | Numerical error | N, `max_dt` | all observables | 74 configs (X1 plan Sec. 2.3); cost in the throughput report | the Mac (X1 plan Sec. 5) |
 | X2 | Mocca-independent constraints, incl. M5 | none; uncertainty sampling | V6, V2 (Figure 4a), Table 6 row 0.02 bar | seconds | local |
 | X3 | Which inputs, and can they be told apart? | about 20 inputs, generic factors | partition of Sec. 1 | 150–250 runs | chosen in A2b |
 
 ## 4. Open questions
 
 1. **Tolerance rule for validation tests. Decided (2026-11-30):** the reference tolerance alone, at a grid and step where the estimated numerical error is at most one third of it, as D003 and D004 require; where that is unaffordable, report the miss with the estimated error, never widen (A4).
-2. **Steady-state route for the experiments. Decided (DM, 2026-11-30):** Mocca's Newton method for screening (X1, X3). It is checked against the validation routes, 500 plain cycles (V5, V6; decision 2(d) of the conformance doc) and the D001 criterion (V7, V8), at the stated inputs, at each finalist and at two grids in X1. With an own isotherm, Mocca's unexported `saturation_capacity` returns `nothing` (`src/physics/isotherms/isotherms.jl`:35), and the loading floor of its convergence measure falls to `eps()` (`src/operation/css.jl`:30–37). That floor matters only for a component whose loading is near zero everywhere, which is not the case here. The validation tests use the validation routes.
+2. **Steady-state route for the experiments. Decided (2026-11-30):** Mocca's Newton method for screening (X1, X3). It is checked against the validation routes, 500 plain cycles (V5, V6; decision 2(d) of the conformance doc) and the D001 criterion (V7, V8), at the stated inputs, at each finalist and at two grids in X1. With an own isotherm, Mocca's unexported `saturation_capacity` returns `nothing` (`src/physics/isotherms/isotherms.jl`:35), and the loading floor of its convergence measure falls to `eps()` (`src/operation/css.jl`:30–37). That floor matters only for a component whose loading is near zero everywhere, which is not the case here. The validation tests use the validation routes.
 3. **$R$ in D002's $-RT$. Decided 2026-11-30:** the spec's 8.314 (Table 3), in this package's parameter struct and used by every equation this package implements itself. Mocca's 8.3144598 is reachable only through the internal `Mocca.Framework.GAS_CONSTANT`. The model's residual then holds two values of $R$, about $5\times10^{-5}$ apart (about $4\times10^{-6}$ relative in $\Delta H$); stated when D005 is revised with its code location.
-4. **$M_{N_2}$. Decided (DM, 2026-11-30):** the heat capacities are passed as molar values, 30.7 J mol⁻¹ K⁻¹, through `IdealGasConstantCp(cp)`, so no molar mass enters any equation this package uses. $M_{N_2}$, which the spec does not give, stays at Mocca's default, and the invariance test in A2 shows that no result depends on it. $M_{CO_2}$ (M4) is used by this package's own Eq. (70). Conformance row 'Heat capacities' updated to match.
-5. **Approval of the plan. Decided (DM, 2026-11-30):** approved, as stated in the status line. The written predictions of each hypothesis are approved separately, before X3.
-6. **Mocca-independent derivations. Decided (DM, 2026-11-30):** equilibrium theory (X2e) and the constant-pattern width (X2f, labelled approximate) are derived as limits of the paper's verified equations and verified by DM before use. An Ergun term is dropped: the paper states Darcy's law, and the term would be an outside formulation; if H3 does not explain the Figure 4a exit velocity, that is reported as unexplained. Consequence: H2 has only a scaling check independent of Mocca, so a conclusion on the LDF coefficient rests mainly on the unseen data.
-7. **Sensitivity method. Decided (DM, 2026-11-30):** local central differences with SVD, at the stated inputs and at the H8 candidate (about 80 runs). No new dependency or spec. Morris screening is reconsidered only if the two points disagree strongly; Sobol indices are out of reach at thousands of runs.
-8. **M5:** revise to (b) after X2d, or keep (a). **Open until X2d has run (DM, 2026-11-30)**; the code implements (a), the spec as verified, until then.
-9. **Runs at inputs other than the stated ones. Decided (DM, 2026-11-30):**
+4. **$M_{N_2}$. Decided (2026-11-30):** the heat capacities are passed as molar values, 30.7 J mol⁻¹ K⁻¹, through `IdealGasConstantCp(cp)`, so no molar mass enters any equation this package uses. $M_{N_2}$, which the spec does not give, stays at Mocca's default, and the invariance test in A2 shows that no result depends on it. $M_{CO_2}$ (M4) is used by this package's own Eq. (70). Conformance row 'Heat capacities' updated to match.
+5. **Approval of the plan. Decided (2026-11-30):** approved, as stated in the status line. The written predictions of each hypothesis are approved separately, before X3.
+6. **Mocca-independent derivations. Decided (2026-11-30):** equilibrium theory (X2e) and the constant-pattern width (X2f, labelled approximate) are derived as limits of the paper's verified equations and verified before use. An Ergun term is dropped: the paper states Darcy's law, and the term would be an outside formulation; if H3 does not explain the Figure 4a exit velocity, that is reported as unexplained. Consequence: H2 has only a scaling check independent of Mocca, so a conclusion on the LDF coefficient rests mainly on the unseen data.
+7. **Sensitivity method. Decided (2026-11-30):** local central differences with SVD, at the stated inputs and at the H8 candidate (about 80 runs). No new dependency or spec. Morris screening is reconsidered only if the two points disagree strongly; Sobol indices are out of reach at thousands of runs.
+8. **M5:** revise to (b) after X2d, or keep (a). **Open until X2d has run (2026-11-30)**; the code implements (a), the spec as verified, until then.
+9. **Runs at inputs other than the stated ones. Decided (2026-11-30):**
    - The case builder in `src/` takes an immutable parameter struct built from the spec's tables and changes nothing itself.
    - One helper in `src/` applies changes: it returns a modified copy of the parameters and a list of departures (input, spec value, factor or reading applied).
    - Configs state the departures explicitly (a `[departures]` table, empty for the stated inputs); provenance records the list, and report scripts label runs that have departures.
    - Validation tests assert that the list is empty.
    - The parameter struct keeps the LDF inputs separate from the particle diameter of Eqs. (6) and (42), so that H2's "$r_p$ in Eq. (40) only" goes through `LinearDrivingForce` without changing the pressure drop.
-10. **New reference entries. Decided (DM, 2026-11-30):** Figure 9a (purity and recovery of the base-case cycle against N, UDS and WENO, p. 4258) becomes target V10, the first spec task of the next branch: extend the haghpanah2013 spec's scope and add V10 for DM to verify; digitise with `tools/reference/digitise_haghpanah2013.py` (draft and overlay); DM enters the values in `test/reference/`. Mainly a test of H7, and unseen data for X3, but not independent of V5 on the feed question (same Sec. 6 runs). No further Figure 4a points: V2 already holds the plateaus.
-11. **Track B. Decided (DM, 2026-11-30):** extend the ward2022 spec's scope to SI Sec. S.3 (Table S1, Figure S1 and its text, the bar values as items DM verifies) on the next branch, alongside V10, so that it is verified before decision 8. Figure S1 values are labelled as read from a bar chart. krishnamurthy2014 is deferred: drafted only if X3 leaves H2 or H4 unresolved and same-group evidence could settle it.
-12. **Contact with others. Decided (DM, 2026-11-30):**
-   - Mocca.jl issue asking for a settable pressure bound (D006): any time; Claude drafts it later, DM edits and posts.
+10. **New reference entries. Decided (2026-11-30):** Figure 9a (purity and recovery of the base-case cycle against N, UDS and WENO, p. 4258) becomes target V10. Added since, with V11: the haghpanah2013 spec's scope extended and V10 and V11 added and verified (2847092); digitised with `tools/reference/digitise_haghpanah2013.py` (draft and overlay); the values entered in `test/reference/` (8bf4b5b). Mainly a test of H7, and unseen data for X3, but not independent of V5 on the feed question (same Sec. 6 runs). No further Figure 4a points: V2 already holds the plateaus.
+11. **Track B. Decided (2026-11-30):** extend the ward2022 spec's scope to SI Sec. S.3 (Table S1, Figure S1 and its text, the bar values as items to verify) on the next branch, alongside V10, so that it is verified before decision 8. Figure S1 values are labelled as read from a bar chart. krishnamurthy2014 is deferred: drafted only if X3 leaves H2 or H4 unresolved and same-group evidence could settle it.
+12. **Contact with others. Decided (2026-11-30):**
+   - Mocca.jl issue asking for a settable pressure bound (D006): any time; Claude drafts it later, and the draft is edited and posted by hand.
    - Literature check (a correction notice, the first author's thesis, the group's companion papers): early on the next branch, before any author contact; Claude runs it and reports with citations.
-   - The authors: after X2 and the literature check, probably agreed with DM's supervisor first; DM asks about the feed velocity of the Sec. 5–6 runs and the productivity basis.
+   - The authors: after X2 and the literature check, probably agreed with the supervisor first; the questions are the feed velocity of the Sec. 5–6 runs and the productivity basis.
    - Mocca's maintainers, on their open base-case gap: after X2 at least, ideally X3, with this repository's results, not the outside report.
 13. **The final outcome**, and whether each V2–V6 and V9 test stays.
 
@@ -213,16 +217,16 @@ Drafted with the `draft-spec` skill; comparisons only after DM verifies.
 | Anchoring on the report | No comparison with it; its combination only as H8, judged on unseen data; generic levels in X3 |
 | A Mocca artefact blamed on the paper | Conformance tables; H0; H7 |
 | Inferred values leaking into the spec or tests | Configs only; a deviation entry only under outcome (2) |
-| Fast tier over budget once Mocca loads | Measured in A2; changes proposed to DM |
+| Fast tier over budget once Mocca loads | Measured in A2; changes proposed for approval |
 
 ## 6. What is recorded where
 
 | What | Where |
 |---|---|
 | Runs with provenance | `results/` |
-| New evidence replacing the report's | conformance Sec. 8, point 1, edited at DM's request |
+| New evidence replacing the report's | conformance Sec. 8, point 1, edited on request |
 | X1 run IDs; code locations | D003–D009 in `docs/deviations.md`, revised in place |
 | Inferred inputs | `docs/deviations.md`, the next free IDs, only under outcome (2) |
-| Investigation summary, and whether each test stays | spec Sec. 12, by DM or at DM's request |
+| Investigation summary, and whether each test stays | spec Sec. 12, by hand or on request |
 | Status | `docs/setup-todo.md`, item 1(c) |
-| New reference entries | `test/reference/`, by DM only |
+| New reference entries | `test/reference/`, maintained by hand only |
