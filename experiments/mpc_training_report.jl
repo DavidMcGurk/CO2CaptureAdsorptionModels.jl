@@ -655,7 +655,14 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     on = (machine::AbstractString) -> [s for (_, m, s) in complete if m == machine]
     find = (stem::AbstractString, machine::AbstractString) -> only((stem, m, s) for (st, m, _, s) in summaries if st == stem && m == machine)
 
-    pair_results = [(pair.kind, pair_row(pair.kind, find(pair.first, "mac"), find(pair.second, "mac"), limits.plant_rule)) for pair in settings.pairs]
+    # Each configured pair on every machine with a run of both its stems (P4 on each machine,
+    # plan Sec. 2.3); the settings require the Mac.
+    on_machine = (stem::AbstractString, machine::AbstractString) -> any(r -> r.stem == stem && haskey(r.directories, machine), settings.runs)
+    pair_results = Tuple{String, NamedTuple}[]
+    for pair in settings.pairs, machine in MACHINES
+        on_machine(pair.first, machine) && on_machine(pair.second, machine) || continue
+        push!(pair_results, (pair.kind, pair_row(pair.kind, find(pair.first, machine), find(pair.second, machine), limits.plant_rule)))
+    end
     for r in settings.runs
         all(m -> haskey(r.directories, m), MACHINES) || continue
         push!(pair_results, ("machines", pair_row("machines", find(r.stem, "mac"), find(r.stem, "cluster"), limits.machines_rule)))

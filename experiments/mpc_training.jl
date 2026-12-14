@@ -741,6 +741,26 @@ function csv_rows(path::AbstractString)
 end
 
 """
+    restart_key(record::AbstractDict) -> NamedTuple
+
+What a restart's source run must share with the restarted process for the restart to
+reproduce it bitwise (P4, plan Sec. 2.12), read from a provenance `record`: `commit`,
+`dirty` (a restart from a clean tree, as every kept run is, takes only a clean source), `julia_version`, `cpu_model`,
+`julia_jit_cpu_target` (the `-C` target of the code compiled at run time) and
+`image_cpu_target`, the target the package images were built for: `julia_cpu_target`
+(`JULIA_CPU_TARGET`) when it was set, otherwise the `-C` target, which Julia then uses for
+them. The host is not part of it. An entry missing from `record` is `nothing`.
+"""
+function restart_key(record::AbstractDict)
+    jit = get(record, "julia_jit_cpu_target", nothing)
+    return (;
+        commit = get(record, "commit", nothing), dirty = get(record, "dirty", nothing),
+        julia_version = get(record, "julia_version", nothing), cpu_model = get(record, "cpu_model", nothing),
+        julia_jit_cpu_target = jit, image_cpu_target = get(record, "julia_cpu_target", jit),
+    )
+end
+
+"""
     restart_source(config::AbstractDict, settings::NamedTuple, root::AbstractString, repository::AbstractString) -> NamedTuple
 
 What a restart (`[initial] route = "state"`, P4 of plan Sec. 2.12) takes from its source
@@ -749,9 +769,10 @@ run, read before its own run directory is made: the source config file
 `config` outside `RESTART_TABLES`, so that the feed trajectory and the excitation schedule
 the run regenerates from its own config and seed are the source's; the source run is the
 one directory of the results `root` that holds that config byte for byte, is finished
-(`end_time`) and whose provenance records the commit of `repository`, this host's
-`hostname` and its `cpu_model`; finished runs of the config made at another commit or
-on another machine are passed over before the count. From it, for the cycle `k` =
+(`end_time`) and whose `restart_key` equals this process's: the commit of `repository` and its
+tree's state (clean or not), the same Julia version, CPU model and CPU targets, on any host, since a
+cluster task lands on any node of the type; finished runs of the config that differ in
+any of these are passed over before the count. From it, for the cycle `k` =
 `settings.restart.cycle`: the saved state at the start of cycle `k` (`states_index.csv`,
 `read_state`); the cycle's start run time (s, `cycles.csv`); the feed applied before it
 (y_feed, 1; v_feed, m s⁻¹; its `cycle_start` row of `points.csv`); and its row of
@@ -774,7 +795,14 @@ function restart_source(config::AbstractDict, settings::NamedTuple, root::Abstra
         ),
     )
     commit = first(CO2CaptureAdsorptionModels.git_commit(repository))
-    here = (; commit, hostname = gethostname(), cpu_model = CO2CaptureAdsorptionModels.machine_provenance()["cpu_model"])
+    current = merge(
+        CO2CaptureAdsorptionModels.machine_provenance(),
+        Dict{String, Any}(
+            "commit" => commit, "dirty" => CO2CaptureAdsorptionModels.git_dirty(repository),
+            "julia_version" => string(VERSION),
+        ),
+    )
+    here = restart_key(current)
     finished = String[]
     if isdir(root)
         for name in sort!(readdir(root))
@@ -783,17 +811,18 @@ function restart_source(config::AbstractDict, settings::NamedTuple, root::Abstra
             read(joinpath(directory, "config.toml")) == text || continue
             recorded = TOML.parsefile(joinpath(directory, "provenance.toml"))
             haskey(recorded, "end_time") || continue
-            # Runs of the same config at another commit or on another machine (a second
+            # Runs of the same config at another commit or on another machine type (a second
             # pilot, runs copied back from the cluster) are not this run's source.
-            all(key -> get(recorded, String(key), nothing) == here[key], keys(here)) && push!(finished, name)
+            restart_key(recorded) == here && push!(finished, name)
         end
     end
     length(finished) == 1 || throw(
         ArgumentError(
             "[initial] source_config = $(repr(source_config)): the results root $(repr(root)) holds " *
-                "$(length(finished)) finished runs of that config at commit $commit on host $(here.hostname) " *
-                "($(here.cpu_model)) ($(join(finished, ", "))), not one; a restart reproduces its source only " *
-                "on the same code and machine",
+                "$(length(finished)) finished runs of that config at commit $commit (tree dirty = $(here.dirty)) with Julia " *
+                "$(here.julia_version) on $(here.cpu_model), CPU target $(here.julia_jit_cpu_target) and package-image " *
+                "target $(here.image_cpu_target) ($(join(finished, ", "))), not one; a restart reproduces its source " *
+                "only on the same code and machine type",
         ),
     )
     run, directory = only(finished), joinpath(root, only(finished))
@@ -994,7 +1023,8 @@ function main(config_path::AbstractString; segment_hook::Any = nothing)
         restart_record = Dict{String, Any}(
             "source_config" => settings.restart.source_config, "source_run" => source.run,
             "source_commit" => source.provenance["commit"], "source_hostname" => source.provenance["hostname"],
-            "source_cpu_model" => get(source.provenance, "cpu_model", ""), "cycle" => settings.restart.cycle,
+            "source_cpu_model" => get(source.provenance, "cpu_model", ""),
+            "source_julia_jit_cpu_target" => get(source.provenance, "julia_jit_cpu_target", ""), "cycle" => settings.restart.cycle,
             "state_file" => source.file, "state_record" => source.record,
         )
         write_output(run, "restart.toml", sprint(io -> TOML.print(io, restart_record; sorted = true)))

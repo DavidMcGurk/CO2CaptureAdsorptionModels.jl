@@ -29,8 +29,10 @@
 #   `[initial] route = "state"` with `source_config` (the source run's config file, a path
 #   relative to the repository or absolute) and `cycle` (the cycle whose saved
 #   cycle-start state the run starts from) continues the one complete run of that config
-#   in the results root from cycle `cycle` and writes `restart.toml` (`source_run`, the
-#   source's directory name in the results root, `source_commit`, `cycle`); every other
+#   in the results root with this process's restart key (commit, tree state, Julia
+#   version, CPU model, CPU targets; any host) from cycle `cycle` and writes `restart.toml`
+#   (`source_run`, the source's directory name in the results root, `source_commit`,
+#   `source_julia_jit_cpu_target`, `cycle`); every other
 #   table equals the source config's, `[css]` absent. `[layout] mode = "mocca"` (an
 #   optional table; `"interface"` without it) runs each cycle as one `Mocca.simulate`
 #   call on Mocca's own layout, only with `[excitation] policy = "nominal"` (the nominal
@@ -831,7 +833,9 @@ end
     restart = TOML.parsefile(joinpath(run.directory, "restart.toml"))
     @test restart["source_run"] == basename(run.source)
     @test restart["cycle"] == k0
-    @test restart["source_commit"] == TOML.parsefile(joinpath(run.source, "provenance.toml"))["commit"]
+    source_provenance = TOML.parsefile(joinpath(run.source, "provenance.toml"))
+    @test restart["source_commit"] == source_provenance["commit"]
+    @test restart["source_julia_jit_cpu_target"] == source_provenance["julia_jit_cpu_target"]
     # Every row of the cycles from k0 on, as text, and nothing else.
     @testset "$file" for file in ("cycles.csv", "points.csv", "decisions.csv", "measurements.csv", "feed.csv")
         restarted, source = td_table(run.directory, file), td_table(run.source, file)
@@ -988,23 +992,33 @@ end
         missing_file = joinpath(mktempdir(), "none.toml")
         refused(td_restart_config(source.config, 2; change = parsed -> parsed["initial"]["source_config"] = missing_file), with_source(1), "source_config")
     end
-    # Copies of the source run whose provenance names another commit, hostname or CPU model
-    # (fabricated: a second pilot at an older commit, or runs copied back from the cluster).
-    foreign = function (root::AbstractString, suffix::AbstractString, key::AbstractString, value::AbstractString)
+    # Copies of the source run whose provenance names another commit, CPU model or CPU target
+    # of the code compiled at run time (fabricated: a second pilot at an older commit, or runs
+    # copied back from the cluster).
+    foreign = function (root::AbstractString, suffix::AbstractString, key::AbstractString, value::Any)
         directory = joinpath(root, basename(source.directory) * suffix)
         cp(source.directory, directory)
         provenance = TOML.parsefile(joinpath(directory, "provenance.toml"))
-        @test haskey(provenance, key) && provenance[key] != value
-        provenance[key] = value
+        @test get(provenance, key, nothing) != value
+        value === nothing ? delete!(provenance, key) : (provenance[key] = value)
         open(io -> TOML.print(io, provenance), joinpath(directory, "provenance.toml"), "w")
         return directory
     end
-    others = (("_other_commit", "commit", "0"^40), ("_other_host", "hostname", "another-host"), ("_other_cpu", "cpu_model", "another CPU"))
+    source_dirty = TOML.parsefile(joinpath(source.directory, "provenance.toml"))["dirty"]
+    # The restart key (restart_key): commit, tree state, Julia version, CPU model, the -C
+    # target and the package images' target (JULIA_CPU_TARGET); a record without the -C
+    # target (runs before it was recorded) matches nothing.
+    others = (
+        ("_other_commit", "commit", "0"^40), ("_other_cpu", "cpu_model", "another CPU"),
+        ("_other_target", "julia_jit_cpu_target", "another-target"), ("_no_target", "julia_jit_cpu_target", nothing),
+        ("_other_julia", "julia_version", "0.0.1"), ("_other_images", "julia_cpu_target", "another-image-target"),
+        ("_other_tree", "dirty", !source_dirty),
+    )
     restart_config = td_restart_config(source.config, 2)
     restart_source = (root::AbstractString) -> call_sandbox(
         td_sandbox(), :restart_source, TOML.parsefile(restart_config), settings(restart_config), root, pkgdir(CO2CaptureAdsorptionModels),
     )
-    @testset "restart: the one source run at this commit, host and CPU model is taken among runs from elsewhere" begin
+    @testset "restart: the one source run at this commit, CPU model and CPU target is taken among runs from elsewhere" begin
         root = with_source(1)
         for (suffix, key, value) in others
             foreign(root, suffix, key, value)
@@ -1012,7 +1026,19 @@ end
         @test length(readdir(root)) == 1 + length(others)
         @test restart_source(root).run == basename(source.directory)
     end
-    @testset "restart: only runs from elsewhere ($key)" for (suffix, key, value) in others
+    # A cluster task lands on any node of the type: a source run made on another host, with the
+    # same commit, CPU model and CPU target, is the source (plan Sec. 2.12, P4).
+    @testset "restart: a source run on another host is taken" begin
+        root = mktempdir()
+        foreign(root, "_other_host", "hostname", "another-host")
+        @test restart_source(root).run == basename(source.directory) * "_other_host"
+    end
+    @testset "restart: the source and a matching run on another host are two sources, refused" begin
+        root = with_source(1)
+        foreign(root, "_other_host", "hostname", "another-host")
+        refused(restart_config, root, "source_config")
+    end
+    @testset "restart: only runs from elsewhere ($suffix)" for (suffix, key, value) in others
         root = mktempdir()
         foreign(root, suffix, key, value)
         refused(restart_config, root, "source_config")
