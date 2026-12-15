@@ -1,0 +1,9 @@
+# Inputs of tools/mpc_feed_relation.jl for the launch design (question 20, DECIDED 2026-12-15):
+# the design feed CO2 fraction the full-load ratio maps to (haghpanah2013 Table 4), one ramp
+# rate in % of boiler load per min (ieaghg2012 8.2-8.3, A3), and the load range kept (thermal
+# input fraction; both ends must be points of the roeder2014 relation).
+[feed_relation]
+y_design = 0.15
+ramp_rate_per_min = 5.0
+load_min = 0.5
+load_max = 1.0

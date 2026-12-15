@@ -32,7 +32,7 @@ const DESIGN_ENTRIES = (
     "measurements",
     "feed", "held_out", "classes", "excitation", "mismatch", "plants", "seeds", "batch", "cluster", "runs", "gaps",
 )
-const CASE_ENTRIES = ("parameter_set", "P_L", "t_ads")
+const CASE_ENTRIES = ("parameter_set", "P_L", "t_ads", "nominal")
 const NUMERICS_ENTRIES = ("ncells", "max_dt", "first_dt_factor", "min_dt", "nonlinear_tolerance", "simulator")
 const RUN_ENTRIES = ("warmup_cycles", "states_cycles_per_file")
 const DECISION_OFFSETS_ENTRIES = ("t_ads_offset", "P_I_offset")
@@ -175,10 +175,47 @@ function class_margin(design::CO2CaptureAdsorptionModels.FeedDesign, class::Abst
 end
 
 """
-    design_runs(design::AbstractDict) -> NamedTuple
+    nominal_point(case::AbstractDict, row_t_ads::Real) -> NamedTuple
+
+The nominal t_ads of the design's `[case]` (s), as `(; t_ads, t_ads_factor, nominal_note)`:
+the factor on the Table 6 row's t_ads `row_t_ads` (s) that each config writes as its
+`operating.t_ads` departure, and the header lines naming its source. `[case]` holds exactly
+one of `t_ads` (s; the factor is t_ads / row_t_ads, no note) and `nominal`, the path, from
+the repository root or absolute, of a snapshot written by tools/mpc_nominal_point.jl of a
+kept nominal retune (MPC plan Sec. 2.14): its `t_ads_factor` is taken as it is, and t_ads
+= t_ads_factor × row_t_ads, as `apply_departures` rebuilds it. `ArgumentError` otherwise,
+or if the snapshot's departure is not of this row's t_ads.
+"""
+function nominal_point(case::AbstractDict, row_t_ads::Real)
+    (haskey(case, "t_ads") == haskey(case, "nominal")) && throw(
+        ArgumentError("[case] must hold exactly one of t_ads (s) and nominal (a snapshot of tools/mpc_nominal_point.jl), got $(join(sort!(collect(keys(case))), ", "))")
+    )
+    if haskey(case, "t_ads")
+        t_ads = TRAINING.positive_real(case, "t_ads", "s"; table_name = "case")
+        return (; t_ads, t_ads_factor = t_ads / row_t_ads, nominal_note = String[])
+    end
+    name = entry(case, "nominal", "case")
+    path = isabspath(name) ? name : joinpath(@__DIR__, "..", name)
+    isfile(path) || throw(ArgumentError("[case] nominal = $(repr(name)): no such snapshot file"))
+    snapshot = TOML.parsefile(path)
+    nominal = snapshot["nominal"]
+    departure = only(nominal["departures"])
+    (departure["input"] == "operating.t_ads" && departure["spec_value"] == row_t_ads && departure["factor"] === nominal["t_ads_factor"]) ||
+        throw(ArgumentError("[case] nominal = $(repr(name)): its departure $(repr(departure)) is not of this row's t_ads = $row_t_ads s"))
+    t_ads_factor = nominal["t_ads_factor"]
+    note = [
+        "nominal point: kept run $(snapshot["run_id"]) (nominal.toml SHA-256 $(snapshot["nominal_toml_sha256"]), through $name),",
+        "t_ads_factor $(repr(t_ads_factor)) on the row's t_ads (Sec. 2.14).",
+    ]
+    return (; t_ads = t_ads_factor * row_t_ads, t_ads_factor, nominal_note = note)
+end
+
+"""
+    design_runs(design::AbstractDict, source::AbstractString) -> NamedTuple
 
 The runs of a parsed design file, checked, as `(; runs, gaps, factors, set, seed,
-provisional)`. Each run is a NamedTuple of `stem` (`mpc_train_<set>_<class>_r<k>`, k
+provisional, source)`; `source` is the design file named in each generated file's note
+(`generated_note`). Each run is a NamedTuple of `stem` (`mpc_train_<set>_<class>_r<k>`, k
 counting the runs of its class in design order), its design `spec` (name, plant, policy,
 class, length, feed, layout, restart_from, restart_cycle), `cycles` (warm-up plus the
 length's cycles), `seed`, `first_candidate`, `rejections` and `seed_from` (the name of the
@@ -197,7 +234,7 @@ constant feed. A restart (`restart_from`, an earlier run, and `restart_cycle`, f
 its cycles; P4) takes that run's spec, seed and config with `[initial] route = "state"`,
 the source config's repository path and the cycle, and no `[css]`.
 """
-function design_runs(design::AbstractDict)
+function design_runs(design::AbstractDict, source::AbstractString)
     TRAINING.check_known_entries(design, DESIGN_ENTRIES; table_name = "design")
     seed = CO2CaptureAdsorptionModels.config_seed(design)
     set = entry(design, "set", "design")
@@ -241,8 +278,7 @@ function design_runs(design::AbstractDict)
     # tools/x1_levels.toml), the bounds relative to it (Sec. 2.14).
     case_config = Dict{String, Any}("case" => Dict{String, Any}("spec" => "haghpanah2013", "parameter_set" => case["parameter_set"], "P_L" => case["P_L"]))
     row = TRAINING.case_parameters(case_config).operating
-    t_ads = TRAINING.positive_real(case, "t_ads", "s"; table_name = "case")
-    t_ads_factor = t_ads / row.t_ads
+    (; t_ads, t_ads_factor, nominal_note) = nominal_point(case, row.t_ads)
     t_ads_offset = TRAINING.real_list(decision_offsets, "t_ads_offset", "s"; table_name = "decision_offsets", length = 2)
     P_I_offset = TRAINING.real_list(decision_offsets, "P_I_offset", "Pa"; table_name = "decision_offsets", length = 2)
     bounds = (t_ads .+ t_ads_offset, row.P_I .+ P_I_offset)
@@ -262,7 +298,7 @@ function design_runs(design::AbstractDict)
             TRAINING.check_known_entries(spec, RESTART_SPEC_ENTRIES; table_name = where_)
             name = entry(spec, "name", where_)
             haskey(seeds_by_name, name) && throw(ArgumentError("[$where_] name $(repr(name)) is used by an earlier run"))
-            push!(runs, restart_run(runs, spec, where_, counts, set, seed))
+            push!(runs, restart_run(runs, spec, where_, counts, set, seed, source))
             seeds_by_name[name] = last(runs).seed
             continue
         end
@@ -303,7 +339,7 @@ function design_runs(design::AbstractDict)
                 plant_factors = factors[plant], feed = feed_kind, layout,
             ),
         )
-        settings = TRAINING.mpc_training_settings(TOML.parse(config_text(config, (; stem, seed = 0, header = String[]))))
+        settings = TRAINING.mpc_training_settings(TOML.parse(config_text(config, (; stem, seed = 0, header = String[], source))))
         first_candidate = start + (r - 1) * stride
         candidates = isempty(seed_from) ? collect(first_candidate:(first_candidate + attempts - 1)) : [seeds_by_name[seed_from]]
         accepted = if constant
@@ -340,13 +376,13 @@ function design_runs(design::AbstractDict)
                 "seed: candidate $(accepted.rejections + 1) of this run's sequence from $first_candidate; $(accepted.rejections) rejected (Sec. 2.11)."
             end,
         ]
-        text = config_text(config, (; stem, seed = accepted.seed, header = [header; provisional_lines(provisional)]))
+        text = config_text(config, (; stem, seed = accepted.seed, header = [header; nominal_note; provisional_lines(provisional)], source))
         push!(
             runs, (;
                 stem, spec = (; name, plant, policy, class, length = length_name, feed = feed_kind, layout, restart_from = "", restart_cycle = 0),
                 cycles, seed = accepted.seed, first_candidate = isempty(seed_from) ? first_candidate : accepted.seed,
                 rejections = accepted.rejections, seed_from, noise, hold = constant ? 0.0 : settings.feed.design.hold, config,
-                provisional, text,
+                provisional, nominal_note, text,
             ),
         )
     end
@@ -354,7 +390,7 @@ function design_runs(design::AbstractDict)
         TRAINING.check_known_entries(gap, GAP_ENTRIES; table_name = "gaps[$k]")
         (; name = entry(gap, "name", "gaps[$k]"), reason = entry(gap, "reason", "gaps[$k]"))
     end
-    return (; runs, gaps, factors, set, seed, provisional)
+    return (; runs, gaps, factors, set, seed, provisional, source)
 end
 
 """
@@ -366,7 +402,7 @@ provisional_lines(provisional::AbstractVector{<:AbstractString}) =
     ["PROVISIONAL (question 20; placeholders, not cited or decided values):"; ["  - $item" for item in provisional]]
 
 """
-    restart_run(runs::AbstractVector, spec::AbstractDict, where_::AbstractString, counts::AbstractDict, set::AbstractString, design_seed::Integer) -> NamedTuple
+    restart_run(runs::AbstractVector, spec::AbstractDict, where_::AbstractString, counts::AbstractDict, set::AbstractString, design_seed::Integer, design_source::AbstractString) -> NamedTuple
 
 The restart `spec` (`name`, `restart_from`, `restart_cycle`) of the design's `[[runs]]`
 entry `where_`, after the `runs` made so far, as `design_runs` returns a run: the run
@@ -374,11 +410,12 @@ entry `where_`, after the `runs` made so far, as `design_runs` returns a run: th
 and its config with `[initial] route = "state"`, `source_config` the source config's
 repository path and `cycle` = `restart_cycle` (1 to the source's cycles), without `[css]`
 (P4 of plan Sec. 2.12; the restart regenerates the feed and the decisions from them).
+`design_source` is the design file named in the config's note (`generated_note`).
 `ArgumentError` naming the entry otherwise.
 """
 function restart_run(
         runs::AbstractVector, spec::AbstractDict, where_::AbstractString, counts::AbstractDict, set::AbstractString,
-        design_seed::Integer,
+        design_seed::Integer, design_source::AbstractString,
     )
     from = entry(spec, "restart_from", where_)
     k = findfirst(run -> run.spec.name == from, runs)
@@ -399,11 +436,11 @@ function restart_run(
         "Every table but [initial] is the source's: the feed and the decisions are regenerated from them and the seed.",
         "design seed $design_seed: draws the mismatch factors of [departures]; recorded here for traceability only.",
     ]
-    text = config_text(config, (; stem, seed = source.seed, header = [header; provisional_lines(source.provisional)]))
+    text = config_text(config, (; stem, seed = source.seed, header = [header; source.nominal_note; provisional_lines(source.provisional)], source = design_source))
     TRAINING.mpc_training_settings(TOML.parse(text))
     return (;
         stem, spec = merge(source.spec, (; name, restart_from = from, restart_cycle = Int(cycle))), source.cycles, source.seed,
-        first_candidate = source.seed, rejections = 0, seed_from = "", source.noise, source.hold, config, source.provisional, text,
+        first_candidate = source.seed, rejections = 0, seed_from = "", source.noise, source.hold, config, source.provisional, source.nominal_note, text,
     )
 end
 
@@ -479,6 +516,14 @@ function run_config(design::AbstractDict, run::NamedTuple)
 end
 
 """
+    generated_note(source::AbstractString) -> String
+
+The first line of every file the tool writes: the note that it is generated, naming the
+design file `source` (`tools/<design file name>`, as `main` passes it).
+"""
+generated_note(source::AbstractString) = "# Generated by tools/mpc_training_configs.jl from $source; do not edit."
+
+"""
     config_text(config::AbstractVector{<:Pair}, run::NamedTuple) -> String
 
 The text of a run config: the generated-file note, the comment lines `run.header`, the
@@ -487,7 +532,7 @@ unit (`UNITS`) where it has one.
 """
 function config_text(config::AbstractVector{<:Pair}, run::NamedTuple)
     io = IOBuffer()
-    println(io, "# Generated by tools/mpc_training_configs.jl from tools/mpc_training_design.toml; do not edit.")
+    println(io, generated_note(run.source))
     println(io, "# Regenerate into an empty directory: julia --project tools/mpc_training_configs.jl <design> <directory>")
     println(io, "# MPC training data (docs/plans/mpc-interface-and-training-data.md, Secs. 2.11, 2.12), $(run.stem).")
     println(io, "# Script: $SCRIPT, through experiments/launch.jl or the cluster array manifest.")
@@ -533,7 +578,7 @@ function run_list_text(generated::NamedTuple)
         ],
         "gaps" => [Dict{String, Any}("name" => gap.name, "reason" => gap.reason) for gap in generated.gaps],
     )
-    header = "# Generated by tools/mpc_training_configs.jl from tools/mpc_training_design.toml; do not edit.\n" *
+    header = generated_note(generated.source) * "\n" *
         "# The run list of set $(generated.set): seeds and rejections per run (Sec. 2.11), mismatch factors per plant,\n" *
         "# and the runs no config can express yet (gaps).\n"
     return header * sprint(io -> TOML.print(io, record; sorted = true))
@@ -566,7 +611,7 @@ function batch_text(generated::NamedTuple, batch::AbstractDict)
     config = Dict{String, Any}(
         "seed" => generated.seed, "prepare" => batch["prepare"], "member_timeout" => batch["member_timeout"], "phases" => phases,
     )
-    header = "# Generated by tools/mpc_training_configs.jl from tools/mpc_training_design.toml; do not edit.\n" *
+    header = generated_note(generated.source) * "\n" *
         "# Launcher batch of set $(generated.set) (Mac). Concurrency and member_timeout are the design's PROVISIONAL\n" *
         "# values; the launch batches come from experiments/mpc_training_report.jl (Sec. 2.13).\n" *
         "#     julia --project experiments/launch.jl <this file>\n"
@@ -589,7 +634,7 @@ function main(design_path::AbstractString, output::AbstractString)
     design = TOML.parsefile(design_path)
     (isdir(output) && !isempty(readdir(output))) &&
         throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
-    generated = design_runs(design)
+    generated = design_runs(design, "tools/" * basename(design_path))
     batch = design_table(design, "batch", BATCH_ENTRIES)
     cluster = design_table(design, "cluster", CLUSTER_ENTRIES)
     manifest = ARRAY.array_manifest_text(generated.seed, cluster, members(generated; restarts = false))
@@ -612,14 +657,14 @@ function main(design_path::AbstractString, output::AbstractString)
     push!(written, path)
     path = joinpath(mkpath(joinpath(output, "cluster")), name)
     write(
-        path, "# Generated by tools/mpc_training_configs.jl from tools/mpc_training_design.toml; do not edit.\n" *
+        path, generated_note(generated.source) * "\n" *
             "# Array manifest of set $(generated.set) (experiments/cluster/README.md): the configs of the batch's first phase.\n" * manifest,
     )
     push!(written, path)
     if restart_manifest !== nothing
         path = joinpath(output, "cluster", "mpc_training_$(generated.set)_restart.toml")
         write(
-            path, "# Generated by tools/mpc_training_configs.jl from tools/mpc_training_design.toml; do not edit.\n" *
+            path, generated_note(generated.source) * "\n" *
                 "# Array manifest of the restarts of set $(generated.set) (P4, Sec. 2.12): submit it once the array of\n" *
                 "# mpc_training_$(generated.set).toml has finished, with the same RESULTS_ROOT, where each finds its source run.\n" *
                 restart_manifest,

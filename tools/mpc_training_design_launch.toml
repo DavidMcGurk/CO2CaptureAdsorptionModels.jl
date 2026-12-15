@@ -1,0 +1,1218 @@
+# Design file of the MPC training-data LAUNCH (docs/plans/mpc-interface-and-training-data.md,
+# Secs. 2.11-2.14, question 20, decided 2026-12-15): values marked DECIDED are question 20's
+# decisions; those in `provisional` below are stated assumptions or provisional values.
+# tools/mpc_training_configs.jl turns it into one run config per run, a run list, the
+# launcher batch config and the cluster array manifest:
+#
+#     julia --project tools/mpc_nominal_point.jl results/<retune run ID> tools/mpc_nominal_point.toml
+#     julia --project tools/mpc_feed_relation.jl tools/mpc_feed_relation.toml tools/mpc_training_design_launch.toml figure
+#     julia --project tools/mpc_training_configs.jl tools/mpc_training_design_launch.toml experiments/configs/mpc_training/launch
+#
+# Times in s, pressures in Pa, fractions dimensionless.
+
+# The design seed: the mismatch factors are drawn from StableRNG(seed) (plan Sec. 2.11,
+# B1), plant by plant in the order of [[plants]], field by field in the order of
+# [mismatch] fields, one rand() each. It is written into each config's header for
+# traceability only; no run draws from it.
+seed = 20261217
+set = "launch"
+provisional = [
+    "numerics.min_dt", "run.warmup_cycles",
+    "timing.start", "timing.coarse", "timing.fine", "timing.window", "timing.min_gap", "measurements.T_positions",
+    "feed.level_dwell", "feed.sigma_y", "feed.corr_time_y", "feed.sigma_f", "feed.corr_time_f", "feed.rho", "excitation", "mismatch.levels",
+    "batch.concurrency", "batch.member_timeout",
+]
+
+# Nominal point. DECIDED 2026-12-15 (plan Sec. 2.14): the official retune, the kept run named in
+# tools/mpc_nominal_point.toml (written from its nominal.toml by tools/mpc_nominal_point.jl):
+# the Table 6 row at 0.07 bar with its t_ads_factor as the departure operating.t_ads.
+[case]
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+nominal = "tools/mpc_nominal_point.toml"
+
+# The frozen plant (plan Sec. 11, 2026-12-11: N = 100, max_dt = 1/8 s, T* = 1e-6;
+# first_dt = 0.05 max_dt, X1 question 2 (a); fresh simulator, question 3).
+[numerics]
+ncells = 100
+max_dt = 0.125            # s
+first_dt_factor = 0.05    # first_dt = first_dt_factor × max_dt
+# PROVISIONAL: not fixed by the freeze. 2^-8 s, the largest power of two below first_dt =
+# 0.00625 s (min_dt ≤ first_dt is required), dyadic as the plant tests' 2^-6 s.
+min_dt = 0.00390625       # s
+nonlinear_tolerance = 1.0e-6
+simulator = "fresh"
+
+# The Newton start (question 13 (a); D010). Adopted from tools/x1_levels.toml [css] (X1
+# default 5; M2) at T* = 1e-6 (M15, M22), as the TN run the plant was checked on; not set
+# for the MPC plant by the plan.
+[css]
+method = "newton"
+tol = 1.0e-9
+handover = 3
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500
+warm_start = false
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6
+fallback_max_cycles = 500
+nonlinear_tolerance = 1.0e-6
+keep_step_pattern = false
+
+[run]
+# PROVISIONAL: five flagged cycles carry the bed from Mocca's layout onto the interface's
+# and the trajectory (Sec. 2.11, question 13); the pilot's per-cycle rows show if it is enough.
+warmup_cycles = 5
+# W11 open point 12: about 10 cycles per state file, so that a killed run loses at most 10.
+states_cycles_per_file = 10
+
+# Cycles after the warm-up: Sec. 2.12 (pilot: "a 20-cycle run and a full-length run";
+# full length 250 cycles after warm-up, the table of Sec. 2.12, question 18).
+[lengths]
+short = 20
+full = 250
+
+# Decision bounds, relative to the nominal point (Sec. 2.14). DECIDED (question 20): t_ads
+# from -20 s to +50 s, the upper end widened from +20 s because the feed flow falls to about
+# 0.61 of design at the lowest load (below); ±20 kPa on P_I. An exploratory check of
+# 2026-12-15 (Newton steady states, not kept), made around the provisional nominal t_ads =
+# 63.2 s before the retune, found purity 0.9 reachable within these offsets at loads 0.5 and
+# 0.6, with P_I lowered; it was not repeated around the retuned point.
+[decision_offsets]
+t_ads_offset = [-20.0, 50.0]     # s
+P_I_offset = [-20000.0, 20000.0] # Pa
+
+# PROVISIONAL re-planning timing (Sec. 2.4; the decision points are recording points):
+# start 20 s into adsorption, every 10 s, every 2 s within 10 s of the planned stop,
+# boundaries merged within min_dt. All multiples of max_dt. DECIDED t_solve_launch = 2 s:
+# the smallest delay the closed loop is to use (closed-loop plan, question 2), so that the
+# admissible samples (t_ads >= tau + t_solve_launch) cover every closed-loop delay.
+[timing]
+start = 20.0
+coarse = 10.0
+fine = 2.0
+window = 10.0
+t_solve = 2.0
+min_gap = 0.00390625
+
+# Question 12 (a): a 1 s sampling interval, pressure at both ends, wall temperature.
+# PROVISIONAL: the five temperature positions (m), spread over the 1 m column.
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]
+P_positions = [0.0, 1.0]
+wall = true
+sampling_interval = 1.0
+
+# DECIDED feed relation (question 20): load is the thermal-input (boiler) load fraction
+# (roeder2014, 10.1; ieaghg2012 A3). y_feed and the flow factor follow the CO2 content and
+# flue-gas mass flow of Roeder and Kather 2014, Figure 3, as ratios to their full-load
+# values (roeder2014 V1-V6, U1-U4, M1), times the design feed y_design = 0.15 (haghpanah2013
+# Table 4) and the design flow, the v_feed of the Table 6 row (D012). The full-load CO2 is
+# the figure's own 100 % point, not the printed V1. The wet ratios applied to the dry feed,
+# linear interpolation between the points and the mass-flow ratio as the flow factor are
+# D020. Loads 0.5 to 1: y_feed about 0.123 to 0.150, inside the feed range 0.12-0.15 of
+# question 29, and a flow factor of about 0.61 to 1. One ramp rate, 5 % of boiler load per min, inside the bands of every load above
+# 50 % (ieaghg2012 8.2: 4-8 %/min for 50-90 %, 3-5 %/min for 90-100 %) and the rate Case 3a
+# applies from 50 to 90 % (8.3); the same up and down (U1). The tables between the markers are
+# written by tools/mpc_feed_relation.jl from tools/reference/roeder2014/readings.csv and the
+# inputs in tools/mpc_feed_relation.toml (y_design, the ramp rate and the load range).
+# PROVISIONAL, stated assumptions (unsourced): a level is held 30 min (for excitation; the
+# report's load patterns hold levels for hours, ieaghg2012 8.4); AR(1) noise of 0.001 in
+# y_feed and 0.02 in the flow factor with a 10 min correlation time, uncorrelated. The hold
+# interval is the coarse decision interval (plan Sec. 8, default 7).
+[feed]
+# BEGIN feed tables
+# Generated by tools/mpc_feed_relation.jl (full-load CO2: figure); do not edit.
+load_table = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+y_table = [0.12290100273473106, 0.13216845943482222, 0.13863445761166818, 0.14266873290793072, 0.14639781221513218, 0.15]
+flow_table = [0.6073313263679829, 0.6788560297503099, 0.7560828758632901, 0.8400212502213564, 0.9216575172658048, 1.0]
+ramp_time = 600.0   # s for a ramp over the whole load table
+# END feed tables
+level_dwell = 1800.0       # s
+sigma_y = 0.001
+corr_time_y = 600.0        # s
+sigma_f = 0.02
+corr_time_f = 600.0        # s
+rho = 0.0
+# The stated multiple of σ that ramps plus noise must keep inside a class range (rule of
+# Sec. 2.11); the tool refuses a class whose load range does not leave it.
+margin_sigmas = 3.0
+
+# DECIDED held-out range (B4, question 18; question 20, (a) of 2026-12-15): the lean edge,
+# 0.12 < y_feed < 0.129 (the bottom of the 0.12-0.15 range, question 29), reached at loads of
+# about 0.5 to 0.57; test runs enter it, training runs never do. The upper edge is 0.129, not
+# 0.13, so that training keeps loads from 0.6 (below) with the full-load CO2 of the figure.
+[held_out]
+y_feed = [0.12, 0.129]
+
+# DECIDED run classes (B4; question 20): load ranges for the levels and the ranges a
+# trajectory is rejected outside of (never clipped), with the 3 sigma margin (margin_sigmas).
+# Training from load 0.6 (y_feed about 0.132, 0.132 - 0.003 >= 0.129); test over the whole
+# relation. The y ranges end at 0.155 so that the full-load value 0.15 plus 3 sigma (0.153)
+# is accepted, and the test range starts at 0.119 so that the 50 % load value, about 0.123,
+# minus 3 sigma is accepted; the flow ranges hold the lowest flow factor, about 0.61, minus 3 sigma (0.06).
+[classes.training]
+load_range = [0.6, 1.0]
+y_range = [0.129, 0.155]
+flow_range = [0.5, 1.1]
+
+[classes.test]
+load_range = [0.5, 1.0]
+y_range = [0.119, 0.155]
+flow_range = [0.5, 1.1]
+
+# PROVISIONAL excitation (Sec. 2.11 B2, question 16 (a)): the baseline acts outside ±0.005
+# around a target purity of 0.9 (the V7 purity constraint of the 0.07 bar row) with 100 s
+# per unit purity (1 s for a 0.01 miss); perturbations of 2 and 6 s and 2 and 6 kPa, the
+# full bounds in a fifth of the blocks, dwell of 1 to 4 cycles.
+[excitation]
+K_baseline = 100.0
+band = 0.005
+Pu_target = 0.9
+shares = [0.5, 0.3, 0.2]
+amplitude_t_ads = [2.0, 6.0]       # s
+amplitude_P_I = [2000.0, 6000.0]   # Pa
+dwell = [1, 4]
+
+# Mismatch (question 9 (a)): factors on the isotherm components that departures allow
+# (b_0, d_0, q_sb, q_sd; q_sb.N2 refused; components whose value is zero left out). Each
+# factor of a plant at level L is 1 + h_L (2u - 1), u = rand() of the design stream.
+# PROVISIONAL: the uniform form and the half-widths h of the levels.
+[mismatch]
+fields = ["isotherm.b_0.CO2", "isotherm.b_0.N2", "isotherm.d_0.CO2", "isotherm.q_sb.CO2", "isotherm.q_sd.CO2"]
+
+[mismatch.levels]
+mild = 0.05
+severe = 0.15
+
+# DECIDED plants (Sec. 2.12, question 18; question 20): the nominal plant and four draws at
+# each mismatch level.
+[[plants]]
+name = "nominal"
+level = "none"
+
+[[plants]]
+name = "mild1"
+level = "mild"
+
+[[plants]]
+name = "mild2"
+level = "mild"
+
+[[plants]]
+name = "mild3"
+level = "mild"
+
+[[plants]]
+name = "mild4"
+level = "mild"
+
+[[plants]]
+name = "severe1"
+level = "severe"
+
+[[plants]]
+name = "severe2"
+level = "severe"
+
+[[plants]]
+name = "severe3"
+level = "severe"
+
+[[plants]]
+name = "severe4"
+level = "severe"
+
+# Run seeds: run r (from 1, in the order of [[runs]]) tries start + (r - 1) stride + j,
+# j = 0, 1, ..., attempts - 1, and takes the first whose parametric feed draw (the run's
+# feed stream, training_streams of experiments/mpc_training.jl) the class range accepts;
+# the rejections are counted in the run list. A run with seed_from takes that run's seed.
+[seeds]
+start = 1001
+stride = 1000
+attempts = 200
+
+# The launcher batch (Mac) and the cluster array manifest of the launch; the launch itself uses
+# the batch config and manifest the kept pilot report wrote from the measured memory and time
+# (Sec. 2.13). PROVISIONAL:
+# concurrency 4 and a 72 h member timeout, until the pilot measures memory and time (the
+# report writes the launch batches, Sec. 2.13). The array task's memory is the plan's 4 GB
+# (Sec. 2.12), as 4 GiB; its walltime the 72 h of QOS 1cpu72h (Sec. 11, 2026-12-10).
+[batch]
+concurrency = 4
+member_timeout = 259200.0   # s
+prepare = true
+
+[cluster]
+memory_bytes = 4294967296   # 4 GiB
+walltime_s = 259200         # 72 h
+
+# DECIDED runs (Sec. 2.12 table, question 18; question 20): per plant, training and test runs, all
+# full length, alternating the feedback and space-filling policies within each class.
+
+[[runs]]
+name = "nominal_training_01"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_02"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_03"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_04"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_05"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_06"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_07"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_08"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_09"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_10"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_11"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_12"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_13"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_14"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_15"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_16"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_17"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_18"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_19"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_20"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_21"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_22"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_23"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_24"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_25"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_26"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_27"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_28"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_29"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_30"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_31"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_32"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_33"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_34"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_35"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_36"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_37"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_38"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_39"
+plant = "nominal"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_training_40"
+plant = "nominal"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "nominal_test_01"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_02"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_03"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_04"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_05"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_06"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_07"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_08"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_09"
+plant = "nominal"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "nominal_test_10"
+plant = "nominal"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild1_training_01"
+plant = "mild1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_02"
+plant = "mild1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_03"
+plant = "mild1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_04"
+plant = "mild1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_05"
+plant = "mild1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_06"
+plant = "mild1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_07"
+plant = "mild1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_training_08"
+plant = "mild1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild1_test_01"
+plant = "mild1"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild1_test_02"
+plant = "mild1"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild1_test_03"
+plant = "mild1"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild2_training_01"
+plant = "mild2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_02"
+plant = "mild2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_03"
+plant = "mild2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_04"
+plant = "mild2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_05"
+plant = "mild2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_06"
+plant = "mild2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_07"
+plant = "mild2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_training_08"
+plant = "mild2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild2_test_01"
+plant = "mild2"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild2_test_02"
+plant = "mild2"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild2_test_03"
+plant = "mild2"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild3_training_01"
+plant = "mild3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_02"
+plant = "mild3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_03"
+plant = "mild3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_04"
+plant = "mild3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_05"
+plant = "mild3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_06"
+plant = "mild3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_07"
+plant = "mild3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_training_08"
+plant = "mild3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild3_test_01"
+plant = "mild3"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild3_test_02"
+plant = "mild3"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild3_test_03"
+plant = "mild3"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild4_training_01"
+plant = "mild4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_02"
+plant = "mild4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_03"
+plant = "mild4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_04"
+plant = "mild4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_05"
+plant = "mild4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_06"
+plant = "mild4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_07"
+plant = "mild4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_training_08"
+plant = "mild4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "mild4_test_01"
+plant = "mild4"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild4_test_02"
+plant = "mild4"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "mild4_test_03"
+plant = "mild4"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe1_training_01"
+plant = "severe1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_02"
+plant = "severe1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_03"
+plant = "severe1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_04"
+plant = "severe1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_05"
+plant = "severe1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_06"
+plant = "severe1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_07"
+plant = "severe1"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_training_08"
+plant = "severe1"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe1_test_01"
+plant = "severe1"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe1_test_02"
+plant = "severe1"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe1_test_03"
+plant = "severe1"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe2_training_01"
+plant = "severe2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_02"
+plant = "severe2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_03"
+plant = "severe2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_04"
+plant = "severe2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_05"
+plant = "severe2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_06"
+plant = "severe2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_07"
+plant = "severe2"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_training_08"
+plant = "severe2"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe2_test_01"
+plant = "severe2"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe2_test_02"
+plant = "severe2"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe2_test_03"
+plant = "severe2"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe3_training_01"
+plant = "severe3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_02"
+plant = "severe3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_03"
+plant = "severe3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_04"
+plant = "severe3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_05"
+plant = "severe3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_06"
+plant = "severe3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_07"
+plant = "severe3"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_training_08"
+plant = "severe3"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe3_test_01"
+plant = "severe3"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe3_test_02"
+plant = "severe3"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe3_test_03"
+plant = "severe3"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe4_training_01"
+plant = "severe4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_02"
+plant = "severe4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_03"
+plant = "severe4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_04"
+plant = "severe4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_05"
+plant = "severe4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_06"
+plant = "severe4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_07"
+plant = "severe4"
+policy = "feedback"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_training_08"
+plant = "severe4"
+policy = "space_filling"
+class = "training"
+length = "full"
+
+[[runs]]
+name = "severe4_test_01"
+plant = "severe4"
+policy = "feedback"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe4_test_02"
+plant = "severe4"
+policy = "space_filling"
+class = "test"
+length = "full"
+
+[[runs]]
+name = "severe4_test_03"
+plant = "severe4"
+policy = "feedback"
+class = "test"
+length = "full"

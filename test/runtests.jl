@@ -121,6 +121,10 @@ if TIER in ("fast", "all")
         # report (W15; TD15), whose smoke run reuses the nominal run of mpc_training.jl.
         include("mpc_training_configs.jl")
         include("mpc_training_report.jl")
+        # The feed load relation of the launch design (question 20; FR1-FR8, no simulation).
+        include("mpc_feed_relation.jl")
+        # The launch's nominal point from the kept retune (NP1-NP5, no simulation).
+        include("mpc_nominal_point.jl")
     end
 end
 
