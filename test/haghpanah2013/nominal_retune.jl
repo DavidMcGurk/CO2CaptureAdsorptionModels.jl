@@ -7,6 +7,8 @@ using CO2CaptureAdsorptionModels
 using TOML: TOML
 
 @isdefined(call_sandbox) || include("../sandbox.jl")
+# smoke_repository_files (NR6) comes from smoke.jl, which runtests.jl includes first.
+@isdefined(smoke_repository_files) || include("smoke.jl")
 
 const NR_REPOSITORY = pkgdir(CO2CaptureAdsorptionModels)
 const NR_CONFIG = joinpath(NR_REPOSITORY, "experiments", "configs", "nominal_retune.toml")
@@ -43,7 +45,7 @@ function nr_session_copy(config::AbstractDict; changes::Tuple = ())
 end
 
 const NR_SANDBOX = nr_sandbox()
-nr_bisection(args...) = call_sandbox(NR_SANDBOX, :grid_bisection, args...)
+nr_bisection(args::Any...) = call_sandbox(NR_SANDBOX, :grid_bisection, args...)
 
 @testset "NR1: grid bisection returns the smallest grid point with f >= target, within 2 + ceil(log2 n) evaluations [nominal retune plan Sec. 3, 5]" begin
     t_low, t_high, Δ = 50.0, 70.93, 0.01
@@ -70,10 +72,12 @@ end
     # Against a target rather than zero: the same rule.
     target = nr_bisection(t -> t / 100, 50.0, 70.0, 0.5, 0.6)
     @test target.t_ads ≈ 60.0 atol = 1.0e-12
+    # A decimal grid point that 50 + j·0.01 misses in binary: written as it reads.
+    @test nr_bisection(t -> t - 63.21, 50.0, 70.93, 0.01, 0.0).t_ads == 63.21
 end
 
 @testset "NR3: ends without a sign change, a non-converged Newton solve and a fallback at its cap are refused, naming the time and the outcome [nominal retune plan Sec. 2, 3]" begin
-    for (f, word) in ((t -> 0.95, "low"), (t -> 0.80, "high"))
+    for (f, value) in ((t -> 0.95, "0.95"), (t -> 0.8, "0.8"))
         error = try
             nr_bisection(f, 50.0, 70.0, 1.0, 0.9)
             nothing
@@ -81,7 +85,7 @@ end
             e
         end
         @test error isa ArgumentError
-        @test occursin("50.0 s", error.msg) && occursin("70.0 s", error.msg)
+        @test occursin("50.0 s", error.msg) && occursin("70.0 s", error.msg) && occursin(value, error.msg)
     end
     check = (args...) -> call_sandbox(NR_SANDBOX, :check_outcome, args...)
     @test check(63.0, true, "none") === nothing
@@ -100,7 +104,7 @@ end
 
 @testset "NR4: a non-monotone purity is flagged [nominal retune plan Sec. 3 (5)]" begin
     # Rises to 0.9 at 55 s, drops back below it from 60 s, and rises again from 65 s.
-    f = t -> t < 55 ? 0.85 : (t < 60 ? 0.95 : (t < 65 ? 0.80 : 0.97))
+    f = t -> t < 55 ? 0.85 : (t < 60 ? 0.95 : (t < 65 ? 0.8 : 0.97))
     result = nr_bisection(f, 50.0, 70.0, 1.0, 0.9)
     sorted = sort(result.evaluations; by = first)
     @test result.monotone == issorted(last.(sorted))
@@ -129,6 +133,9 @@ end
         end
         @test error isa ArgumentError
         @test occursin(entry, error.msg)
+        if entry != "target_purity"
+            @test occursin(" s", error.msg)
+        end
     end
     for (table, entry) in (("numerics", "max_dt"), ("css", "fallback_max_cycles"), ("retune", "target_purity"))
         copy = deepcopy(config)
@@ -138,7 +145,15 @@ end
     # A t_ads departure in the config would clash with the retune's own.
     copy = deepcopy(config)
     copy["departures"] = Dict{String, Any}("operating" => Dict{String, Any}("t_ads" => 0.9))
-    @test_throws ArgumentError call_sandbox(NR_SANDBOX, :main, nr_session_copy(copy))
+    root = mktempdir()
+    error = try
+        withenv(() -> call_sandbox(NR_SANDBOX, :main, nr_session_copy(copy)), "RESULTS_ROOT" => root)
+        nothing
+    catch e
+        e
+    end
+    @test error isa ArgumentError && occursin("operating.t_ads", error.msg)
+    @test isempty(readdir(root))
 end
 
 @testset "NR6: the script on the smoke grid, with a target set from its own end-point solves (plumbing check) [nominal retune plan Sec. 5; experiments rule]" begin
@@ -160,7 +175,9 @@ end
     @test ends[1] < ends[2]
     target = (ends[1] + ends[2]) / 2
     path = nr_session_copy(smoke; changes = ("retune.target_purity" => target,))
+    before = smoke_repository_files(NR_REPOSITORY)
     directory = withenv(() -> call_sandbox(NR_SANDBOX, :main, path), "RESULTS_ROOT" => root)
+    after = smoke_repository_files(NR_REPOSITORY)
     @test startswith(directory, root)
     @test isfile(joinpath(directory, "provenance.toml"))
     @test haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time")
@@ -183,11 +200,20 @@ end
     for file in ("performance.csv", "step_end_profiles.csv", "css.csv", "timing.csv", "bed_end_flows.csv")
         @test isfile(joinpath(directory, "iter$(k)_$file"))
     end
+    @test first(readlines(joinpath(directory, "iter$(k)_performance.csv"))) ==
+        join(["cycle"; sandbox_global(NR_SANDBOX, :PERFORMANCE_HEADER)], ',')
+    @test first(readlines(joinpath(directory, "iter$(k)_css.csv"))) == join(sandbox_global(NR_SANDBOX, :CSS_HEADER), ',')
     iterates = readlines(joinpath(directory, "iterates.csv"))
     @test first(iterates) == join(sandbox_global(NR_SANDBOX, :ITERATES_HEADER), ',')
     @test length(iterates) - 1 <= 2 + ceil(Int, log2(round(Int, (retune["t_ads_high"] - t_low) / Δ)))
     # Nothing was written in the repository.
-    @test !isdir(joinpath(NR_REPOSITORY, "results", basename(directory)))
+    @test before == after
+
+    # A target outside the end purities: refused after the two end solves, with no nominal.toml.
+    refused_root = mktempdir()
+    refused = nr_session_copy(smoke; changes = ("retune.target_purity" => (maximum(ends) + 1) / 2,))
+    @test_throws ArgumentError withenv(() -> call_sandbox(NR_SANDBOX, :main, refused), "RESULTS_ROOT" => refused_root)
+    @test !any(f -> f == "nominal.toml", reduce(vcat, (files for (_, _, files) in walkdir(refused_root)); init = String[]))
 end
 
 @testset "NR7: the retune config's numerics and [css] equal the MPC design file's [nominal retune plan Sec. 2]" begin
@@ -205,4 +231,9 @@ end
     end
     @test retune["case"]["parameter_set"] == design["case"]["parameter_set"]
     @test retune["case"]["P_L"] == design["case"]["P_L"]
+    # The design file holds keep_step_pattern and the nonlinear tolerance under [css] too.
+    @test n["keep_step_pattern"] == design["css"]["keep_step_pattern"]
+    @test n["nonlinear_tolerance"] == design["css"]["nonlinear_tolerance"]
+    # The bracket's upper end is the row's own t_ads (plan Sec. 3).
+    @test retune["retune"]["t_ads_high"] == table6_operating(retune["case"]["P_L"]).t_ads
 end

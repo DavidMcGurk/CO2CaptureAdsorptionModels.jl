@@ -62,6 +62,7 @@ function retune_settings(config::AbstractDict)
     steps = (t_high - t_low) / Δ
     n = round(Int, steps)
     # A tolerance far below one grid step and far above the round-off of the decimal ends.
+    n >= 1 || throw(ArgumentError("[retune] dt_resolution = $Δ s must not exceed t_ads_high - t_ads_low = $(t_high - t_low) s"))
     isapprox(steps, n; atol = 1.0e-6) ||
         throw(ArgumentError("[retune] t_ads_high = $t_high s is not on the grid of dt_resolution = $Δ s from t_ads_low = $t_low s"))
     return (;

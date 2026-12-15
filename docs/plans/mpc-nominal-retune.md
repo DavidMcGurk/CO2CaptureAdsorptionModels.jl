@@ -39,20 +39,20 @@ A new experiment, `experiments/nominal_retune.jl`, with one config, `experiments
 1. **Evaluation.** One Newton solve at $`t_{ads} = t`$ through the existing `newton_route` (`experiments/common/newton_route.jl`). Its five outputs go into the same run directory under the prefix `iter<k>_`, through `newton_route`'s `outputs` argument, as `experiments/mpc_training.jl` writes its prefixed Newton files.
 2. **Grid.** Candidate times are $`t_{lo} + j \cdot`$ `dt_resolution`, for integer $`j`$, from $`t_{lo}`$ to $`t_{hi}`$. Proposed: $`t_{lo}`$ = 50.00 s, a round value chosen to lie below the target; $`t_{hi}`$ = 70.93 s, the row's own value, whose plant purity is above 90 % (`plant.csv` of the kept X1 report, row (100, ⅛ s), `v7-purity-min-pl0.07bar`); `dt_resolution` = 0.01 s, a round choice. Neither end is taken from the scratch runs.
 3. **Bracket.** Both ends are evaluated first. If $`Pu(t_{lo}) \ge 0.90`$ or $`Pu(t_{hi}) < 0.90`$, the run stops with an error naming both times in s and both purities.
-4. **Bisection** on the grid. While the bracket spans more than one grid step, evaluate its midpoint (rounded down to the grid), and replace the end on the same side of 0.90. The result is the upper end: the smallest grid point evaluated with $`Pu \ge 0.90`$. Its solve is the nominal point, so no further solve is needed and the stated point is feasible in the plant by construction. Plain bisection needs no published algorithm and no spec. About $`\log_2`$ of the number of grid steps in the bracket, eleven at the proposed values, plus the two ends: thirteen solves.
-5. **Monotonicity.** Purity is expected to rise with $`t_{ads}`$. The script records every evaluation. If, sorted by $`t_{ads}`$, the evaluated purities are not non-decreasing, the run is flagged in `iterates.csv` and `nominal.toml`, and the flagged result is reported, not adopted.
+4. **Bisection** on the grid. While the bracket spans more than one grid step, evaluate its midpoint (rounded down to the grid), and replace the end on the same side of 0.90. The result is the upper end: the smallest grid point evaluated with $`Pu \ge 0.90`$. Its solve is the nominal point, so no further solve is needed and the stated point is feasible in the plant by construction. Plain bisection needs no published algorithm and no spec. At most $`\lceil \log_2 n \rceil`$ interior solves for $`n`$ grid steps in the bracket, twelve at the proposed values, plus the two ends: up to fourteen solves.
+5. **Monotonicity.** Purity is expected to rise with $`t_{ads}`$. The script records every evaluation. If, sorted by $`t_{ads}`$, the evaluated purities are not non-decreasing, the run is flagged (`monotone = false` in `nominal.toml`; the evaluations themselves are in `iterates.csv`), and the flagged result is reported, not adopted.
 6. **Reported with the result** (run outputs, not hand values): the purity change between the two final bracket ends, one grid step apart. This is the resolution actually achieved in purity.
 
 ## 4. Outputs
 
 In the run directory, besides the provenance and config that every run writes:
-- `iterates.csv`: per evaluation, $`k`$, $`t_{ads}`$ (s), the departure factor, purity, recovery, $`E_T`$, productivity, Newton `converged`, `frozen`, the fallback outcome, cycles, last cycle change, and wall time;
+- `iterates.csv`: per evaluation, $`k`$, $`t_{ads}`$ (s), the departure factor, purity, recovery, $`E_T`$, productivity, Newton `converged`, `frozen`, the fallback outcome, Newton's iterations, last cycle change, and wall time;
 - `nominal.toml`: the interface for later use, with these keys:
-  - `t_ads_s` and `t_ads_factor`;
+  - `t_ads_s`, the grid value, and `t_ads_factor`, the factor applied to the row's $`t_{ads}`$; downstream rebuilds the point from the factor, as `apply_departures` does (the product may differ from the grid value in the last bit);
   - `target_purity` and `dt_resolution_s`;
   - `evaluation`: the $`k`$ of the accepted solve, whose files are `iter<k>_*`;
   - `purity`, `recovery`, `E_T_J_per_kg`, and `productivity_mol_m3_s` with `productivity_basis` = "M5 (a)";
-  - `purity_step`: the purity change over the final grid step;
+  - `purity_step`: the purity change over the final grid step, and `t_ads_below_s`, the grid point one step below;
   - `monotone` (true or false);
   - a `[[departures]]` table in the form of `departure_tables` (input, spec value 70.93 s, factor).
 
@@ -79,7 +79,7 @@ Each test is run once against a deliberately wrong version to confirm that it ca
 
 ## 6. Run, records and timing
 
-- **Run.** From `ccam-batch` at `origin/main` once the code is merged, with `RESULTS_ROOT` naming the main `results/`; one Julia process. About thirteen Newton solves at (100, ⅛ s). The kept TN plant run `css_cycle_20261207T202412.158Z_e63e91d` gives the cost of one such solve in its `timing.csv`. Each solve, with its confirmation cycles, takes minutes, so the run takes on the order of an hour. Asked for before it starts; backed up after.
+- **Run.** From `ccam-batch` at `origin/main` once the code is merged, with `RESULTS_ROOT` naming the main `results/`; one Julia process. Up to fourteen Newton solves at (100, ⅛ s). An evaluation whose steps freeze runs up to `fallback_max_cycles` plain cycles and takes much longer, and a non-converged or capped evaluation stops the run with no `nominal.toml`. The kept TN plant run `css_cycle_20261207T202412.158Z_e63e91d` gives the cost of one such solve in its `timing.csv`. Each solve, with its confirmation cycles, takes minutes, so the run takes on the order of an hour. Asked for before it starts; backed up after.
 - **Records.**
   - The run is labelled "not validation", as the TM runs were.
   - The setup-todo's nominal-point line and its provisional-choices entry name the run ID.
