@@ -1,6 +1,6 @@
 # Official grid and step convergence of the plant at the nominal point
 
-Status: draft for approval, 2026-12-15.
+Status: approved by the user on 2026-12-15, with questions 1 and 2 answered as recommended (Sec. 8).
 
 ## 1. Purpose
 
@@ -66,5 +66,5 @@ The plan of the remaining official runs, due Wed 16 evening, is written in paral
 
 ## 8. Open questions
 
-1. **A fourth step level (NT64, ⅟₆₄ s at N = 400).** (a) Run it, so that purity's step error can be classified on four levels. (b) Leave it out, and report purity's step error as unresolved if NT's triple is. *Recommendation:* (a). At the Table 6 row, purity's fine triple was diverging, so without a fourth level the plant's purity bar would likely stay unresolved at the operating point that matters most for the MPC constraint. It costs one overnight run.
-2. **The flag threshold.** (a) Flag when a bar exceeds the V7 atol, as Sec. 5 says. (b) Flag at atol/3, decision 1's rule, which recovery already fails at the Table 6 row. *Recommendation:* (a). Rule (c) at atol/3 is already known to fail on recovery (M24 reread), so flagging at it adds nothing new. The atol itself marks where the plant's error would exceed the rounding of the paper's printed bound.
+1. **A fourth step level (NT64, ⅟₆₄ s at N = 400).** (a) Run it, so that purity's step error can be classified on four levels. (b) Leave it out, and report purity's step error as unresolved if NT's triple is. **Decided 2026-12-15: (a).** *Recommendation:* (a). At the Table 6 row, purity's fine triple was diverging, so without a fourth level the plant's purity bar would likely stay unresolved at the operating point that matters most for the MPC constraint. It costs one overnight run.
+2. **The flag threshold.** (a) Flag when a bar exceeds the V7 atol, as Sec. 5 says. (b) Flag at atol/3, decision 1's rule, which recovery already fails at the Table 6 row. **Decided 2026-12-15: (a).** *Recommendation:* (a). Rule (c) at atol/3 is already known to fail on recovery (M24 reread), so flagging at it adds nothing new. The atol itself marks where the plant's error would exceed the rounding of the paper's printed bound.
