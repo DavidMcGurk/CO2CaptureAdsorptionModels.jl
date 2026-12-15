@@ -1,0 +1,51 @@
+# Set TW (tools/x1_levels.toml): the Newton N sequence N = 50, 100, 200, 400 at 1/8 s at the
+# Table 6 rows at 0.03 and 0.05 bar, for experiments/ward2022_comparison.jl (2026-12-15).
+# One at a time, as set TR's batch of the same runs at the 0.02 and 0.1 bar rows
+# (batch_x1_tr_20261209T154615.929Z_bb7da09, concurrency from the throughput report),
+# which took about 1.5 h for eight runs.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_tw/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n50_dt8_pl0.03bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n100_dt8_pl0.03bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n200_dt8_pl0.03bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n400_dt8_pl0.03bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n50_dt8_pl0.05bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n100_dt8_pl0.05bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n200_dt8_pl0.05bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tw_newton_n400_dt8_pl0.05bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"

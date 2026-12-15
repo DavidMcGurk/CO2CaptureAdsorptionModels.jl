@@ -84,6 +84,8 @@ if TIER in ("fast", "all")
         # X1, the combined error with a fine time set (EB36, EB38-EB44; D018); reuses the EB24 helpers.
         include("haghpanah2013/x1_fine_time_report.jl")
         include("haghpanah2013/plant_convergence_report.jl")
+        # The Ward and Pini comparison (WC1-WC3): productivity at the Table 6 rows against ward2022 V1.
+        include("haghpanah2013/ward2022_comparison.jl")
         # A2b: restart equivalence and the cycle window (PF7, PF8), the breakthrough in
         # chunks (PF9, which reuses the S1 smoke run), profiling and the cost probe
         # (PF10-PF12).

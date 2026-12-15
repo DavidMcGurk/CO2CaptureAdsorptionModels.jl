@@ -1,0 +1,26 @@
+# Smoke configuration of experiments/ward2022_comparison.jl (test WC3): one row over three
+# synthetic Newton runs and a synthetic X1 report, which the test writes into a temporary
+# results root under the run IDs below. Checks that every output and the provenance are
+# written. Not a result.
+seed = 1
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# reference_file: repository path, only read. x1_report: the run whose noise_floor.csv
+# gives the solver noise floor (the solver row of noise_set for noise_id) and whose config
+# gives [refinement] formal_order.
+[inputs]
+reference_file = "test/reference/ward2022.toml"
+x1_report = "ward2022_smoke_x1_report"
+noise_set = "FP_newton_table6"
+noise_id = "v11-productivity-pl0.07bar"
+
+# One row: label names the ward2022 entries (v1-productivity-blue-<label>, ...), P_L (Pa)
+# must be their p_L, runs coarse to fine.
+[[rows]]
+label = "pl0.07bar"
+P_L = 7000.0   # Pa
+runs = ["ward2022_smoke_n50", "ward2022_smoke_n100", "ward2022_smoke_n200"]

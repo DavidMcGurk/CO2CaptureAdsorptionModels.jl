@@ -78,6 +78,16 @@ parameter_set = "table6"
 P_L = 10000.0  # Pa, the Table 6 row at 0.1 bar (question 12 (b))
 label = "pl0.1bar"
 
+[points.table6_003]
+parameter_set = "table6"
+P_L = 3000.0   # Pa, the Table 6 row at 0.03 bar (set TW, ward2022 comparison)
+label = "pl0.03bar"
+
+[points.table6_005]
+parameter_set = "table6"
+P_L = 5000.0   # Pa, the Table 6 row at 0.05 bar (set TW, ward2022 comparison)
+label = "pl0.05bar"
+
 # Sets of plan Sec. 2.3. Each level is (ncells, max_dt in s), run on each of `routes`
 # ("breakthrough", "plain", "newton") at each of `points`; a level may give its own routes,
 # points and, for Newton, css_tol (TC). Levels shared between sets are listed in each set
@@ -290,6 +300,22 @@ status = "after_freeze"
 purpose = "V7, V8, V11 at the 0.02 and 0.1 bar rows; D009 at a long evacuation (question 12 (b))"
 routes = ["newton"]
 points = ["table6_002", "table6_010"]
+levels = [
+    { ncells = 50, max_dt = 0.125 },
+    { ncells = 100, max_dt = 0.125 },
+    { ncells = 200, max_dt = 0.125 },
+    { ncells = 400, max_dt = 0.125 },
+]
+
+# Set TW (2026-12-15, plan of the Ward and Pini comparison, options (a), (a)): TR's grid
+# sequence at the two Table 6 rows TR leaves out, so that experiments/ward2022_comparison.jl
+# has an N sequence at all five rows of ward2022 Table S1. Not an X1 target.
+[[sets]]
+name = "TW"
+status = "approved"
+purpose = "ward2022 V1 comparison at the 0.03 and 0.05 bar rows: TR's grid sequence"
+routes = ["newton"]
+points = ["table6_003", "table6_005"]
 levels = [
     { ncells = 50, max_dt = 0.125 },
     { ncells = 100, max_dt = 0.125 },

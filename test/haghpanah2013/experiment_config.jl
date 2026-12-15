@@ -263,11 +263,16 @@ end
     end
     profile, probe, report, css_cycle, x1_report =
         script_sandbox.(("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report"))
+    # Its own module, not through script_sandbox: that closure rebinds `sandbox`, which `call`
+    # reads, and this script keeps the shared helpers in its submodule X1Report.
+    ward2022 = Module(gensym(:ward2022_comparison))
+    Base.include(ward2022, joinpath(root, "experiments", "ward2022_comparison.jl"))
     in_script = (sandbox::Module, name::Symbol, args...) -> call_sandbox(sandbox, name, args...)
     x2d_configs = String[]
     x2b_configs = String[]
     x2c_configs = String[]
     mpc_configs = String[]
+    ward2022_configs = String[]
     css_configs = String[]
     x1_report_configs = String[]
     batch_configs = String[]
@@ -352,6 +357,12 @@ end
             @test mpc_loaded && call_sandbox(mpc, :mpc_training_settings, config) isa NamedTuple
             continue
         end
+        # The Ward and Pini comparison reads runs, not a case: checked by its own settings.
+        if startswith(basename(file), "ward2022_comparison")
+            push!(ward2022_configs, relpath(file, root))
+            @test call_sandbox(ward2022, :comparison_settings, config, root) isa NamedTuple
+            continue
+        end
         haskey(config, "case") && @test call(:case_parameters, config) isa Haghpanah2013Parameters
         haskey(config, "departures") && @test call(:config_departures, config) isa AbstractVector
         # Each config is read by one script, known by the tables it holds, and checked by
@@ -415,6 +426,7 @@ end
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
     @test array_manifests == [joinpath("experiments", "configs", "cluster", "smoke.toml")]
     @test x1_report_configs == joinpath.("experiments", "configs", ["x1_report.toml", "x1_report_smoke.toml"])
+    @test ward2022_configs == [joinpath("experiments", "configs", "ward2022_comparison_smoke.toml")]
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
     # is committed: the throughput report writes them into its run directory (M4).
     x1 = joinpath(configs_directory, "x1")
