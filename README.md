@@ -6,7 +6,13 @@ This is research code. Its results go into a PhD thesis and papers, so the repos
 
 ## Status
 
-The package is at an early stage. The repository holds the package skeleton, the test and continuous-integration infrastructure, and the conventions described below. The module does not provide any models yet. The first case is the four-step vacuum swing adsorption cycle on zeolite 13X of Haghpanah et al. (2013).
+Research in progress; interfaces may still change. The package implements one case, the four-step vacuum swing adsorption cycle on zeolite 13X of Haghpanah et al. (2013):
+
+- **The case** (`src/haghpanah2013/`): parameters, isotherm, breakthrough and cycle set-ups, performance metrics, and readers that take the paper's reported quantities from run outputs.
+- **A plant interface** (`src/plant/`) for control studies: the cycle advanced to a decision point inside a step, with its full state read and set as plain arrays.
+- **Experiments** (`experiments/`): breakthrough and cycle runs, steady-state solves, a grid and time-step refinement study of the numerical error (X1), and analyses that do not use Mocca.jl.
+
+**Validation.** The case is not yet a validated reproduction of the paper. The validation tier compares the isotherm with the paper's values; tests against the paper's breakthrough and cycle results are planned. The comparison so far, with its numerical error estimates, finds differences from the paper's process results that refinement does not remove. Their cause is still open. The findings are in [`docs/findings/haghpanah2013.md`](docs/findings/haghpanah2013.md), and every departure from the paper is in [`docs/deviations.md`](docs/deviations.md).
 
 ## What the package does
 
