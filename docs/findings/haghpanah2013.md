@@ -17,7 +17,7 @@ Paper values are cited by their reference-entry id in `test/reference/haghpanah2
 |---|---|---|
 | spec E1–E5, A1–A4, U1–U11, M1–M6 | errata, ambiguities, unstated and missing items of the paper, with their verified resolutions, e.g. spec E3 (a) | `docs/specs/haghpanah2013.md`, Sec. 12 |
 | V1–V11 | validation targets; their values are the entries `v<n>-*` | spec, Sec. 11; `test/reference/haghpanah2013.toml` |
-| D001–D019 | departures of this package from the cited methods: the paper's, and, for the refinement analysis, celik2008's and eca2019's | `docs/deviations.md` |
+| D001–D022 | departures of this package from the cited methods: the paper's, and, for the refinement analysis, celik2008's and eca2019's | `docs/deviations.md` |
 | plan H0–H8, X1–X3, X2a–X2f, A1–A6, decision n | hypotheses, experiments and analyses, plan steps, decisions | `docs/plans/haghpanah2013-reproduction.md` |
 | A2b W1–W14, K1–K6 | A2b work items and benchmarks | `docs/plans/haghpanah2013-reproduction-a2b-performance.md` |
 | X1 plan M1–M34, question n, default n; sets FP, BN, BF, BT, BT200, BC, CN, CT, CC, CV, C30, CTF, TN, TT, TC, TM, TR; K7 | decisions, questions, defaults, refinement sets and the X1 benchmark of experiment X1 | `docs/plans/haghpanah2013-reproduction-x1-error-budget.md`, Secs. 2.3, 5, 7, 8 |
@@ -26,6 +26,7 @@ Paper values are cited by their reference-entry id in `test/reference/haghpanah2
 | X1 addendum plan question n | questions of the residual record of the Newton solves | `docs/plans/haghpanah2013-reproduction-x1-iterative-convergence.md` |
 | refinement plan Q1–Q5, W8b Q1–Q7, P1, P2, F1–F3, item n | questions, placeholders and decisions of the refinement analysis (its F1–F3 are not entries of this log) | `docs/plans/haghpanah2013-reproduction-x1-refinement.md` |
 | celik2008 A1–A5, U1–U8; eca2019 A1, A2, U1–U5 | ambiguities and unstated items of the refinement-method specs, with their resolutions | `docs/specs/celik2008.md`, `docs/specs/eca2019.md` |
+| ward2022 V1, V2, U2, E1 | validation targets and resolved items of Ward and Pini's implementation | `docs/specs/ward2022.md`, Secs. 11, 12; `test/reference/ward2022.toml` |
 | X2d B1–B4 | assumptions of the X2d bound | `docs/derivations/haghpanah2013-x2d-productivity-bound.md`, Sec. 4.6 |
 | X2b SS1, SS2 | assumptions of the X2b comparison | `docs/derivations/haghpanah2013-x2b-exit-velocity.md`, Sec. 5 |
 | X2c J1–J6 | assumptions of the X2c balance | `docs/derivations/haghpanah2013-x2c-front-time.md`, Sec. 6 |
@@ -264,6 +265,32 @@ Paper values are cited by their reference-entry id in `test/reference/haghpanah2
 - **Caveats:** the solver floor is borrowed from the FP Newton runs at the Table 6 row (`FP_newton_table6`), not measured at this point. The NT4 four-level classification is not combined with the grid error by the report, so purity's total error is stated by its parts. `plant.csv` compares with the finest run, (400, ⅟₆₄ s), not with an extrapolated limit. The MPC plant runs segmented on the interface's layout, which this report does not cover (pilot P6).
 - **Status:** supported.
 - **Next:** X1 question 11 (b): the MPC study's chance-constraint margin has to cover recovery's bar, or the MPC results state recovery for the discretised plant. The plant stays frozen.
+
+## F25 (2026-12-15). Against Ward and Pini's implementation, productivity lies below their model's at all five Table 6 rows by more than the bars' tolerance and the grid error; $`E_T`$ lies above Haghpanah et al.'s at every row
+
+- **Claim:** at each Table 6 row, this package's productivity on the bed volume (M5 (a), ward2022 SI Eq. 39), at its Newton steady state at N = 400 and ⅛ s, is compared with ward2022 V1 (plan `docs/plans/ward2022-comparison.md`):
+  - **Against Ward and Pini's model (blue bars):** below at every row, by more than the bar's atol plus the grid error `e_d` (`within_blue` false at every row). The relative difference is largest at the two lowest evacuation pressures, 0.02 and 0.03 bar, and smallest at 0.1 bar.
+  - **Against Haghpanah et al. as Ward and Pini plot them (orange bars, spec U2):** below at four rows and above at 0.1 bar, outside the tolerance at every row (`within_orange` false).
+  - **$`E_T`$:** above the orange bar (the Table 6 energy, U2) at every row, by more than its atol. The blue $`E_T`$ is not compared (decision (a)).
+  - **Grid error:** every row's N sequence is resolved, with an observed order near 1 (capped at 1 at 0.1 bar, D014 (a)). `e_d` at N = 400 is far smaller than every difference, so none of the differences is discretisation error in N. At the four rows that borrow the 0.07 bar row's solver floor (D022), D016's flag is not raised.
+
+  The two published bars themselves differ by amounts of the same order as this package's differences at several rows. So this package agrees with neither implementation within the figure's tolerance, and its spread from them is similar to theirs from each other. A hand reading of `performance.csv` at the steady cycle of each N = 400 run: purity is above 90 % at every row. Recovery is below 90 % at 0.02 and 0.03 bar, the two rows with the largest productivity difference from the blue bars, and at or above 90 % at the other three. Ward and Pini's Table S1 rows are Haghpanah et al.'s optimised points at the 90 % purity and recovery constraints. This package's lower recovery at the same operating point is a candidate for part of the productivity difference at those two rows; this entry does not test it.
+- **Evidence:** run `ward2022_comparison_20261215T212252.075Z_4996c61` (clean, 4996c61, on origin/main): `comparison.csv` (columns `productivity`, `class`, `p_used`, `e_d`, `noise_borrowed`, `near_noise_floor`, `relative_difference_blue`, `within_blue`, `relative_difference_orange`, `within_orange`, `difference_E_T_orange`), `levels.csv`, `inputs.toml` (reference file hash, runs). Its noise floor and formal order come from `x1_report_20261215T172044.722Z_64abc3c` (F23). Runs:
+  - set TR, batch `batch_x1_tr_20261209T154615.929Z_bb7da09`, at 0.02 and 0.1 bar;
+  - set TW, batch `batch_batch_20261215T172058.556Z_64abc3c`, at 0.03 and 0.05 bar;
+  - TN at 0.07 bar, as in the X1 report config.
+
+  Purity and recovery: `performance.csv`, cycle 0, of the N = 400 runs named in `levels.csv`. Reference: `test/reference/ward2022.toml`, entries `v1-productivity-blue-*`, `v1-productivity-orange-*`, `v2-energy-orange-*`; spec `docs/specs/ward2022.md`, Sec. 11, U2, E1.
+- **Caveats:**
+  - **Not validation:** this is a comparison between implementations. Neither bar is the paper's own result at a stated grid, and Ward and Pini's model departs from [haghpanah2013] in ways their paper only partly states.
+  - **Error measured:** the bar values are digitised. Only the grid error in N is measured at each row. The time error at ⅛ s is measured only at 0.07 bar (X1, F14) and is not part of the verdicts. The rtol term of the verdict is zero for every ward2022 entry.
+  - **Not tested:** the recovery reading is by hand and is a candidate, not a test. This package's own departures (D002–D009, D020–D022) apply, and this entry does not separate their effects.
+  - **E_T basis:** E_T here uses the spec's constant pump efficiency, the basis of the Table 6 energies.
+- **Status:** supported, as a reading of this run.
+- **Next:**
+  - whether the recovery shortfall at 0.02 and 0.03 bar accounts for the productivity difference there: for example, the productivity of runs at the $`t_{ads}`$ that brings recovery to 90 %, or a breakdown of the difference by captured CO2 and cycle time;
+  - the X2/X3 work on the departures;
+  - any statement of this agreement in the thesis or papers cites this run and reads as a comparison between implementations, not a replication.
 
 ## Open items
 
