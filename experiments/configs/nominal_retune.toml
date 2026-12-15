@@ -1,0 +1,50 @@
+# Official retune of the MPC nominal point (docs/plans/mpc-nominal-retune.md, approved
+# 2026-12-15, criterion (a)): the smallest t_ads on the grid of dt_resolution at which the
+# frozen plant's Newton steady-state purity is at least target_purity, at the Table 6 row
+# at 0.07 bar with P_I and every other operating value at the row. Not a validation run.
+#
+#     julia --project experiments/nominal_retune.jl experiments/configs/nominal_retune.toml
+seed = 1   # recorded only; the model is deterministic and nothing draws from it
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+
+# The frozen plant (X1 plan M24; D003, D004; tag plant-freeze-2026-12-11). Checked against
+# tools/mpc_training_design.toml by test NR7.
+[numerics]
+ncells = 100
+max_dt = 0.125            # s
+first_dt = 0.00625        # s, 0.05 × max_dt (X1 question 2 (a))
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1, T* (D004, M22)
+
+# Newton's method (D010), as the design file's [css]; fallback_max_cycles as the X1 levels
+# (question 14 (b), M2).
+[css]
+method = "newton"
+tol = 1.0e-9   # cycle change (Mocca.cycle_change), 1
+handover = 3
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500
+warm_start = false
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+fallback_max_cycles = 500
+
+# Plan Sec. 3 and question 1 (decided 2026-12-15): t_ads_high is the row's own t_ads, whose
+# plant purity is above 90 % (plant.csv of x1_report_20261214T133023.344Z_6fd24a0);
+# t_ads_low and dt_resolution are round choices.
+[retune]
+target_purity = 0.90      # 1
+t_ads_low = 50.0          # s
+t_ads_high = 70.93        # s
+dt_resolution = 0.01      # s
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]
