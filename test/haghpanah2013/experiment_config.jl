@@ -29,6 +29,19 @@ function config_sandbox()
 end
 
 """
+    experiment_script_module(root::AbstractString, script::AbstractString) -> Module
+
+A fresh module with `experiments/<script>.jl` of the repository at `root` included. A
+function, not a closure in the test set, so that its module cannot rebind a variable of
+the test set.
+"""
+function experiment_script_module(root::AbstractString, script::AbstractString)
+    script_module = Module(gensym(Symbol(script)))
+    Base.include(script_module, joinpath(root, "experiments", script * ".jl"))
+    return script_module
+end
+
+"""
     batch_members(batch::AbstractString) -> Vector{Tuple{String, String}}
 
 The (script, config) paths of every member of the batch config file `batch`, over all
@@ -193,6 +206,7 @@ end
     benchmark = joinpath(configs_directory, "benchmark")
     @test isdir(benchmark) && any(endswith(".toml"), readdir(benchmark))
     sandbox = config_sandbox()
+    config_module = sandbox
     call = (name, args...) -> call_sandbox(sandbox, name, args...)
     launcher = Module(gensym(:launch))
     launcher_loaded = try
@@ -256,17 +270,11 @@ end
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
-    script_sandbox = (script::AbstractString) -> begin
-        sandbox = Module(gensym(Symbol(script)))
-        Base.include(sandbox, joinpath(root, "experiments", script * ".jl"))
-        sandbox
-    end
-    profile, probe, report, css_cycle, x1_report =
-        script_sandbox.(("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report"))
-    # Its own module, not through script_sandbox: that closure rebinds `sandbox`, which `call`
-    # reads, and this script keeps the shared helpers in its submodule X1Report.
-    ward2022 = Module(gensym(:ward2022_comparison))
-    Base.include(ward2022, joinpath(root, "experiments", "ward2022_comparison.jl"))
+    profile, probe, report, css_cycle, x1_report, ward2022 = experiment_script_module.(
+        Ref(root), ("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report", "ward2022_comparison")
+    )
+    # `call` must still reach the shared config module: loading the scripts once rebound it.
+    @test sandbox === config_module && isdefined(sandbox, :case_parameters)
     in_script = (sandbox::Module, name::Symbol, args...) -> call_sandbox(sandbox, name, args...)
     x2d_configs = String[]
     x2b_configs = String[]
