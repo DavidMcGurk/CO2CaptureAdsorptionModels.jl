@@ -24,10 +24,10 @@ purity_entry = "v7-purity-min-pl0.07bar"
 recovery_entry = "v7-recovery-min-pl0.07bar"
 energy_entry = "v7-energy-pl0.07bar"
 # The batch config and manifest whose members are projected and whose concurrency,
-# member timeout, memory and walltime the report sets (Sec. 2.13): the pilot's now, the
-# launch's once its configs are generated.
-batch_template = "experiments/configs/mpc_training/pilot/batch/mpc_training_pilot.toml"
-manifest_template = "experiments/configs/mpc_training/pilot/cluster/mpc_training_pilot.toml"
+# member timeout, memory and walltime the report sets (Sec. 2.13): the launch's (question 20,
+# generated from tools/mpc_training_design_launch.toml).
+batch_template = "experiments/configs/mpc_training/launch/batch/mpc_training_launch.toml"
+manifest_template = "experiments/configs/mpc_training/launch/cluster/mpc_training_launch.toml"
 # The Mac batch the pilot ran: its concurrency is the one the pilot's costs were measured at.
 pilot_batch = "experiments/configs/mpc_training/pilot/batch/mpc_training_pilot.toml"
 
