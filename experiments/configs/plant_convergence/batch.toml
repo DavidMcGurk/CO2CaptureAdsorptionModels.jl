@@ -1,0 +1,36 @@
+# Batch of the plant grid convergence at the nominal point; generated, do not edit.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/plant_convergence/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 3
+
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n400_dt64.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n400_dt32.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n400_dt16.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n400_dt8.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n200_dt8.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n100_dt8.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/plant_convergence/pg_newton_n50_dt8.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
