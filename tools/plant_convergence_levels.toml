@@ -1,0 +1,30 @@
+# Levels of the plant grid convergence at the nominal point
+# (docs/plans/mpc-plant-grid-convergence.md, Sec. 3; approved 2026-12-15, NT64 included).
+# tools/plant_convergence_configs.jl reads the frozen settings from the retune run's config
+# copy and the t_ads factor from its nominal.toml.
+retune_run = "nominal_retune_20261215T124404.925Z_12936ce"
+concurrency = 3   # runs at once on the Mac (plan Sec. 3)
+
+# NG: N at 1/8 s (the shared point is (400, 1/8 s)).
+[[levels]]
+ncells = 50
+max_dt = 0.125
+[[levels]]
+ncells = 100
+max_dt = 0.125
+[[levels]]
+ncells = 200
+max_dt = 0.125
+[[levels]]
+ncells = 400
+max_dt = 0.125
+# NT and NT64: the fine steps at N = 400.
+[[levels]]
+ncells = 400
+max_dt = 0.0625
+[[levels]]
+ncells = 400
+max_dt = 0.03125
+[[levels]]
+ncells = 400
+max_dt = 0.015625

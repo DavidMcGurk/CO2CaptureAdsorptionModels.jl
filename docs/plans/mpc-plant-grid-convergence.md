@@ -46,7 +46,7 @@ If the report refuses this configuration, for example because `[plant]` or `[[co
 ## 6. Code and tests
 
 - **`tools/plant_convergence_configs.jl`:** writes the NG, NT and NT64 configs into `experiments/configs/plant_convergence/`, plus their batch config. It reads `t_ads_factor` from `results/<retune run>/nominal.toml`, named in its input file, and the frozen settings from the retune config. These are tested files, generated, never edited by hand.
-- **`experiments/configs/plant_convergence_report.toml`:** the report config. Its run IDs are filled by the same tool from the batch's run directories, as `tools/x1_configs.jl` does for X1.
+- **`experiments/configs/plant_convergence_report.toml`:** the report config, written after the batch: its run IDs are entered from the batch's `batch.toml` by run label, as `experiments/configs/x1_report.toml` records for X1 (amended 2026-12-15: `tools/x1_configs.jl` writes no report config, so there is no tool to reuse).
 - **Tests (fast tier, written first):**
 
 | Test | Input | Expected | Source |

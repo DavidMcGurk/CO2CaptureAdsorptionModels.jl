@@ -57,6 +57,7 @@ if TIER in ("fast", "all")
         include("refinement.jl")
         # X1: the generated run and batch configs (EB22).
         include("x1_configs.jl")
+        include("plant_convergence_configs.jl")
         # W22: the frozen-path check of tools/frozen_path_check.jl; uses the throwaway
         # repositories of runs.jl.
         include("frozen_path_check.jl")
@@ -82,6 +83,7 @@ if TIER in ("fast", "all")
         include("haghpanah2013/x1_refinement_report.jl")
         # X1, the combined error with a fine time set (EB36, EB38-EB44; D018); reuses the EB24 helpers.
         include("haghpanah2013/x1_fine_time_report.jl")
+        include("haghpanah2013/plant_convergence_report.jl")
         # A2b: restart equivalence and the cycle window (PF7, PF8), the breakthrough in
         # chunks (PF9, which reuses the S1 smoke run), profiling and the cost probe
         # (PF10-PF12).
