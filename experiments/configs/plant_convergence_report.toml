@@ -1,0 +1,62 @@
+# Report of the plant grid and step convergence at the MPC nominal point
+# (experiments/x1_report.jl; docs/plans/mpc-plant-grid-convergence.md, approved 2026-12-15).
+# Run IDs are entered from the batch's batch.toml by run label (plan Sec. 6, as X1 did):
+# batch_batch_20261215T150412.430Z_33efce4, configs experiments/configs/plant_convergence/
+# (pg_newton_n<N>_dt<k>), all at the nominal point of nominal_retune_20261215T124404.925Z_12936ce
+# (departure operating.t_ads), so the report reads them as point table6_007+departures.
+# NG: N = 50, 100, 200, 400 at 1/8 s. NT: the shared run (400, 1/8 s) as the time sequence;
+# NTF: its fine time set (D018), 1/8, 1/16, 1/32 s at N = 400. NT4: the four step levels
+# 1/8 to 1/64 s at N = 400, so that an observable whose fine triple is not resolved is
+# classified on four levels (plan Sec. 5, question 1 (a)). The solver floor is borrowed from
+# the FP Newton set at the Table 6 row at (400, 1/8 s) (D016), since no tolerance set exists
+# at this point. [plant] compares every level with the finest run, (400, 1/64 s).
+seed = 1
+[execution]
+julia_threads = 1
+blas_threads = 1
+[inputs]
+observable_map = "tools/x1_observables.toml"
+reference_file = "test/reference/haghpanah2013.toml"
+[[sequences]]
+name = "NG"            # N = 50, 100, 200, 400 at 1/8 s (pg_newton_n<N>_dt8)
+variable = "ncells"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261215T153322.732Z_33efce4", "css_cycle_20261215T153222.330Z_33efce4", "css_cycle_20261215T152818.998Z_33efce4", "css_cycle_20261215T152008.137Z_33efce4"]
+[[sequences]]
+name = "NT"            # the shared run (400, 1/8 s)
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261215T152008.137Z_33efce4"]
+[[sequences]]
+name = "NTF"           # N = 400 at 1/8, 1/16, 1/32 s
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261215T152008.137Z_33efce4", "css_cycle_20261215T150437.948Z_33efce4", "css_cycle_20261215T150437.949Z_33efce4"]
+[[sequences]]
+name = "NT4"           # N = 400 at 1/8, 1/16, 1/32, 1/64 s
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261215T152008.137Z_33efce4", "css_cycle_20261215T150437.948Z_33efce4", "css_cycle_20261215T150437.949Z_33efce4", "css_cycle_20261215T150438.069Z_33efce4"]
+[[tolerance_sets]]
+name = "FP_newton_table6"
+runs = ["css_cycle_20261207T093546.291Z_4c77359", "css_cycle_20261207T094913.086Z_4c77359"]
+[noise_floor]
+last_cycles = 5
+[peclet]
+Pbar = 1.0
+Tbar = 1.0
+label = "the reference state P̄ = T̄ = 1 at P_0 and T_0 (decision M9)"
+[refinement]
+formal_order = 1.0
+flag_factor = 10.0
+[[combined]]
+name = "C_nominal"
+space = "NG"
+time = "NT"
+time_fine = "NTF"
+[plant]
+entries = ["v7-purity-min-pl0.07bar", "v7-recovery-min-pl0.07bar"]
+reported = ["v7-energy-pl0.07bar"]
+runs = ["css_cycle_20261215T153322.732Z_33efce4", "css_cycle_20261215T153222.330Z_33efce4", "css_cycle_20261215T152818.998Z_33efce4", "css_cycle_20261215T152008.137Z_33efce4", "css_cycle_20261215T150437.948Z_33efce4", "css_cycle_20261215T150437.949Z_33efce4"]
+finest = "css_cycle_20261215T150438.069Z_33efce4"
+margin = ""
