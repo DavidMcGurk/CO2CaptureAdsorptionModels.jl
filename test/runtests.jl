@@ -76,6 +76,7 @@ if TIER in ("fast", "all")
         include("haghpanah2013/x1_observables.jl")
         include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
+        include("haghpanah2013/nominal_retune.jl")
         # X1, the raw report (EB33, EB25); EB25 reuses the smoke runs of smoke.jl.
         include("haghpanah2013/x1_report.jl")
         include("haghpanah2013/x1_refinement_report.jl")
