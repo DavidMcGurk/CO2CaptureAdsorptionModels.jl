@@ -53,7 +53,7 @@ end
     full_map = TOML.parsefile(joinpath(repository, "tools", "x1_observables.toml"))
     map_path = joinpath(inputs, "observables.toml")
     rows = [row for row in full_map["observables"] if row["id"] == "v7-purity-min-pl0.07bar"]
-    open(io -> TOML.print(io, Dict("observables" => rows, "front_widths" => Any[], "not_covered" => Any[])), map_path, "w")
+    open(io -> TOML.print(io, Dict("observables" => rows, "front_widths" => Any[], "not_covered" => Any[], "startup_tau" => full_map["startup_tau"])), map_path, "w")
     sequence = (name::String, variable::String, members::Vector{String}) ->
     Dict{String, Any}("name" => name, "variable" => variable, "runs" => members, "noise_set" => "FP_d")
     config = Dict{String, Any}(
