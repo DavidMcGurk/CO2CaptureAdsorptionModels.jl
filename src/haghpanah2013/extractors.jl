@@ -229,20 +229,27 @@ Ref: [haghpanah2013, SI Table 1 (x_i = q_i/q_s,0); Table 3; E1 (a)]
 dimensionless_loading(q::Real, p::Haghpanah2013Parameters) = q / (q_s0(p) * p.column.ρ_s)
 
 """
-    level_crossing(t::AbstractVector{<:Real}, y::AbstractVector{<:Real}, level::Real, crossing::Symbol) -> NamedTuple
+    level_crossing(t::AbstractVector{<:Real}, y::AbstractVector{<:Real}, level::Real, crossing::Symbol; t_start::Real) -> NamedTuple
 
-The crossings of `level` (unit of `y`) by the samples `y` at times `t` (s), as
-`(; t, count, times)`: `times` all crossing times (s) from `crossing_times`, `count`
-their number, and `t` the one `crossing` selects, in s: `:first` the first, `:second` the
-second, `:only` the single crossing when there is exactly one. `t` is `nothing` when the
-selected crossing does not exist, so that a report can write the count instead of
-failing (plan X1, default 10; spec Sec. 11.1). Any other `crossing` is an
+The crossings of `level` (unit of `y`) by the samples `y` at times `t` (s) from `t_start`
+(s) on, as `(; t, count, times, skipped)`: `times` the crossing times (s) from
+`crossing_times` at or after `t_start`, `count` their number, `skipped` the number of
+crossings before `t_start`, and `t` the one `crossing` selects among `times`, in s:
+`:first` the first, `:second` the second, `:only` the single crossing when there is
+exactly one. `t` is `nothing` when the selected crossing does not exist, so that a report
+can write the count instead of failing (plan X1, default 10; spec Sec. 11.1). `t_start`
+excludes the crossings of a start-up transient, which are not front crossings (plan X1,
+decision M35); it must be finite and non-negative. Any other `crossing` is an
 `ArgumentError` naming it.
 """
-function level_crossing(t::AbstractVector{<:Real}, y::AbstractVector{<:Real}, level::Real, crossing::Symbol)
+function level_crossing(t::AbstractVector{<:Real}, y::AbstractVector{<:Real}, level::Real, crossing::Symbol; t_start::Real)
     crossing in (:first, :second, :only) ||
         throw(ArgumentError("crossing must be :first, :second or :only, got $(repr(crossing))"))
-    times = crossing_times(t, y, level)
+    (isfinite(t_start) && t_start >= 0) ||
+        throw(ArgumentError("t_start must be finite and non-negative, got $t_start s"))
+    all_times = crossing_times(t, y, level)
+    times = filter(>=(t_start), all_times)
+    skipped = length(all_times) - length(times)
     count = length(times)
     selected = if crossing === :first
         count >= 1 ? times[1] : nothing
@@ -251,7 +258,7 @@ function level_crossing(t::AbstractVector{<:Real}, y::AbstractVector{<:Real}, le
     else
         count == 1 ? times[1] : nothing
     end
-    return (; t = selected, count, times)
+    return (; t = selected, count, times, skipped)
 end
 
 """
@@ -287,20 +294,24 @@ end
 
 The breakthrough observables `rows` read from a parsed `exit.csv` `exit` (columns by name:
 `t_s` in s, `y_CO2`, `T_K` in K, `v_over_v0`) of a run with parameters `p`, one
-`(; id, value, crossings, slope, note)` per row, in order (spec Sec. 11.1; plan X1 Sec. 2.4).
-Each row has an `id`, a `kind`, and a `column` of `exit_series`:
+`(; id, value, crossings, startup_crossings, slope, note)` per row, in order (spec Sec.
+11.1; plan X1 Sec. 2.4). Each row has an `id`, a `kind`, and a `column` of `exit_series`:
 - `kind = :value_at_tau` with `τ` (1): the column at τ, by `value_at` at
   `dimensional_time(τ, p)`;
-- `kind = :tau_at_level` with `level` (1) and `crossing` (`:first`, `:second`, `:only`):
-  the τ of that crossing, from `level_crossing` and `dimensionless_time`;
-- `kind = :front_width` with `levels = (level_1, level_2)`: τ(level_2) − τ(level_1),
-  each the only crossing of its level.
+- `kind = :tau_at_level` with `level` (1), `crossing` (`:first`, `:second`, `:only`) and
+  `tau_start` (1): the τ of that crossing among those at τ ≥ `tau_start`, from
+  `level_crossing` and `dimensionless_time`;
+- `kind = :front_width` with `levels = (level_1, level_2)` and `tau_start` (1):
+  τ(level_2) − τ(level_1), each the only crossing of its level at τ ≥ `tau_start`.
 
+Crossings before `tau_start` belong to the start-up transient and are not front crossings
+(plan X1, decision M35); a crossing row without `tau_start` is an `ArgumentError`.
 `value` is `nothing`, with a `note` saying why, when τ lies outside the run or the named
 crossing does not exist; `note` is empty otherwise. `crossings` holds the number of
-crossings of each level read (empty for `:value_at_tau`). `slope` is, for a value at τ,
-the local slope d(column)/dτ of the interpolated exit curve there (`slope_at` in s⁻¹
-times L/v_0 in s; plan X1 Sec. 2.4, decision M12), and `nothing` otherwise.
+crossings of each level read at τ ≥ `tau_start` and `startup_crossings` the number before
+it (both empty for `:value_at_tau`). `slope` is, for a value at τ, the local slope
+d(column)/dτ of the interpolated exit curve there (`slope_at` in s⁻¹ times L/v_0 in s;
+plan X1 Sec. 2.4, decision M12), and `nothing` otherwise.
 """
 function breakthrough_observables(
         exit::AbstractDict{<:AbstractString, <:AbstractVector{<:Real}}, p::Haghpanah2013Parameters,
@@ -325,29 +336,36 @@ function breakthrough_observable(
         if isempty(t) || !(t[begin] <= t_query <= t[end])
             note = "τ = $(row.τ) lies outside the run" *
                 (isempty(t) ? "" : ", τ from $(dimensionless_time(t[begin], p)) to $(dimensionless_time(t[end], p))")
-            return (; id = row.id, value = nothing, crossings = Int[], slope = nothing, note)
+            return (; id = row.id, value = nothing, crossings = Int[], startup_crossings = Int[], slope = nothing, note)
         end
         slope = slope_at(t, y, t_query) * dimensional_time(1, p)
-        return (; id = row.id, value = value_at(t, y, t_query), crossings = Int[], slope, note = "")
-    elseif row.kind === :tau_at_level
-        c = level_crossing(t, y, row.level, row.crossing)
-        c.t === nothing && return (;
-            id = row.id, value = nothing, crossings = [c.count], slope = nothing,
-            note = "$(c.count) crossings of $(row.column) = $(row.level); no $(repr(row.crossing)) crossing",
-        )
-        return (; id = row.id, value = dimensionless_time(c.t, p), crossings = [c.count], slope = nothing, note = "")
-    elseif row.kind === :front_width
-        level_1, level_2 = row.levels
-        c_1, c_2 = level_crossing(t, y, level_1, :only), level_crossing(t, y, level_2, :only)
-        (c_1.t === nothing || c_2.t === nothing) && return (;
-            id = row.id, value = nothing, crossings = [c_1.count, c_2.count], slope = nothing,
-            note = "$(c_1.count) and $(c_2.count) crossings of $(row.column) = $level_1 and $level_2; " *
-                "a front width needs exactly one of each",
-        )
-        value = dimensionless_time(c_2.t, p) - dimensionless_time(c_1.t, p)
-        return (; id = row.id, value, crossings = [c_1.count, c_2.count], slope = nothing, note = "")
+        return (; id = row.id, value = value_at(t, y, t_query), crossings = Int[], startup_crossings = Int[], slope, note = "")
     end
-    throw(ArgumentError("unknown kind $(repr(row.kind)) in row $(repr(row.id)); the kinds are :value_at_tau, :tau_at_level, :front_width"))
+    row.kind in (:tau_at_level, :front_width) ||
+        throw(ArgumentError("unknown kind $(repr(row.kind)) in row $(repr(row.id)); the kinds are :value_at_tau, :tau_at_level, :front_width"))
+    hasproperty(row, :tau_start) || throw(ArgumentError("row $(repr(row.id)) has no tau_start (plan X1, decision M35)"))
+    t_start = dimensional_time(row.tau_start, p)
+    if row.kind === :tau_at_level
+        c = level_crossing(t, y, row.level, row.crossing; t_start)
+        c.t === nothing && return (;
+            id = row.id, value = nothing, crossings = [c.count], startup_crossings = [c.skipped], slope = nothing,
+            note = "$(c.count) crossings of $(row.column) = $(row.level) after τ = $(row.tau_start); no $(repr(row.crossing)) crossing",
+        )
+        return (;
+            id = row.id, value = dimensionless_time(c.t, p), crossings = [c.count], startup_crossings = [c.skipped],
+            slope = nothing, note = "",
+        )
+    end
+    level_1, level_2 = row.levels
+    c_1, c_2 = level_crossing(t, y, level_1, :only; t_start), level_crossing(t, y, level_2, :only; t_start)
+    crossings, startup_crossings = [c_1.count, c_2.count], [c_1.skipped, c_2.skipped]
+    (c_1.t === nothing || c_2.t === nothing) && return (;
+        id = row.id, value = nothing, crossings, startup_crossings, slope = nothing,
+        note = "$(c_1.count) and $(c_2.count) crossings of $(row.column) = $level_1 and $level_2 after τ = $(row.tau_start); " *
+            "a front width needs exactly one of each",
+    )
+    value = dimensionless_time(c_2.t, p) - dimensionless_time(c_1.t, p)
+    return (; id = row.id, value, crossings, startup_crossings, slope = nothing, note = "")
 end
 
 const PROFILE_STEPS = ("press", "ads", "bd", "evac")

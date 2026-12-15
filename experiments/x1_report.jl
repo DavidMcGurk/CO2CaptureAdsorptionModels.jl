@@ -29,12 +29,13 @@ when the run has any), N, `max_dt` and `first_dt` (s), nonlinear tolerance (1), 
 read (empty for a breakthrough), the value in the unit of its reference entry (of the
 entries its levels come from, for an H7 front width), the local slope of the interpolated
 curve at a point entry (decision M12: per unit τ for a value at τ, per unit Z for a
-profile point; empty for every other row), the numbers of crossings read (for a τ at a
-level or a front width), the productivity basis, and a note.
+profile point; empty for every other row), the numbers of crossings read after the map's
+`startup_tau` and before it (for a τ at a level or a front width; decision M35), the
+productivity basis, and a note.
 """
 const OBSERVABLES_HEADER = [
     "run", "script", "point", "ncells", "max_dt_s", "first_dt_s", "nonlinear_tolerance", "cycle", "id", "value", "unit",
-    "slope", "crossings", "basis", "note",
+    "slope", "crossings", "startup_crossings", "basis", "note",
 ]
 
 """
@@ -250,17 +251,18 @@ function table_list(config::AbstractDict, name::AbstractString, entries::Tuple{V
 end
 
 """
-    map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Nothing}) -> NamedTuple
+    map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Nothing}, startup_tau::Real) -> NamedTuple
 
 One row of the observable map as the report uses it: `id`, `source` (`exit`,
 `performance`, `profiles`), `point`, `class`, the fixed `ncells` (or `nothing`),
 `min_ncells` (or `nothing`), `face_only` (`true` for a profile row read only where Z N
 is a face, decision M6; default `false`), `cycle` (`"last"` or `"d001"`, `nothing` for an exit row),
-`extract`, the row as `breakthrough_observables` or `cycle_observables` takes it, and the
+`extract`, the row as `breakthrough_observables` or `cycle_observables` takes it (an exit
+row that reads crossings with `tau_start = startup_tau`, decision M35), and the
 `unit` and `atol` of its value (`nothing` for a row without a reference entry). An
 unknown source, kind or crossing, or a missing key, is an `ArgumentError` naming the row.
 """
-function map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Nothing})
+function map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Nothing}, startup_tau::Real)
     id = text_entry(row, "id", "observables")
     entry(name::AbstractString) =
         haskey(row, name) ? row[name] : throw(ArgumentError("observable map row $(repr(id)) has no `$name`"))
@@ -272,12 +274,12 @@ function map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Noth
             crossing = entry("crossing")
             crossing in ("first", "second", "only") ||
                 throw(ArgumentError("observable map row $(repr(id)): unknown crossing $(repr(crossing))"))
-            (; id, kind = :tau_at_level, column, level = Float64(entry("level")), crossing = Symbol(crossing))
+            (; id, kind = :tau_at_level, column, level = Float64(entry("level")), crossing = Symbol(crossing), tau_start = startup_tau)
         elseif kind == "front_width"
             levels = entry("levels")
             (levels isa AbstractVector && length(levels) == 2) ||
                 throw(ArgumentError("observable map row $(repr(id)): levels must be two levels, got $(repr(levels))"))
-            (; id, kind = :front_width, column, levels = (Float64(levels[1]), Float64(levels[2])))
+            (; id, kind = :front_width, column, levels = (Float64(levels[1]), Float64(levels[2])), tau_start = startup_tau)
         else
             throw(ArgumentError("observable map row $(repr(id)): unknown kind $(repr(kind)) for source \"exit\""))
         end
@@ -301,28 +303,29 @@ function map_row(row::AbstractDict, unit::AbstractString, atol::Union{Real, Noth
 end
 
 """
-    observable_row(row::AbstractDict, reference::AbstractDict) -> NamedTuple
+    observable_row(row::AbstractDict, reference::AbstractDict, startup_tau::Real) -> NamedTuple
 
 One `[[observables]]` row of the observable map (`map_row`), with the unit and atol of
-its entry in `reference` (entries by id); a row whose id names no entry is an
-`ArgumentError`.
+its entry in `reference` (entries by id) and the map's `startup_tau`; a row whose id
+names no entry is an `ArgumentError`.
 """
-function observable_row(row::AbstractDict, reference::AbstractDict)
+function observable_row(row::AbstractDict, reference::AbstractDict, startup_tau::Real)
     id = text_entry(row, "id", "observables")
     haskey(reference, id) || throw(ArgumentError("observable map row $(repr(id)) names no entry of the reference file"))
-    return map_row(row, reference[id].unit, reference[id].atol)
+    return map_row(row, reference[id].unit, reference[id].atol, startup_tau)
 end
 
 """
-    front_width_row(row::AbstractDict, reference::AbstractDict) -> NamedTuple
+    front_width_row(row::AbstractDict, reference::AbstractDict, startup_tau::Real) -> NamedTuple
 
 One `[[front_widths]]` row of the observable map (H7; plan Sec. 2.4, decision M11): a
 `front_width` read from the exit history (`map_row`), with `entries`, the ids of the
 reference entries its two levels are taken from, which must exist in `reference` and
-share one unit, the unit of the width; it has no atol of its own. Any other entry, source
-or kind is an `ArgumentError` naming the row.
+share one unit, the unit of the width; it has no atol of its own; its crossings are read
+after the map's `startup_tau`. Any other entry, source or kind is an `ArgumentError`
+naming the row.
 """
-function front_width_row(row::AbstractDict, reference::AbstractDict)
+function front_width_row(row::AbstractDict, reference::AbstractDict, startup_tau::Real)
     check_known_entries(row, FRONT_WIDTH_ENTRIES; table_name = "front_widths")
     id = text_entry(row, "id", "front_widths")
     (get(row, "source", nothing), get(row, "kind", nothing)) == ("exit", "front_width") ||
@@ -335,7 +338,7 @@ function front_width_row(row::AbstractDict, reference::AbstractDict)
     end
     units = unique(reference[entry].unit for entry in entries)
     length(units) == 1 || throw(ArgumentError("front width row $(repr(id)): its entries have the units $(join(units, ", "))"))
-    return map_row(row, only(units), nothing)
+    return map_row(row, only(units), nothing, startup_tau)
 end
 
 """
@@ -384,10 +387,13 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
     isfile(inputs.observable_map) || throw(ArgumentError("[inputs] observable_map: no file $(repr(inputs.observable_map))"))
     parsed_map = TOML.parsefile(inputs.observable_map)
     reference = Dict(entry.id => entry for entry in load_reference(inputs.reference_file))
+    startup_tau = get(parsed_map, "startup_tau", nothing)
+    (startup_tau isa Real && isfinite(startup_tau) && startup_tau > 0) ||
+        throw(ArgumentError("observable map: startup_tau (1, decision M35) must be a positive finite number, got $(repr(startup_tau))"))
     # NamedTuple[...]: a map without front widths would otherwise concatenate to Vector{Any}.
     map = NamedTuple[
-        [observable_row(row, reference) for row in get(parsed_map, "observables", Any[])];
-        [front_width_row(row, reference) for row in get(parsed_map, "front_widths", Any[])]
+        [observable_row(row, reference, startup_tau) for row in get(parsed_map, "observables", Any[])];
+        [front_width_row(row, reference, startup_tau) for row in get(parsed_map, "front_widths", Any[])]
     ]
     ids = [row.id for row in map]
     allunique(ids) || throw(ArgumentError("observable map ids must be distinct, got $(join(unique(filter(id -> count(==(id), ids) > 1, ids)), ", ")) more than once"))
@@ -779,10 +785,10 @@ join_notes(notes::AbstractString...) = join(filter(!isempty, collect(notes)), ";
     run_values(run::NamedTuple, rows::AbstractVector{<:NamedTuple}; cycle::Union{Integer, Nothing} = nothing) -> Dict{String, NamedTuple}
 
 The values of the map `rows` that apply to `run`, by id, each `(; cycle, value, slope,
-crossings, basis, note, excluded)`: `cycle` the cycle read (`""` for a breakthrough),
+crossings, startup_crossings, basis, note, excluded)`: `cycle` the cycle read (`""` for a breakthrough),
 `value` a number or `nothing` with the reason in `note`, `slope` the local slope at a point
 entry (`breakthrough_observables`, `cycle_observables`; decision M12) or `nothing`,
-`crossings` the counts read, and
+`crossings` and `startup_crossings` the counts read after and before the map's `startup_tau` (decision M35), and
 `excluded` whether the value is kept out of every comparison: a Newton run whose
 fallback reached its cap (question 14 (a)), or whose Newton solve did not converge below
 `tol` and whose value is not read at a converged fallback cycle (not a steady state,
@@ -796,7 +802,8 @@ function run_values(run::NamedTuple, rows::AbstractVector{<:NamedTuple}; cycle::
     if run.script == "breakthrough"
         for o in breakthrough_observables(run.exit, run.p, [row.extract for row in rows])
             values[o.id] = (;
-                cycle = "", o.value, o.slope, crossings = join(string.(o.crossings), " "), basis = "", o.note,
+                cycle = "", o.value, o.slope, crossings = join(string.(o.crossings), " "),
+                startup_crossings = join(string.(o.startup_crossings), " "), basis = "", o.note,
                 excluded = false,
             )
         end
@@ -822,7 +829,7 @@ function run_values(run::NamedTuple, rows::AbstractVector{<:NamedTuple}; cycle::
         end
         if read === nothing
             values[row.id] = (;
-                cycle = "", value = nothing, slope = nothing, crossings = "", basis = get(row.extract, :basis, ""),
+                cycle = "", value = nothing, slope = nothing, crossings = "", startup_crossings = "", basis = get(row.extract, :basis, ""),
                 note = "no D001 cycle in the run", excluded,
             )
             continue
@@ -831,7 +838,7 @@ function run_values(run::NamedTuple, rows::AbstractVector{<:NamedTuple}; cycle::
             centres = cell_centres(run.ncells)
             if !(centres[begin] <= row.extract.Z <= centres[end])
                 values[row.id] = (;
-                    cycle = string(read), value = nothing, slope = nothing, crossings = "", basis = "", excluded,
+                    cycle = string(read), value = nothing, slope = nothing, crossings = "", startup_crossings = "", basis = "", excluded,
                     note = join_notes("Z = $(row.extract.Z) lies outside the cell centres of N = $(run.ncells) cells", note),
                 )
                 continue
@@ -839,7 +846,7 @@ function run_values(run::NamedTuple, rows::AbstractVector{<:NamedTuple}; cycle::
         end
         o = only(cycle_observables(run.performance, run.profiles, run.p, [row.extract], read))
         values[row.id] = (;
-            cycle = string(read), o.value, o.slope, crossings = "", o.basis, note = join_notes(o.note, note), excluded,
+            cycle = string(read), o.value, o.slope, crossings = "", startup_crossings = "", o.basis, note = join_notes(o.note, note), excluded,
         )
     end
     return values
@@ -955,7 +962,7 @@ function observable_rows(runs::AbstractVector{<:NamedTuple}, values::AbstractDic
         push!(
             rows, Any[
                 run.id, run.script, run.point, run.ncells, run.max_dt, run.first_dt, run.nonlinear_tolerance, v.cycle,
-                row.id, v.value, row.unit, v.slope, v.crossings, v.basis, v.note,
+                row.id, v.value, row.unit, v.slope, v.crossings, v.startup_crossings, v.basis, v.note,
             ],
         )
     end
@@ -1799,7 +1806,8 @@ function front_position(run::NamedTuple, row::NamedTuple, settings::NamedTuple, 
     for front in settings.map
         (front.extract.kind === :front_width && front.extract.column == row.extract.column) || continue
         y = CCAM.exit_series(run.exit, run.p, front.extract.column)
-        c_1, c_2 = (CCAM.level_crossing(t, y, level, :only) for level in front.extract.levels)
+        t_start = dimensional_time(front.extract.tau_start, run.p)
+        c_1, c_2 = (CCAM.level_crossing(t, y, level, :only; t_start) for level in front.extract.levels)
         (c_1.t === nothing || c_2.t === nothing) && continue
         τ_1, τ_2 = dimensionless_time(c_1.t, run.p), dimensionless_time(c_2.t, run.p)
         w = abs(τ_2 - τ_1)

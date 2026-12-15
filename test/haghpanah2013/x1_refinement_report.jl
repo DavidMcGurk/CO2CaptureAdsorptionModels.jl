@@ -197,7 +197,7 @@ eb24_list(field::AbstractString) = parse.(Float64, split(field))
     map_path = joinpath(inputs, "observables.toml")
     rows = [row for row in full_map["observables"] if row["id"] in ids]
     fronts = [row for row in full_map["front_widths"] if row["id"] == "h7-width-y0.060-0.120"]
-    open(io -> TOML.print(io, Dict("observables" => rows, "front_widths" => fronts, "not_covered" => Any[])), map_path, "w")
+    open(io -> TOML.print(io, Dict("observables" => rows, "front_widths" => fronts, "not_covered" => Any[], "startup_tau" => full_map["startup_tau"])), map_path, "w")
 
     root = mktempdir()
     foreach(run -> eb33_write_run(root, run, header), runs)

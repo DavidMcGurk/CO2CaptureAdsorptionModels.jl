@@ -125,7 +125,7 @@ end
     map_path = joinpath(inputs, "observables.toml")
     map_rows = [row for row in full_map["observables"] if row["id"] in ids]
     @test sort([row["id"] for row in map_rows]) == sort(ids)
-    open(io -> TOML.print(io, Dict("observables" => map_rows, "front_widths" => Any[], "not_covered" => Any[])), map_path, "w")
+    open(io -> TOML.print(io, Dict("observables" => map_rows, "front_widths" => Any[], "not_covered" => Any[], "startup_tau" => full_map["startup_tau"])), map_path, "w")
 
     root = mktempdir()
     foreach(run -> eb33_write_run(root, run, header), runs)
