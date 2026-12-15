@@ -1,0 +1,76 @@
+# Comparison with Ward and Pini's implementation (ward2022 V1; plan
+# docs/plans/ward2022-comparison.md): productivity on bed volume (M5 (a)) against the blue
+# and orange bars, E_T against the orange bars only (decision (a)), at the five Table 6
+# rows, each over its own Newton N sequence N = 50, 100, 200, 400 at 1/8 s (decision (a)).
+# Run from the repository root:
+#   julia --project experiments/ward2022_comparison.jl experiments/configs/ward2022_comparison.toml
+seed = 1
+
+# Julia and BLAS threads (A2b W7). The comparison reads finished runs and simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# reference_file: repository path, only read. x1_report: the kept X1 report rerun from the
+# F19 correction (decision M35, findings F23); its noise_floor.csv gives the solver noise
+# floor (the solver row of noise_set for noise_id, the 0.07 bar row's own, borrowed at the
+# other rows: D022) and its config [refinement] formal_order and flag_factor.
+[inputs]
+reference_file = "test/reference/ward2022.toml"
+x1_report = "x1_report_20261215T172044.722Z_64abc3c"
+noise_set = "FP_newton_table6"
+noise_id = "v11-productivity-pl0.07bar"
+
+# Rows: label names the ward2022 entries, P_L (Pa) is their p_L, runs coarse to fine
+# (N = 50, 100, 200, 400). Sets TR (batch_x1_tr_20261209T154615.929Z_bb7da09), TW
+# (batch_batch_20261215T172058.556Z_64abc3c) and TN (X1 report config, sequence TN; its
+# N = 400 level is FP's run at the 0.07 bar row).
+[[rows]]
+label = "pl0.02bar"
+P_L = 2000.0   # Pa
+runs = [
+    "css_cycle_20261209T170351.903Z_bb7da09",
+    "css_cycle_20261209T164414.542Z_bb7da09",
+    "css_cycle_20261209T161949.609Z_bb7da09",
+    "css_cycle_20261209T154637.588Z_bb7da09",
+]
+
+[[rows]]
+label = "pl0.03bar"
+P_L = 3000.0   # Pa
+runs = [
+    "css_cycle_20261215T172119.473Z_64abc3c",
+    "css_cycle_20261215T173013.177Z_64abc3c",
+    "css_cycle_20261215T174029.110Z_64abc3c",
+    "css_cycle_20261215T175132.060Z_64abc3c",
+]
+
+[[rows]]
+label = "pl0.05bar"
+P_L = 5000.0   # Pa
+runs = [
+    "css_cycle_20261215T180518.307Z_64abc3c",
+    "css_cycle_20261215T181559.782Z_64abc3c",
+    "css_cycle_20261215T182806.715Z_64abc3c",
+    "css_cycle_20261215T184224.266Z_64abc3c",
+]
+
+[[rows]]
+label = "pl0.07bar"
+P_L = 7000.0   # Pa
+runs = [
+    "css_cycle_20261207T202822.886Z_e63e91d",
+    "css_cycle_20261207T202412.158Z_e63e91d",
+    "css_cycle_20261207T201804.916Z_e63e91d",
+    "css_cycle_20261207T093546.291Z_4c77359",
+]
+
+[[rows]]
+label = "pl0.1bar"
+P_L = 10000.0   # Pa
+runs = [
+    "css_cycle_20261209T171459.721Z_bb7da09",
+    "css_cycle_20261209T165700.635Z_bb7da09",
+    "css_cycle_20261209T163455.993Z_bb7da09",
+    "css_cycle_20261209T160714.782Z_bb7da09",
+]

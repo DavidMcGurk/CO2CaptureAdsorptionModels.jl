@@ -436,7 +436,7 @@ end
     # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) also runs on x1_report.jl.
     @test x1_report_configs ==
         joinpath.("experiments", "configs", ["plant_convergence_report.toml", "x1_report.toml", "x1_report_smoke.toml"])
-    @test ward2022_configs == [joinpath("experiments", "configs", "ward2022_comparison_smoke.toml")]
+    @test ward2022_configs == joinpath.("experiments", "configs", ["ward2022_comparison.toml", "ward2022_comparison_smoke.toml"])
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
     # is committed: the throughput report writes them into its run directory (M4).
     x1 = joinpath(configs_directory, "x1")
