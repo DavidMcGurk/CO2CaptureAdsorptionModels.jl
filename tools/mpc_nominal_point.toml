@@ -1,0 +1,24 @@
+# Written by tools/mpc_nominal_point.jl from results/nominal_retune_20261215T124404.925Z_12936ce/nominal.toml; do not edit.
+# The nominal point of the MPC launch (docs/plans/mpc-interface-and-training-data.md, Sec. 2.14).
+nominal_toml_sha256 = "308e1694f3e1c0fed95f4c19672cab1b8d1e731bf4a1993284a60a638f770a19"
+run_id = "nominal_retune_20261215T124404.925Z_12936ce"
+
+[nominal]
+E_T_J_per_kg = 1.4423024345152522e6
+dt_resolution_s = 0.01
+evaluation = 12
+monotone = true
+productivity_basis = "M5 (a)"
+productivity_mol_m3_s = 0.6449759580329814
+purity = 0.9000055443267001
+purity_step = 1.6550096350709254e-5
+recovery = 0.9037904796977301
+t_ads_below_s = 63.08
+t_ads_factor = 0.8894684900606231
+t_ads_s = 63.09
+target_purity = 0.9
+
+    [[nominal.departures]]
+    factor = 0.8894684900606231
+    input = "operating.t_ads"
+    spec_value = 70.93
