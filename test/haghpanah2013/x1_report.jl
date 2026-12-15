@@ -45,7 +45,7 @@ using TOML: TOML
 const EB_REPORT_HEADERS = Dict(
     "observables.csv" => [
         "run", "script", "point", "ncells", "max_dt_s", "first_dt_s", "nonlinear_tolerance", "cycle", "id", "value",
-        "unit", "slope", "crossings", "basis", "note",
+        "unit", "slope", "crossings", "startup_crossings", "basis", "note",
     ],
     "differences.csv" => [
         "sequence", "variable", "level", "run", "id", "value", "difference_from_previous", "difference_from_finest",
@@ -652,7 +652,7 @@ end
     width_rows = [row for row in get(full_map, "front_widths", Any[]) if row["id"] in EB33_H7_IDS]
     @test sort([row["id"] for row in width_rows]) == sort(EB33_H7_IDS)
     map_path = joinpath(inputs, "observables.toml")
-    open(io -> TOML.print(io, Dict("observables" => map_rows, "front_widths" => width_rows, "not_covered" => Any[])), map_path, "w")
+    open(io -> TOML.print(io, Dict("observables" => map_rows, "front_widths" => width_rows, "not_covered" => Any[], "startup_tau" => full_map["startup_tau"])), map_path, "w")
 
     root = mktempdir()
     foreach(run -> eb33_write_run(root, run, header), [runs; eb33_refused_runs()])
@@ -730,6 +730,8 @@ end
                 ""
             end
             @test row["crossings"] == expected_crossings
+            # Decision M35: no synthetic exit crosses a level before startup_tau.
+            @test row["startup_crossings"] == replace(expected_crossings, "1" => "0")
             # Decision M12: the local slope at a point entry, else empty.
             @test eb_value(row["slope"], eb33_slope_expected(run, id))
             expected_cycle = if run.route === :breakthrough
@@ -1215,7 +1217,7 @@ end
     reference = Dict(entry.id => entry for entry in load_reference(joinpath(repository, "test", "reference", "haghpanah2013.toml")))
     parsed = TOML.parsefile(joinpath(repository, "tools", "x1_observables.toml"))
     rows = [
-        Base.invokelatest(sandbox.observable_row, row, reference) for row in parsed["observables"] if row["source"] == "profiles"
+        Base.invokelatest(sandbox.observable_row, row, reference, parsed["startup_tau"]) for row in parsed["observables"] if row["source"] == "profiles"
     ]
     # Every cycle N of the X1 level file from 25 up (sets CN, CV, C30, CT, CC, TN, TT, TC, TM,
     # TR, FP) and N = 25, the lowest V6 level of default 9. N = 300 is set CV's fixed-N run,
@@ -1232,7 +1234,7 @@ end
     profile = only(row for row in parsed["observables"] if row["id"] == "v6-a-press-z0.025")
     performance = only(row for row in parsed["observables"] if row["id"] == "v5-purity")
     for bad in (merge(profile, Dict("face_only" => 1)), merge(performance, Dict("face_only" => true)))
-        @test_throws "face_only" Base.invokelatest(sandbox.observable_row, bad, reference)
+        @test_throws "face_only" Base.invokelatest(sandbox.observable_row, bad, reference, parsed["startup_tau"])
     end
 end
 
@@ -1263,5 +1265,68 @@ end
         path = joinpath(directory, file)
         @test isfile(path)
         isfile(path) && @test eb_csv_rows(path).header == EB_REPORT_HEADERS[file]
+    end
+end
+
+# ---- EB45 (d): the report reads the fronts after a start-up transient -------------
+
+@testset "EB45 (d): x1_report.jl reads v/v0 front crossings after the start-up transient and writes the skipped count [X1 plan decision M35; findings F19]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    common = Module(gensym(:common))
+    Base.include(common, joinpath(repository, "experiments", "common", "haghpanah2013.jl"))
+    header = sandbox_global(common, :PERFORMANCE_HEADER)
+    reference_path = joinpath(repository, "test", "reference", "haghpanah2013.toml")
+    full_map = TOML.parsefile(joinpath(repository, "tools", "x1_observables.toml"))
+    ids = ["v2-tau-v1.060-first", "v2-tau-v1.125-second"]
+    map_rows = [row for row in full_map["observables"] if row["id"] in ids]
+    @test sort([row["id"] for row in map_rows]) == sort(ids)
+    inputs = mktempdir()
+    map_path = joinpath(inputs, "observables.toml")
+    map = Dict("observables" => map_rows, "front_widths" => Any[], "not_covered" => Any[], "startup_tau" => full_map["startup_tau"])
+    open(io -> TOML.print(io, map), map_path, "w")
+
+    # A breakthrough at the base case (v_0/L = 1, so τ = t in s) whose v/v0 starts between
+    # 1.060 and 1.125 and rises before it falls (the 1/8 s shape of F19), then has the two
+    # fronts: up 0.9 → 1.3 on 480-530 s, down 1.2 → 1.03 on 1300-1900 s.
+    root = mktempdir()
+    run = (; id = "bt_startup", route = :breakthrough, point = :base, ncells = 50, max_dt = 0.5, tol = 1.0e-6, t_f = 1481.0, a = 0.1, ministeps = [10, 10])
+    directory = eb33_write_run(root, run, header)
+    knots_t = [0.0, 0.05, 1.0, 480.0, 530.0, 560.0, 1300.0, 1900.0, EB33_DURATION]
+    knots_v = [1.09, 5.9, 0.9, 0.9, 1.3, 1.2, 1.2, 1.03, 1.03]
+    t = sort!(unique!([knots_t; collect(10.0:10.0:EB33_DURATION)]))
+    T_feed = eb33_parameters(run).column.T_feed
+    v_at(x::Real) = (
+        k = clamp(searchsortedlast(knots_t, x), 1, length(knots_t) - 1);
+        knots_v[k] + (x - knots_t[k]) * (knots_v[k + 1] - knots_v[k]) / (knots_t[k + 1] - knots_t[k])
+    )
+    exit = [Any[x, 0.0, 1.0, T_feed, 1.0e5, 0.1, v_at(x)] for x in t]
+    eb33_write_csv(joinpath(directory, "exit.csv"), ["t_s", "y_CO2", "y_N2", "T_K", "P_Pa", "F_mol_s", "v_over_v0"], exit)
+
+    config = Dict{String, Any}(
+        "seed" => 1,
+        "execution" => Dict("julia_threads" => Threads.nthreads(), "blas_threads" => 1),
+        "inputs" => Dict("observable_map" => map_path, "reference_file" => reference_path),
+        "sequences" => Any[],
+        "fixed_n" => [Dict("name" => "BV", "runs" => [run.id])],
+        "noise_floor" => Dict("last_cycles" => 3),
+        "peclet" => EB33_PECLET,
+    )
+    config_path = joinpath(inputs, "x1_report_eb45.toml")
+    open(io -> TOML.print(io, config), config_path, "w")
+    report = withenv(() -> call_sandbox(eb_report_sandbox(), :main, config_path), "RESULTS_ROOT" => root)
+    rows = eb_csv_rows(joinpath(report, "observables.csv")).rows
+    # Closed forms on the knots; start-up crossings by construction: one of 1.060, two of 1.125.
+    expected = Dict(
+        "v2-tau-v1.060-first" => (480 + 50 * (1.06 - 0.9) / 0.4, "1"),
+        "v2-tau-v1.125-second" => (1300 + 600 * (1.2 - 1.125) / (1.2 - 1.03), "2"),
+    )
+    @testset "$id" for id in ids
+        row = eb_find(rows, "run" => run.id, "id" => id)
+        @test row !== nothing
+        row === nothing && continue
+        value, skipped = expected[id]
+        @test eb_close(row["value"], value)
+        @test row["crossings"] == "2"
+        @test row["startup_crossings"] == skipped
     end
 end

@@ -252,6 +252,15 @@ function observable_map_problems(map::AbstractDict, entries::AbstractVector{<:Re
     for row in expected_widths
         count(==(row), widths) == 1 || push!(problems, "front width row $(row) listed $(count(==(row), widths)) times")
     end
+    # Decision M35: crossings before startup_tau are not front crossings. The cut must lie
+    # before every τ the reference file names, so that it cannot remove a named front.
+    startup_tau = get(map, "startup_tau", nothing)
+    tau_values = [entry.value for entry in entries if occursin(r"^v(2|9)-tau-", entry.id)]
+    if !(startup_tau isa Real && isfinite(startup_tau) && startup_tau > 0)
+        push!(problems, "startup_tau must be a positive finite number, got $(repr(startup_tau))")
+    elseif !(startup_tau < minimum(tau_values))
+        push!(problems, "startup_tau = $startup_tau is not below the smallest reference τ, $(minimum(tau_values))")
+    end
     return problems
 end
 
@@ -293,20 +302,20 @@ end
 
     @testset "level_crossing: every crossing, and the selected one" begin
         T = exit["T_K"] ./ T0
-        crossing = level_crossing(t, T, 1.1, :first)
+        crossing = level_crossing(t, T, 1.1, :first; t_start = 0.0)
         @test crossing.count == 2
         @test isapprox(crossing.times, [480 + 60 * 0.1 / 0.25, 3300 + 600 * 0.1 / 0.2]; rtol)
         @test isapprox(crossing.t, 480 + 60 * 0.1 / 0.25; rtol)
-        @test isapprox(level_crossing(t, T, 1.1, :second).t, 3300 + 600 * 0.1 / 0.2; rtol)
+        @test isapprox(level_crossing(t, T, 1.1, :second; t_start = 0.0).t, 3300 + 600 * 0.1 / 0.2; rtol)
         # The overshoot: 1.22 is crossed twice on the first front.
-        @test isapprox(level_crossing(t, T, 1.22, :first).t, 480 + 60 * 0.22 / 0.25; rtol)
-        @test isapprox(level_crossing(t, T, 1.22, :second).t, 540 + 60 * 0.03 / 0.05; rtol)
-        @test level_crossing(t, T, 1.22, :only) == (t = nothing, count = 2, times = crossing_times(t, T, 1.22))
+        @test isapprox(level_crossing(t, T, 1.22, :first; t_start = 0.0).t, 480 + 60 * 0.22 / 0.25; rtol)
+        @test isapprox(level_crossing(t, T, 1.22, :second; t_start = 0.0).t, 540 + 60 * 0.03 / 0.05; rtol)
+        @test level_crossing(t, T, 1.22, :only; t_start = 0.0) == (t = nothing, count = 2, times = crossing_times(t, T, 1.22), skipped = 0)
         y = exit["y_CO2"]
-        @test isapprox(level_crossing(t, y, 0.06, :only).t, 490 + 60 * 0.06 / 0.127; rtol)
-        @test level_crossing(t, y, 0.14, :second).t === nothing
-        @test level_crossing(t, y, 0.2, :first) == (t = nothing, count = 0, times = Float64[])
-        @test_throws "crossing must be :first, :second or :only, got :third" level_crossing(t, y, 0.06, :third)
+        @test isapprox(level_crossing(t, y, 0.06, :only; t_start = 0.0).t, 490 + 60 * 0.06 / 0.127; rtol)
+        @test level_crossing(t, y, 0.14, :second; t_start = 0.0).t === nothing
+        @test level_crossing(t, y, 0.2, :first; t_start = 0.0) == (t = nothing, count = 0, times = Float64[], skipped = 0)
+        @test_throws "crossing must be :first, :second or :only, got :third" level_crossing(t, y, 0.06, :third; t_start = 0.0)
     end
 
     rows = [
@@ -315,15 +324,15 @@ end
         (id = "v-250", kind = :value_at_tau, column = "v_over_v0", τ = 250.0),
         (id = "v-545", kind = :value_at_tau, column = "v_over_v0", τ = 545.0),
         (id = "y-9000", kind = :value_at_tau, column = "y_CO2", τ = 9000.0),
-        (id = "tau-y0.06", kind = :tau_at_level, column = "y_CO2", level = 0.06, crossing = :only),
-        (id = "tau-y0.14", kind = :tau_at_level, column = "y_CO2", level = 0.14, crossing = :only),
-        (id = "tau-T1.1-first", kind = :tau_at_level, column = "T_over_T0", level = 1.1, crossing = :first),
-        (id = "tau-T1.1-second", kind = :tau_at_level, column = "T_over_T0", level = 1.1, crossing = :second),
-        (id = "tau-v1.125-first", kind = :tau_at_level, column = "v_over_v0", level = 1.125, crossing = :first),
-        (id = "tau-v1.125-second", kind = :tau_at_level, column = "v_over_v0", level = 1.125, crossing = :second),
-        (id = "tau-v1.25-only", kind = :tau_at_level, column = "v_over_v0", level = 1.25, crossing = :only),
-        (id = "tau-y0.14-second", kind = :tau_at_level, column = "y_CO2", level = 0.14, crossing = :second),
-        (id = "width-y", kind = :front_width, column = "y_CO2", levels = (0.02, 0.12)),
+        (id = "tau-y0.06", kind = :tau_at_level, column = "y_CO2", level = 0.06, crossing = :only, tau_start = 0.0),
+        (id = "tau-y0.14", kind = :tau_at_level, column = "y_CO2", level = 0.14, crossing = :only, tau_start = 0.0),
+        (id = "tau-T1.1-first", kind = :tau_at_level, column = "T_over_T0", level = 1.1, crossing = :first, tau_start = 0.0),
+        (id = "tau-T1.1-second", kind = :tau_at_level, column = "T_over_T0", level = 1.1, crossing = :second, tau_start = 0.0),
+        (id = "tau-v1.125-first", kind = :tau_at_level, column = "v_over_v0", level = 1.125, crossing = :first, tau_start = 0.0),
+        (id = "tau-v1.125-second", kind = :tau_at_level, column = "v_over_v0", level = 1.125, crossing = :second, tau_start = 0.0),
+        (id = "tau-v1.25-only", kind = :tau_at_level, column = "v_over_v0", level = 1.25, crossing = :only, tau_start = 0.0),
+        (id = "tau-y0.14-second", kind = :tau_at_level, column = "y_CO2", level = 0.14, crossing = :second, tau_start = 0.0),
+        (id = "width-y", kind = :front_width, column = "y_CO2", levels = (0.02, 0.12), tau_start = 0.0),
     ]
     expected = Dict(
         "y-520" => (0.127 * 30 / 60, Int[]),
@@ -359,12 +368,16 @@ end
             @test o.note == ""
         end
         @test o.crossings == crossings
+        @test o.startup_crossings == zero(crossings)
         slope = get(slopes, o.id, nothing)
         slope === nothing ? (@test o.slope === nothing) : (@test isapprox(o.slope, slope; rtol, atol = 1.0e-15))
     end
     @test occursin("9000", only(o for o in observables if o.id == "y-9000").note)
 
     @testset "input checks" begin
+        @test_throws "row \"tau\" has no tau_start" breakthrough_observables(
+            exit, p, [(id = "tau", kind = :tau_at_level, column = "y_CO2", level = 0.06, crossing = :only)],
+        )
         @test_throws "exit has no column \"T_K\"" breakthrough_observables(
             delete!(copy(exit), "T_K"), p, [(id = "T", kind = :value_at_tau, column = "T_over_T0", τ = 1.0)],
         )
@@ -374,6 +387,63 @@ end
         @test_throws "unknown column \"P_over_P0\"" breakthrough_observables(
             exit, p, [(id = "x", kind = :value_at_tau, column = "P_over_P0", τ = 1.0)],
         )
+    end
+end
+
+# ---- EB45: crossings during the start-up transient are not front crossings --------
+
+@testset "EB45: front crossings of v/v0 after a start-up transient [X1 plan decision M35; findings F19]" begin
+    # Linear interpolation of piecewise-linear data is exact up to rounding.
+    rtol = 1.0e-12
+    p = haghpanah2013_parameters()
+    @test p.operating.v_feed / p.column.L == 1
+    t_start = 10.0  # s; τ = 10 at v_0/L = 1, the map's startup_tau (decision M35)
+    # The fronts of EB9's v/v0: up 0.9 → 1.3 on 480-530 s, down 1.2 → 1.03 on 3300-3900 s.
+    front_knots = ([480.0, 530.0, 560.0, 3300.0, 3900.0, 8000.0], [0.9, 1.3, 1.2, 1.2, 1.03, 1.03])
+    # The two start-up shapes F19 found: above both levels at the first sample (step 1/4 s
+    # and coarser), or between them, rising first (step 1/8 s); both fall below 1 by 1 s.
+    startups = Dict(
+        "above" => ([0.0, 1.0], [5.0, 0.9]),
+        "between" => ([0.0, 0.05, 1.0], [1.09, 5.9, 0.9]),
+    )
+    first_front_1060 = 480 + 50 * (1.06 - 0.9) / 0.4
+    second_front_1125 = 3300 + 600 * (1.2 - 1.125) / (1.2 - 1.03)
+    first_front_1125 = 480 + 50 * (1.125 - 0.9) / 0.4
+    # Start-up crossings of 1.060 and 1.125 in each shape, by construction.
+    startup_counts = Dict("above" => (1, 1), "between" => (1, 2))
+    rows = [
+        (id = "v2-tau-v1.060-first", kind = :tau_at_level, column = "v_over_v0", level = 1.06, crossing = :first, tau_start = t_start),
+        (id = "v2-tau-v1.125-second", kind = :tau_at_level, column = "v_over_v0", level = 1.125, crossing = :second, tau_start = t_start),
+    ]
+    @testset "start-up $name" for (name, (startup_t, startup_v)) in startups
+        knots_t, knots_v = [startup_t; front_knots[1]], [startup_v; front_knots[2]]
+        t = sort!(unique!([knots_t; [100.0, 1500.0, 5000.0]]))
+        v = [piecewise_linear(knots_t, knots_v, ti) for ti in t]
+        exit = Dict{String, Vector{Float64}}("t_s" => t, "v_over_v0" => v, "T_K" => fill(p.column.T_feed, length(t)))
+        n_1060, n_1125 = startup_counts[name]
+
+        # (a), (b): the named fronts, whatever the start-up shape.
+        o_1060, o_1125 = breakthrough_observables(exit, p, rows)
+        @test isapprox(o_1060.value, first_front_1060; rtol)
+        @test isapprox(o_1125.value, second_front_1125; rtol)
+        @test o_1060.crossings == [2] && o_1060.startup_crossings == [n_1060]
+        @test o_1125.crossings == [2] && o_1125.startup_crossings == [n_1125]
+
+        # (c): level_crossing drops the crossings before t_start and counts them.
+        c = level_crossing(t, v, 1.125, :second; t_start)
+        @test c.skipped == n_1125
+        @test c.count == 2
+        @test isapprox(c.times, [first_front_1125, second_front_1125]; rtol)
+        @test isapprox(c.t, second_front_1125; rtol)
+        # Without the cut the start-up crossings are counted, as in the X1 report of 2026-12-14.
+        @test level_crossing(t, v, 1.125, :first; t_start = 0.0).t < 1
+        @test level_crossing(t, v, 1.125, :first; t_start = 0.0).count == 2 + n_1125
+    end
+    @testset "t_start must be finite and non-negative" begin
+        t, v = [0.0, 1.0], [0.0, 1.0]
+        @test_throws "t_start must be finite and non-negative, got -1.0 s" level_crossing(t, v, 0.5, :only; t_start = -1.0)
+        @test_throws "t_start must be finite and non-negative, got Inf s" level_crossing(t, v, 0.5, :only; t_start = Inf)
+        @test_throws "t_start must be finite and non-negative, got NaN s" level_crossing(t, v, 0.5, :only; t_start = NaN)
     end
 end
 

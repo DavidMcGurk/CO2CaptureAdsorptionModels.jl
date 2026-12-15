@@ -12,7 +12,8 @@
 #   tau         dimensionless time τ = t v_0/L (1), for value_at_tau
 #   level       level of the column (1), for tau_at_level
 #   crossing    first | second | only: the crossing named in the entry's quantity, "only"
-#               (exactly one crossing) where it names neither (plan default 10)
+#               (exactly one crossing) where it names neither, counted among the
+#               crossings at τ ≥ startup_tau (plan default 10, amended by decision M35)
 #   step        press | ads | bd | evac, and Z = z/L (1), for profile
 #   cycle       last: cycle 500, or the Newton route's steady cycle; d001: the D001 cycle
 #               of a plain run, for V7, V8 and V11 (plan Sec. 2.7, default 16 as amended
@@ -32,6 +33,13 @@
 # only crossing, at the widest pair of levels common to V2 and V9 on the CO2 front and on
 # the heat front; `entries` names the V2 and V9 entries the levels are taken from, whose
 # unit the width has. Each pair is read as a grid-converged limit and at V9's fixed N.
+#
+# startup_tau (1): crossings of the exit curves before τ = startup_tau belong to the
+# start-up transient and are not front crossings; every tau_at_level row and front width
+# counts its crossings from it (decision M35, findings F19). Ten gas residence times
+# (L/v_0 = 1 s at the base case), far before the first front τ of the reference file,
+# which EB10 checks.
+startup_tau = 10.0
 
 [[observables]]
 id = "v2-y-tau1500"
