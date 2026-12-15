@@ -1117,3 +1117,131 @@ confirm_cycles = 5
 confirm_nonlinear_tolerance = 1.0e-6   # 1
 script = "experiments/css_cycle.jl"
 config = "experiments/configs/x1/x1_tr_newton_n400_dt8_pl0.1bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n50_dt8_pl0.03bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 3000.0   # Pa
+ncells = 50
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n50_dt8_pl0.03bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n50_dt8_pl0.05bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 5000.0   # Pa
+ncells = 50
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n50_dt8_pl0.05bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n100_dt8_pl0.03bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 3000.0   # Pa
+ncells = 100
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n100_dt8_pl0.03bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n100_dt8_pl0.05bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 5000.0   # Pa
+ncells = 100
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n100_dt8_pl0.05bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n200_dt8_pl0.03bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 3000.0   # Pa
+ncells = 200
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n200_dt8_pl0.03bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n200_dt8_pl0.05bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 5000.0   # Pa
+ncells = 200
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n200_dt8_pl0.05bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n400_dt8_pl0.03bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 3000.0   # Pa
+ncells = 400
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n400_dt8_pl0.03bar.toml"
+
+[[x1_runs]]
+stem = "x1_tw_newton_n400_dt8_pl0.05bar"
+sets = ["TW"]
+kind = "css"
+parameter_set = "table6"
+P_L = 5000.0   # Pa
+ncells = 400
+max_dt = 0.125   # s
+first_dt = 0.00625   # s
+keep_step_pattern = false
+nonlinear_tolerance = 1.0e-6   # 1
+confirm_cycles = 5
+confirm_nonlinear_tolerance = 1.0e-6   # 1
+script = "experiments/css_cycle.jl"
+config = "experiments/configs/x1/x1_tw_newton_n400_dt8_pl0.05bar.toml"
