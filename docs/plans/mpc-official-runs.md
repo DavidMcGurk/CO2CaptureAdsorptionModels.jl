@@ -1,0 +1,362 @@
+# Remaining official runs for the January 2027 papers
+
+Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day.
+
+## 1. Purpose and scope
+
+The setup-todo ("Provisional choices and their official justification", rule of 2026-12-05) makes every design choice provisional until an official run on the frozen model, with criteria written before it, or a cited source justifies it. If an official result contradicts a provisional choice, the official result wins and the design changes (setup-todo). The retune (`nominal_retune_20261215T124404.925Z_12936ce`, D021, F22) and the plant grid convergence (`docs/plans/mpc-plant-grid-convergence.md`) are covered elsewhere. This plan covers the other seven runs of "Official runs: schedule update (user, 2026-12-15)".
+
+**Decided by the user, 2026-12-15:**
+1. Scope (a). 19–23 Dec: on the cluster, only item 6 (derivation of ω) and item 7a (the $`u_{ss}(d)`$ map from the N = 30 controller model); item 5 (controller model against the plant at the nominal point) on the Mac in the same window. Item 3 (closed-loop objective comparison) moves to 28–30 Dec after the MPC session's harness pilot phase B, or to January. Items 1, 2 and 4 run on the Mac 27–30 Dec or on the cluster in early January; this plan keeps them as later items with method and criteria, and no 18 Dec code.
+2. Item 1 reports the model–paper gap only at rows already seen: 0.02 bar and the 0.07 bar row X1 used. The rows not yet seen (0.01, 0.05, 0.1 bar and the others of `docs/plans/haghpanah2013-reproduction.md`'s partition) stay for after X3.
+3. Parent question 22 (energy conserved by the state mapping) goes to the user now through the MPC session; derivation part 2 of `docs/derivations/plant-interface.md` is the MPC session's. ω's derivation therefore goes in its own file (Sec. 3.6).
+4. The code merged by Fri 18 Dec is only what items 5, 6 and 7a need, plus the steady state at a changed feed (Sec. 2.2).
+
+| # | Run | Justifies | Paper | When |
+|---|---|---|---|---|
+| 5 | Controller model against the plant at the nominal point | N = 30 controller; parent question 23 | ESCAPE, PSE | Mac: (A) from Thu 17 (PR 0, Sec. 5), (B)–(C) 19–21 Dec |
+| 6 | Derivation of $`\omega`$, constant versus $`\omega(\hat d)`$, a model check | the value of $`\omega`$ | ESCAPE methods | cluster, 19–23 Dec |
+| 7a | $`u_{ss}(d)`$ map from the controller model | the baseline rung | ESCAPE | cluster, 19–23 Dec |
+| 7b | Evaluation reference on the plant | the Monte Carlo yardstick; "no recovery constraint" | ESCAPE | later |
+| 1 | Table 6 reproduction at the seen rows | the nominal row | thesis, ESCAPE, PSE case study | later |
+| 2 | Input authority at the nominal point | MVs $`t_{ads}`$, $`P_I`$; fixed $`P_L`$, $`P_H`$; D011's impact | ESCAPE | later |
+| 3 | Closed-loop objective comparison | maximising $`Re_\omega`$ | ESCAPE methods | 28–30 Dec or January |
+| 4 | Energy range at fixed purity | no energy term in the objective | ESCAPE | later, with 7b |
+
+No scratch benchmark (`docs/investigations/mpc-bench*/`) is cited. No number in this plan is copied from program output; values are cited by run ID and file, and config values are read from their files by the config tools.
+
+## 2. Shared machinery (items 5, 6, 7a)
+
+### 2.1 Point, plant, controller model, feed
+
+- **Point.** Every new config tool reads the nominal point from the tracked snapshot `tools/mpc_nominal_point.toml` (written from `nominal.toml` of `nominal_retune_20261215T124404.925Z_12936ce` with its SHA-256), the route the launch uses (`tools/mpc_training_design_launch.toml` `[case] nominal`). `results/` is not on the cluster clone, so no cluster member reads it. Item 5 (A) reuses `tools/plant_convergence_configs.jl`, which reads the same run directly; a test (IP4) checks that both routes give the same `t_ads_factor`.
+- **Plant.** The frozen plant of the launch design `[numerics]` and `[css]` (N = 100, `max_dt` ⅛ s, `first_dt` 0.05 `max_dt`, T* = 1e-6, Newton route D010; tag `plant-freeze-2026-12-11`). The plant grid convergence does not re-choose the plant (its plan, Sec. 1). Its report is pending (PR #72). The trial shows recovery's bar at (100, ⅛ s) above the V7 atol, which is the flag of that plan's Sec. 5 and goes to the user under X1 question 11 (b), not to this plan. Where this plan sets a difference beside "the plant's bar", it reads the kept report's `targets.csv` by run ID once PR #72 merges, and says if the flag stands.
+- **Controller model.** N = 30 with parent question 23 (a) numerics (provisional): `max_dt` = 1 s, `first_dt` = 0.05 `max_dt`, T*.
+- **Feed axes.** Read from the launch design `[feed]` (`y_table`, `flow_table`, `sigma_y`, `sigma_f`, `margin_sigmas`), never typed. The flow follows Roeder and Kather's relation (D020), not ±10 %. Node sets are question 2.
+- **Mismatch draws.** Named launch plants (`[[plants]]`, factors drawn from the design seed, levels in `[mismatch.levels]`), for example `mild1` and `severe1`, read from the design file.
+- **Decision box.** `[decision_offsets]` of the launch design, relative to the nominal point.
+- **Productivity** on basis M5 (a), with a basis column, until decision 8 of `docs/plans/haghpanah2013-reproduction.md` (productivity basis).
+
+### 2.2 Steady state at a changed feed (exact route)
+
+Read from Mocca 27b7e6d (`~/.julia/packages/Mocca/9V8b5`):
+- `add_bed!` defaults to `dispersion_velocity = :adsorption`. `Process` then sets the bed's dispersion velocity from the adsorption step's compiled velocity (`process.jl`, `_set_dispersion_velocities!`) and its `AxialDispersion` parameter from it (`bed_dispersion`). Changing the Adsorb velocity would therefore change $`D_L`$.
+- Compiled velocities are `rate / (ε A)` of the step's volumetric flow (`steps.jl`, `_flow_rate`, `_interstitial_velocity`), so a numeric `dispersion_velocity = v_feed` is not guaranteed to reproduce the design $`D_L`$ bit for bit.
+- `Process(...; parameters = Dict(:Bed => Dict(:AxialDispersion => D)))` is public and overrides the computed value after it is set (`_process_parameters`).
+- Steps carry no composition. The feed and extract devices take the role composition `fs.feed.composition` unless `add_device!` is given `boundary = (composition = …,)`, which is then not a default boundary and is not refreshed (`builder.jl`, `_role_boundary`; `process.jl`, `_refresh_default_boundaries!`). Pressurise and Adsorb take the feed device's network boundary.
+- With `haghpanah2013_gas` (constant μ and $`D_m`$, Table 3), the feed composition enters neither viscosity, $`D_m`$ nor LDF (`gas_viscosity`, `mass_transfer`). The light product is Mocca's light-product composition whatever the feed.
+
+**Route.** `cycle_process(p; …, feed = nothing)` gains one keyword, `feed::Union{Nothing, FeedInput}`. With `nothing` (every existing caller), the code path is unchanged. The boundary reaches `add_device!` inside `haghpanah2013_flowsheet`, which takes devices as `(name, role, port)` tuples and is shared with `breakthrough_process`; it gains an optional per-device boundary, absent for every existing caller, so the breakthrough path is touched too and is named in FO1. With a node feed ($`y_{feed}`$, $`v_{feed}`$):
+- the flowsheet's `Mocca.Feed` stays at the design composition, so the extract device's default boundary and its backflow keep the design composition (as D012);
+- the feed device gets `boundary = (composition = [y_feed, 1 − y_feed],)`, so pressurisation and adsorption take the node composition (as D012);
+- Adsorb `velocity` is the node $`v_{feed}`$;
+- the `Process` gets `parameters = Dict(BED => Dict(:AxialDispersion => D))`, with $`D`$ the `AxialDispersion` of the design process built by the same function without `feed`. $`D_L`$ is then the design value (as D012).
+
+The Newton route's records and metrics (`experiments/common/haghpanah2013.jl`: `cycle_performance` `P_ads`, `Q_ads`; `face_velocity_feed`; the Danckwerts feed composition) take the node velocity and composition where they read the adsorption feed. Reads of $`v_0`$ as the reference velocity ($`D_L`$, Pe, dimensionless time in `extractors.jl`) keep the design value. The interface's Newton start (`newton_route` on `cycle_process`) passes the same `feed`, so a run at a node starts from the steady state of the model it then runs: the interface built at design with a constant `FeedInput` at the node, which is the closed loop's model.
+
+**Deviation.** A new entry (the next free D number at merge) in the same PR. Files: `src/haghpanah2013/builders.jl` `cycle_process` and `haghpanah2013_flowsheet` (optional per-device boundary); `experiments/common/haghpanah2013.jl` (the functions above); the Newton start of the new scripts. It states that at a changed feed, pressurisation and adsorption take the node composition and velocity, while $`D_L`$ and Pe stay at the design $`v_0`$ (Eq. (42)) and the extract backflow keeps the design composition, as D012 does for the interface. Reason: the steady state must be that of the model the interface, the controllers and the pulse runs use. Impact: at the lowest-flow node, the velocity term of Eq. (42) differs from the paper's by the flow factor's departure from 1. This is measured by a diagnostic pair, override against `apply_departures` on `operating.v_feed` (where $`D_L`$ follows the flow), at the lowest-flow node: at N = 30 (in C2a) and on the plant (Mac, with item 5). Their run IDs go into the entry, and into a revision of D012's impact column, whose "±10 % change of flow" no longer holds under D020.
+
+**Tests** (written first, each shown failing once against a wrong expected value):
+
+| Test | Expected | Source |
+|---|---|---|
+| FO1 | `tools/frozen_path_check.jl` between the PR's base and head: byte-identical (`feed = nothing` and no device boundary everywhere), with the comparison naming explicitly the breakthrough path (`breakthrough_process`) and the css path (`cycle_process`, Newton route) | W22, PI37 (b) |
+| FO2 | `feed` at the design values: compiled stages, port conditions and `AxialDispersion` equal the design build bitwise; a difference is reported, not tolerated | construction |
+| FO3 | at a node: `AxialDispersion` bitwise the design value; the feed device's inlet composition in the compiled `:press` and `:ads` stages is the node's; the Adsorb rate equals `interstitial_flow_rate(node v_feed)`; the extract outlet composition is the design one; the product outlet is the light product | D012, this route |
+| FO4 | same model as the interface: for each step, the compiled stage at the node and `build_segment_stage` on the design build with `FeedInput` at the node, whole step, have equal compositions and valve laws, and flow rates equal to round-off | D012; `src/plant/stages.jl` |
+| FO5 | metric path at a node: `Q_ads` = ε A $`v_{feed,node}`$; Pe and $`D_L`$ at the design $`v_0`$ | Eqs. (14), (42); D012 |
+| FO6 | a node with $`y_{feed} \notin (0, 1)`$ or $`v_{feed} \le 0`$ is refused, naming the value and unit | input checks |
+
+### 2.3 Layout
+
+Newton steady states are on Mocca's step layout. Interface runs are segmented with `min_dt` (D004, D012); P6 measured the difference (`pairs.csv`, kind `layout`, `mpc_training_report_20261214T150840.292Z_8adbcaf`). Rule: every quantity inside one estimator comes from one layout. Steady-state maps and comparisons (items 5, 7a; later 7b, 4, 2 A) are Newton throughout, as the retune and the nominal point are. Every ω estimator is on the interface throughout (Sec. 3.6): Newton supplies only start states.
+
+### 2.4 Iso-purity cell (7a; later 7b, 4)
+
+For a feed node and a model, on a grid of $`P_I`$ in the box, the cell finds the smallest grid $`t_{ads}`$ in the box with $`Pu \ge Pu_{target}`$ by the retune's `grid_bisection` (NR1–NR4). It records Pu, Re, $`E_T`$ and productivity at every evaluation and at both box ends of $`t_{ads}`$. A $`P_I`$ with no feasible $`t_{ads}`$ is recorded as "infeasible in bounds", not thrown.
+
+**Two targets in one chain.** When a config gives two purity targets (question 4: 0.90 and 0.90 plus item 5 (A)'s bias), one member bisects both: it bisects the first target, then starts the second bisection from the bracket that the recorded evaluations already give for it (the largest recorded $`t_{ads}`$ below the target and the smallest at or above it), so no evaluation is repeated. If item 5 (A)'s run ID is not available when the configs are generated, the second target is written as "pending" and the member bisects the first only (Sec. 5).
+
+**Stated assumption.** At fixed $`P_I`$ and feed, Pu is nondecreasing and Re nonincreasing in $`t_{ads}`$ over the box. The first makes bisection valid; the second makes the smallest feasible $`t_{ads}`$ the Re-optimal one at that $`P_I`$. Both are checked on the recorded evaluations (criterion M6).
+
+## 3. Items in the 19–23 Dec window
+
+### 3.5 Item 5: controller model against the plant
+
+**What and why.** The official plant–model error at the nominal point (setup-todo, "Controller model (N = 30)"); the input to parent question 23 (b); the bias the PSE GP learns; and the bias that sets the map's purity target under question 4 (b).
+
+**Method** (Mac):
+- (A) At equal decisions: Newton steady state at N = 30 with `max_dt` 1, ½, ¼ s against the plant. Configs come from `tools/plant_convergence_configs.jl` with a new level file `tools/controller_model_levels.toml` (no new code). The level file and its generated configs go through their own PR (PR 0), merged with a merge commit to origin/main on Thu 17 after the plan's approval; the kept run is made from that merge commit (Sec. 5). The plant side is the retune's accepted evaluation and the (100, ⅛ s) member of `batch_batch_20261215T150412.430Z_33efce4`. Reported: ΔPu, ΔRe, Δ$`E_T`$, Δproductivity.
+- (B) Constraint location: $`t_{ads}^*`$ at each controller step, by `iso_purity_cell.jl` (PR 1) at the design feed and nominal $`P_I`$, with the decision box (`[decision_offsets]`) as the $`t_{ads}`$ bounds, one config per step; Δ$`t_{ads}^*`$ in s. `nominal_retune.jl` is not used: its `grid_bisection` throws "no bracket" when purity does not cross the target inside its own bracket, which is not the decision box, whereas the cell records "infeasible in bounds" (IP2).
+- (C) Local gains ∂Pu/∂$`t_{ads}`$ and ∂Pu/∂$`P_I`$ in both models, by central differences at the small excitation amplitudes of the design file (`[excitation]`); one-sided differences are reported as a linearity check. That is 4 solves per model.
+- (D), the one-cycle prediction error from plant states, is the nominal-plant subset of W19 (MPC session).
+- These are direct differences, not discretisation-error estimates.
+
+**Criteria, before the run.**
+- Contradiction of "N = 30" if (i) a gain's sign differs between the models while, in both models, the gain's magnitude exceeds its resolution, or (ii) $`t_{ads,30}^*`$ at the design feed lies outside the decision box, which (B) records as "infeasible in bounds". A gain's resolution is the spread between its central difference and its two one-sided differences, which (C) already computes. If either model's gain is within its resolution, the pair is reported as "sign unresolved", not as a contradiction. On a contradiction the design changes (setup-todo rule): the change and its cost are put to the user as yes or no. The cost is a controller model at another N or step, with controller predictions recomputed on the launch's saved states.
+- Feeds parent question 23 (b): a finer controller step moves $`t_{ads}^*`$ towards the plant's by more than the bisection's resolution. W21's timing then decides that trade (MPC session).
+- Reported beside the plant's bar from the PG report.
+
+**Code and tests** (PR 0: the level file and its configs; PR 1: a config tool for (B) and (C) from `tools/mpc_nominal_point.toml`). In PR 2: `experiments/controller_model_report.jl`. CM1: (C)'s configs equal the retune config except the parent question 23 numerics and the perturbation; (B)'s cell configs carry the retune config's model with those numerics, nominal $`P_I`$ and the decision box as bounds. CM2: differences and central-difference gains on synthetic run directories equal the closed form; a constructed pair whose gain in one model lies within its resolution is reported "sign unresolved", not as a contradiction; a cell recorded "infeasible in bounds" is reported as outcome (ii).
+
+### 3.6 Item 6: derivation of ω
+
+**What and why.** The official ω in $`Re_\omega = Re + \omega\beta`$, derived, not tuned (decision of 2026-12-08): the fraction of the extra bed CO2 left by a one-cycle change that later cycles capture. It replaces the harness's provisional value and is final before 31 Dec. The January Monte Carlo design plan reads `omega.toml` and does not set ω.
+
+**Where the estimators are defined.** A new file, `docs/derivations/omega.md`, drafted Wed 16 with this plan and verified by the user on Thu 17 with the plan's approval. It is separate from `plant-interface.md`, where part 2 is the MPC session's. It derives every formula below from the stream totals (parent question 27) and INV-5/INV-6. Tests OM1–OM4 cite it. The plan's summary follows.
+
+**Runs** (cluster, array C1), per node n of question 2. Every run uses the plant on the interface with a constant `FeedInput` at the node. It starts with the Newton start at the node (Sec. 2.2; deterministic, so all runs of a node share a bitwise-identical start, checked by OM6). `omega_pulse.jl` takes that start from the same call as `mpc_training.jl`: `newton_route` on `cycle_process` with the launch design's `[css]` and `outputs = MPC_NEWTON_OUTPUTS` (test OM7), so its memory is that of the measured mpc_training start (Sec. 4). Then the launch's warm-up cycles (`[run] warmup_cycles`), then cycles 1 to the cap $`K`$ (question 3), at `NominalPolicy` unless stated:
+- reference: nominal decisions throughout;
+- pulse ($`\ell`$ ∈ {$`t_{ads}`$, $`P_I`$}, two sizes, ±): `PrecommittedPolicy` with $`u_{nom} + \delta`$ in cycle 1, nominal after;
+- held (same cases): $`u_{nom} + \delta`$ committed every cycle;
+- floor: the reference and the larger + pulse of each lever, repeated at nonlinear tolerance 1e-8. A floor member reuses the T* Newton start and the T* warm-up bitwise, and switches the interface's nonlinear tolerance to 1e-8 from cycle 1 onward, so that $`\varphi_r`$ measures the solver floor of the cycles only, with no start difference mixed in.
+
+Per node that is 1 + 8 + 8 + 3 = 20 runs. Plus 6c (below), which repeats the same 20-run set, with its own floor runs, for each compared node and plant.
+
+**Estimators** (per case c, cycle k, Δ = changed − reference at the same k; all from `cycles.csv` stream totals):
+- $`r_k = \Delta n_{evac,k} - Re_k^{ref}\,\Delta n_{fed,k}`$ (mol): extra CO2 captured beyond the reference's recovery applied to any extra feed.
+- $`\Delta N_1 = \Delta(n_{fed,1} - n_{evac,1} - n_{raff,1} - n_{bd,1})`$ (mol): extra CO2 left in the bed by cycle 1 (stream form; inventory form as the INV-5/INV-6 check).
+- Floor: $`\varphi_r = \max_k |r_k(T^*) - r_k(10^{-8})|`$ per node and lever (the D016 construction, T* against 1e-8, not repeats, which are bitwise identical); $`\varphi_N`$ likewise for $`\Delta N_1`$.
+- Stop: $`k_{stop}`$ is the smallest k with $`|r_j| \le \varphi_r`$ for every j from k + 1 to K: the run is at the noise floor from there. It is computed in the report; runs always go to K. The case is resolved if $`k_{stop} \le K/2`$ (question 3), otherwise "not at floor".
+- Held settling: $`k_h`$ is the smallest k with $`|r^{held}_j - r^{held}_{j-1}| \le 2\varphi_r`$ for all j > k (the worst-case sum of the two values' floors, as C2 sums floors, with no free factor); $`r_\infty`$ is the mean of $`r^{held}_k`$ over $`(k_h, K]`$; resolved if $`k_h \le K/2`$.
+- Sustained form (official, the user's decision names the held steady state): $`w_{sus} = (r_\infty - r_1)/\Delta N_1`$. By superposition $`r_\infty = \sum_{m\ge1} r_m`$, so this is the later cycles' share. $`r_1`$ and $`\Delta N_1`$ of the held run equal the pulse run's bitwise (same cycle 1; test OM6).
+- Pulse form (check): $`w_{pulse} = (\sum_{k=2}^{k_{stop}} r_k + G)/\Delta N_1`$, with tail $`G = r_{k_{stop}}\hat q/(1-\hat q)`$ and $`\hat q`$ the least-squares ratio of successive $`r_k`$ over $`2 \le k \le k_{stop}`$ if $`0 < \hat q < 1`$, else $`G = 0`$.
+- Usable: $`|\Delta N_1| > \varphi_N + B_1`$, with $`B_1`$ the INV-6 bound of cycle 1.
+- Per node: $`\omega_n`$ by least squares through the origin of $`(r_\infty - r_1)`$ on $`\Delta N_1`$ over the node's usable cases, both levers pooled. Uncertainty from the floors that enter $`w_{sus}`$ (the floors of $`r_\infty`$ and $`r_1`$, and $`\varphi_N`$ on $`\Delta N_1`$), derived in `docs/derivations/omega.md`: per case $`u_c = (2\varphi_r + |w_{sus,c}|\,\varphi_N)/|\Delta N_{1,c}|`$, and $`u_n = \max_c u_c`$ over the node's usable cases. The C2 bound $`U_c`$ is not used here: it carries the pulse tail and $`(k_{stop}-1)\varphi_r`$, which do not enter $`w_{sus}`$.
+
+**Criteria, before the run.**
+- C1, resolution. Unresolved, not-at-floor or unusable cases are reported and excluded, never refitted.
+- C2, superposition. Agree if $`|\sum_{k=2}^{k_{stop}} r_k + G - (r_\infty - r_1)| \le U_c = (k_{stop}-1)\varphi_r + |G| + 2\varphi_r`$: the worst-case sum of the floors and the whole tail, with no free factor. Disagreement is reported; the official form stays $`w_{sus}`$.
+- C3, linearity. The spread of $`w_{sus}`$ over sizes, signs and levers within a node against the spread of $`\omega_n`$ across nodes, reported. If it is larger, a decision-independent ω is a stated limitation.
+- C4, balance. $`|\beta_{stream} - \beta_{inventory}| \le B_k/n_{fed}`$ every cycle (INV-6), else the run is invalid.
+- 6b, constant against $`\omega(\hat d)`$, tuned on one set and judged on another. Leave one node out. Predict the held-out $`\omega_n`$ from the other nodes by (i) their mean and (ii) a fit linear in $`(y_{feed}, f)`$. $`\omega(\hat d)`$ (the linear fit on all nodes, with $`\hat d`$ clamped to the node box, the bounding rectangle in $`(y_{feed}, f)`$ of the item 6 nodes) is chosen only if its root-mean-square leave-one-out error is below the constant's by more than the median $`u_n`$. Otherwise the constant is the mean of $`\omega_n`$. With fewer than five usable nodes, it is the constant, labelled.
+- 6c, model check. The same estimators (i) at N = 30 at every item 6 node and (ii) on `mild1` and `severe1` at the nominal node. Each compared (node, model) repeats the 20-run set above, including its own T*/1e-8 floor runs, and C1 is applied to it with its own $`\varphi_r`$ and $`\varphi_N`$. "Consistent" if $`|\omega_{check} - \omega_n| \le u_n`$ at every compared node. Otherwise reported; the official ω is not changed by the check.
+- Output `omega.toml` (constant or coefficients, with the run IDs), its format agreed with the MPC session by 18 Dec.
+
+**Code and tests.** In PR 1: `experiments/omega_pulse.jl` (reference, pulse, held, floor kinds; interface driver), `tools/omega_configs.jl` with a design file, smoke configs. In PR 2: `experiments/omega_report.jl` with pure estimator functions.
+
+| Test | Expected | Source |
+|---|---|---|
+| OM1 | $`r_k`$, $`\Delta N_1`$ on a synthetic sequence equal the closed form, including the $`Re^{ref}`$ netting | `docs/derivations/omega.md` |
+| OM2 | $`k_{stop}`$, $`k_h`$ and "not at floor" on constructed sequences, including a held sequence sitting at the floor (successive differences up to $`2\varphi_r`$) that is settled; geometric tail of a known series | derivation; closed form |
+| OM3 | $`w_{sus}`$, $`w_{pulse}`$, $`\omega_n`$, $`u_c`$ and $`u_n = \max_c u_c`$ by the derivation's formula, and C2, on synthetic cases equal the closed forms | derivation |
+| OM4 | 6b: a flat node table gives the constant; a strong linear trend gives $`\omega(\hat d)`$; leave-one-out uses no held-out node | rule 6b |
+| OM5 | a zero perturbation gives bitwise-zero $`r_k`$ | construction |
+| OM6 | two members of one node share warm-up cycles bitwise; a floor member's state before cycle 1 equals the reference's bitwise; held and pulse cycle 1 bitwise equal; C4 holds each cycle of a smoke run | CL16 precedent; INV-6 |
+| OM7 | `omega_pulse.jl`'s Newton start is the call of `mpc_training.jl` (`newton_route` on `cycle_process`, the launch `[css]`, `MPC_NEWTON_OUTPUTS`): on a smoke config both give a bitwise-equal start state and the same recorded outputs | `experiments/mpc_training.jl` |
+
+### 3.7 Item 7a: the $`u_{ss}(d)`$ map from the controller model
+
+**What and why.** The map the baseline rung applies once per cycle (setup-todo, ESCAPE ladder), final by 31 Dec.
+
+**Method** (cluster, array C2a). $`u_{ss}(d) = \arg\max Re`$ subject to $`Pu \ge Pu_{target}`$ (question 4) at the N = 30 Newton steady state over the box, by iso-purity cells (Sec. 2.4) on the 7a nodes (question 2), with 9 $`P_I`$ levels and $`\Delta t_{ads}`$ = 0.01 s. At steady state β = 0, so the map does not depend on ω and runs in parallel with item 6. Each member bisects both purity targets of question 4 in one chain (Sec. 2.4). The same array carries the N = 30 diagnostic pair of Sec. 2.2.
+- Tie rule: among points within the Re resolution of the best, the one nearest the nominal decision in the harness's scaled variables. Unreachable cell: the highest-Pu point, flagged, as the harness's infeasible mode.
+- Interpolation for the rung: bilinear in $`(y_{feed}, f)`$ over the rectangular node grid; outside it, each coordinate is clamped to the grid.
+- Output `map.csv` (node, $`t_{ads}`$, $`P_I`$, Re, Pu, flags, one column set per purity target), the format agreed with the MPC session by 18 Dec.
+- The closed loop's nominal point stays the harness's NOMAD steady-state optimum at the design feed (decision of 2026-12-14; harness plan Sec. 2.3, MPC session). 7a's design cell is its cross-check (M4).
+
+**Criteria, before the run.**
+- M1. Every evaluation converged and no fallback capped; a cell with no feasible $`P_I`$ is "Pu target unreachable in the box".
+- M2. The Re resolution is the Re change across the final bisection step; the tie rule applies within it.
+- M3. Cells whose $`u_{ss}`$ jumps by more than one $`P_I`$ step from a neighbour after the tie rule are flagged; the map is adopted on 26/28 Dec only if every flag is explained.
+- M4. At the design feed, the iso-purity grid optimum and NOMAD's optimum (once W30 exists) agree within one $`P_I`$ step and the Re resolution. Otherwise reported for the user's choice before 31 Dec.
+- M5. The share of cells on a box bound is reported.
+- M6. Monotonicity (Sec. 2.4): a $`P_I`$ line whose recorded Pu decreases, or whose Re increases, with $`t_{ads}`$ between any two recorded evaluations by more than the Re resolution is flagged; its cell's $`u_{ss}`$ is not adopted without review.
+
+**Code and tests** (PR 1, except where marked): `experiments/iso_purity_cell.jl`, its config tool and smoke config. In PR 2: `experiments/iso_purity_report.jl` (writes `map.csv`) and `map_lookup` (interpolation).
+
+| Test | Expected | Source |
+|---|---|---|
+| IP1 | on synthetic monotone functions, the cell finds the known $`t_{ads}^*`$ per $`P_I`$ | NR1–NR4 precedent |
+| IP2 | an infeasible $`P_I`$ is recorded, not thrown; NR3 still holds for the retune | construction |
+| IP3 | tie rule on a constructed flat ridge picks the point nearest the nominal decision | rule above |
+| IP4 | the config tool reads the point from `tools/mpc_nominal_point.toml` and the axes and box from the design file; regeneration byte-identical; same `t_ads_factor` as `plant_convergence_configs.jl` | PG1/PG2 precedent |
+| IP5 | a constructed non-monotone Re (and Pu) line is flagged under M6 | M6 |
+| IP6 | `map_lookup` reproduces node values, is bilinear between nodes and clamps outside | rule above |
+| IP7 | two targets in one chain, on synthetic monotone functions: both known $`t_{ads}^*`$ are found; the second bisection starts from the bracket of the recorded evaluations and repeats none of them; a "pending" second target bisects the first only | Sec. 2.4 |
+
+All tests are written first and shown to fail once against a wrong expected value. The new smoke runs share one test process at a tiny N under `RESULTS_ROOT` = `mktempdir()`. The fast tier is timed in PR 1; if it exceeds the Stop hook's limit, that goes to the user and no test is cut.
+
+## 4. Cluster execution, 19–23 Dec
+
+- **Clone.** `experiments/cluster/README.md` allows one clone, `~/ccam`, at the array's commit, untouched while tasks run, and a pending task reads it when it starts. The training launch (launch commit, from 17 Dec), harness phase A (PR A merge, about 19 Dec) and this plan's arrays (PR 1 merge, 18 Dec) need three commits at once. Question 1.
+- **Memory.** Requests come from measured peaks with P7 (peak ≤ 0.75 of request).
+  - The css-route Newton solve exceeds the application's 2–4 GB at every plant level measured on the Mac: N = 100 (`iter1_timing.csv` of the retune), N = 50 at 0.02 bar (`provenance.toml` of `css_cycle_20261209T170351.903Z_bb7da09`), N = 400 at ⅟₁₆ and ⅟₃₂ s (`css_cycle_20261211T190536.131Z_5a6b325`, `…168Z_5a6b325`), ⅟₆₄ s (`timing.csv` of `css_cycle_20261215T150438.069Z_33efce4`, NT64, now complete). The application's "up to ~8 GB" clause does not cover the fine steps.
+  - Therefore no css-route plant solve goes to the cluster 19–23 Dec: the plant diagnostic pair and item 5 run on the Mac.
+  - C1's members are a new script, and the two N = 100 Newton paths measured so far differ: the css-route Newton solve of the retune exceeds 4 GiB on the Mac (`maxrss` in `iter1_timing.csv` of `nominal_retune_20261215T124404.925Z_12936ce`), while the mpc_training start (`newton_route` with `MPC_NEWTON_OUTPUTS`) is measured on both machines just inside P7 at a 4 GiB request (`runs.csv` of `mpc_training_report_20261214T162539.532Z_ce3abf5`). `omega_pulse.jl` therefore takes the mpc_training start (Sec. 3.6, OM7). The floor members, the lowest-flow nodes and the `mild1`/`severe1` starts are not yet measured.
+  - Measurement before the manifest's memory is fixed (Fri 18 evening or Sat 19 morning): one full C1 member on the Mac, the floor kind at 1e-8 on the lowest-flow node; its peak memory and walltime are the basis of C1's `[job]`, read from its run directory by the config tool. If P7 fails at 4 GiB, a 5–6 GiB request (inside the application's "up to ~8 GB" clause) is put to the user as a yes or no.
+  - The N = 30 cells peak well below that (`timing.csv` of `css_cycle_20261210T183138.939Z_b98f7a2`, Mac).
+  - Item 1's refinement sequences run on the Mac later, one machine per sequence.
+- **Time.** Every Mac basis is multiplied by the largest per-member cluster/Mac ratio of `newton_s` and `cycle_wall_mean_s` in that `runs.csv` (the cluster is the slower). The config tool computes `walltime_s` from it with a stated operational safety factor of 2; this is not a result criterion. Solve cost is read from `iter*_timing.csv` and `provenance.toml`, not `iterates.csv`.
+- **Arrays** (each manifest committed with its configs in PR 1; each submission a yes or no):
+
+| Array | Submit | Members | Size |
+|---|---|---|---|
+| C1 | Sat 19 | item 6: 20 runs per item 6 node (Sec. 3.6); 6c (ii): 20 runs each on `mild1` and `severe1` at the nominal node, with their own floor runs | one member per run, a Newton start plus K cycles on the plant; basis: the Mac measurement above |
+| C2a | Sat 19 | 7a: one member per (node, $`P_I`$), both purity targets in one chain (Sec. 2.4); N = 30 diagnostic pair | basis: the N = 30 solve timings of `css_cycle_20261210T183138.939Z_b98f7a2` |
+| C2b | Sat 19 | 6c (i): 20 runs per item 6 node at N = 30, with their own floor runs | basis: the N = 30 interface cost per cycle measured as C1's is, at N = 30 |
+
+Each manifest has its own `[job]` walltime from its own basis. The sizes are not worked out in this plan: each config tool writes its projection (`walltime_s` and a core-hour total) into the manifest it generates in PR 1, and that file is the cited figure; the submission yes or no quotes it from there.
+
+- **Priority.** The launch has priority, since it gates GP training. C1 is submitted before C2a, and C2a before C2b. If C2a has not started by Mon 21 noon, it runs on the Mac 21–23 Dec instead, beside the harness's r7 slot; that is a yes or no.
+- **Before submission.** Check Myriad's maintenance and closure notices for 19 Dec – 4 Jan. If a window falls in it, members are sized to end before it.
+- **After each array.** `array_check.jl`; retry manifests as the README says; copy back and back up (launchd agent).
+
+## 5. Order and timing
+
+1. **Wed 16.** This plan and `docs/derivations/omega.md` to the user.
+2. **Thu 17.** Approval, answers to Sec. 7, derivation verified. Morning, after approval: PR 0 (`tools/controller_model_levels.toml` and the configs generated from it), merged with a merge commit to origin/main (its CI is the gate); item 5 (A) then runs on the Mac from that merge commit (kept run) and finishes the same day. PG report when PR #72's CI passes.
+3. **Fri 18.** PR 1 merged: the feed override with its deviation entry, FO1–FO6 and the W22 output; `omega_pulse.jl` and `tools/omega_configs.jl`; `iso_purity_cell.jl` (two targets in one chain) and its config tool, which reads item 5 (A)'s run ID for question 4 (b) and writes that target as "pending" if item 5 (A) is late, so PR 1 does not wait for it; item 5 (B)/(C) configs; manifests C1, C2a, C2b. Also: mutation checks, `spec-verifier` on `Ref:`-tagged code, fast tier timed. The `omega.toml` and `map.csv` formats are agreed with the MPC session. Fri 18 evening (or Sat 19 morning): the C1 measurement member on the Mac (Sec. 4), then C1's memory and walltime fixed from it.
+4. **Sat 19.** Clone and precompile (question 1), then C1, C2a and C2b (yes or no; a 5–6 GiB request for C1 if P7 failed). Mac: item 5 (B), (C) and the plant diagnostic pair.
+5. **Tue 22.** PR 2 (`omega_report.jl`, `iso_purity_report.jl`, `map_lookup`, `controller_model_report.jl`, tests OM1–OM4, IP5–IP6, CM2) after an independent review, put to the user as a merge yes or no. The runs do not need it.
+6. **Wed 23.** Reports, one combined summary.
+7. **Sat 26 evening or Mon 28.** The user confirms ω, the 6b outcome and the map with yes or no.
+8. **27–30 Dec.** Later items on the Mac (Sec. 6); item 3 after phase B.
+9. **31 Dec.** January configs read `omega.toml` and `map.csv` by run ID.
+10. **From 4 Jan.** Monte Carlo.
+
+**If time runs short.** C1 (item 6 on the plant) first, C2a next, C2b (6c at N = 30) last; within C1, the 6c members on `mild1` and `severe1` are ordered last. Item 5 runs on the Mac either way. If item 5 (A) was late and the 4 (b) target was written "pending", the 4 (b) column of `map.csv` needs a C2a rerun for that target.
+
+## 6. Later items (method, criteria, what is needed later)
+
+### 6.1 Item 1: Table 6 reproduction at the seen rows
+
+**Method.** Rows 0.02 and 0.07 bar only (decision 2), Newton route, X1 error methods unchanged (celik2008, eca2019; D013–D019).
+- 0.07 bar reuses X1's TN/TT/TTF at 5a6b325, which descends from the freeze tag. The reuse rests on the frozen-path checks reported with the PRs between the tag and 5a6b325; any PR without one gets the check run before the report.
+- 0.02 bar's TR runs (bb7da09) predate the tag, and their diff touches `css_cycle.jl` and `experiments/common/haghpanah2013.jl`. Its sequences are therefore rerun on the Mac at the current commit: N ∈ {50, 100, 200, 400} at ⅛ s, and `max_dt` ∈ {⅟₁₆, ⅟₃₂} s at N = 400. A ⅟₆₄ s level is added if, and only if, the kept PG report shows NT64 resolving purity's time order.
+- Ward and Pini's verified values (`test/reference/ward2022.toml`, PR #71) are shown beside each row as "another implementation", with no verdict.
+
+**Criteria.**
+- T1. Every entry is reported with gap, bar, decision 1's `within_atol_over_3`, and F18's band (|value − reference| > atol + bar means "not numerical"), logged as a project definition before the run.
+- T2 is a re-reading of existing evidence, not a forward criterion: the 0.07 bar row at (100, ⅛ s) meets the V7 purity and recovery bounds (`plant.csv` of `x1_report_20261214T133023.344Z_6fd24a0`, F22).
+- T3 (forward). If the converged estimate at 0.07 bar falls below either bound while the plant pair meets it, this is flagged to the user for M24 and X1 question 11 (b). The nominal row is then contradicted, and under the setup-todo rule the user decides the change with its cost.
+- T4. Where a row's purity time study is unresolved, raw values are reported and no bar is claimed (D018 F2).
+
+**Needed later.** A level file and configs from `tools/x1_configs.jl`; observable-map rows for the two rows; `gap.csv` in `experiments/x1_report.jl`; tests T6-1–T6-4 as in the draft, restricted to the two rows.
+
+### 6.2 Item 2: input authority at the nominal point
+
+**Method.**
+- A. Newton sensitivities per input at two sizes and both signs (question 6). $`P_H`$ is taken on two bases: $`v_{feed}`$ fixed, and molar feed held through the Sec. 2.2 override with $`v_{feed} \times P_{H,nom}/P_H`$ and $`D_L`$ at design. An N = 30 column is added.
+- B. One-cycle effects on the interface for $`t_{ads}`$ and $`P_I`$ only, paired against a reference on identical timing, to item 6's floor and stop rule; `FeedInput` carries the molar basis there.
+- The $`P_H`$/$`P_L`$ swaps and D011's anchored-evacuation measurement are deferred: the helper is not in scope. The paper states that $`P_L`$'s deferral rests on scope and the bound argument.
+
+**Criteria.** C2.1–C2.3 with $`s^*`$ and $`f^*`$ of question 6. On a contradiction the design changes (setup-todo rule): the change, what it costs the launch's data (the MVs it trained on) and the alternatives go to the user as yes or no. Nothing is decided "whatever the result".
+
+**Needed later.** `input_authority_steady.jl`, the one-cycle kind in `omega_pulse.jl`, tests IA1–IA4. IA5 is split: (A) against the override, (B) against `FeedInput`.
+
+### 6.3 Item 3: closed-loop objective comparison (28–30 Dec or January)
+
+**Method.** Physics-only MPC (harness PR A/B) on the frozen plant.
+- Candidates: $`c_1`$ = $`Re_\omega`$ at the official ω read from `omega.toml` (final by 28 Dec, so no ω grid is needed), and the rival objective forms Re (ω = 0) and fixed nominal operation. Other ω values are run only as K4 sensitivity and can never be adopted (ω is derived, not tuned).
+- Scenarios: the launch's test-class load-following draws, each ending in a constant hold of L = the largest $`k_{stop}`$ of item 6 (read by run ID), from a seed block disjoint from the launch, the pilots and item 6. Plants and timing: question 7.
+- S1: capture once settled. S2: whole-run capture with the bed change at ω. Raw whole-run capture is never ranked.
+- Sized from phase A's measured cost per cycle (CP6). If the projected cluster wall time exceeds the 28–30 Dec window, the severe plant is dropped first, then τ = 0.
+
+**Criteria.**
+- K0. Exit, balance, causality and repeat identity hold, else no ranking.
+- K1. Settled if, over the last L cycles, $`|\Delta t_{ads}|`$ and $`|\Delta P_I|`$ stay within NOMAD's minimum mesh size (harness config) and the fitted slope's total change over L is within it too.
+- K2. A candidate cannot be declared better if its purity-violation fraction exceeds $`c_1`$'s by more than $`\delta_{res}`$ (question 7's rule applied to the violation fraction).
+- K3. Confirmed / changed / inconclusive:
+  - confirmed if no rival beats $`c_1`$ on S1 by more than $`\delta_{res}`$ in any scenario;
+  - changed if one rival beats it on S1 in every nominal-plant scenario, does not lose on S2 by more than $`\delta_{res}`$, and passes K2 (then a yes or no to the user by 30 Dec, before the 31 Dec configs);
+  - otherwise inconclusive: $`c_1`$ is kept and the result is stated as a limitation.
+- K4 (reported only): sensitivity to ω.
+
+**Needed later.** Design file and config tool (extending W28), `objective_comparison_report.jl`, tests OC1–OC5. OC5's source is parent question 27 (β from stream totals).
+
+### 6.4 Items 7b and 4: plant reference and energy range at fixed purity
+
+**Method.**
+- 7b: iso-purity cells on the plant at the 7a node grid, one member per (node, $`P_I`$), $`\Delta t_{ads}`$ = 0.01 s at the design cell and 0.05 s elsewhere. The Monte Carlo reference follows question 5.
+- R3: per flow node, $`y_{feed}`$ is bisected for the lowest feed at which $`R^* \ge 0.90`$ is reachable. "No recovery constraint" rests on the maximisation argument whatever R3 finds; R3 quantifies the infeasible region.
+- The feed assigned to a cycle in scoring is the cycle-mean true feed, with settled plateaus as a check.
+- Item 4 reads 7b's cells: $`R_E(d)`$ = (max − min of $`E_T`$ along the iso-purity curve) / $`E_T`$ at nominal $`P_I`$.
+
+**Criteria.**
+- "No energy term" stands if $`\max_d R_E(d)`$ is within the comparator of question 8. Otherwise flagged; the user chooses between energy as a reported outcome and an energy-term variant.
+- The PG $`E_T`$ bar, converted to the same relative basis, is only a resolution check on $`R_E`$.
+- Without a verified comparator the outcome is "range reported, no verdict".
+
+**Needed later.** The 7b config tool (the 7a cell script reused), ER1–ER2, and the January per-draw cost estimated from 7b's timing.
+
+## 7. Open questions (real choices only, each with a recommendation)
+
+1. **Cluster clones for three commits at once.**
+   - (a) One clone per commit, `~/ccam-<sha>`, sharing the default depot, each with its own one-core precompile job and `--project` set to it. The README is amended with the MPC session, and each clone move or precompile is its own yes or no.
+   - (b) One clone; this plan's arrays wait until the launch and phase A have no task pending.
+   - (c) Items 6 and 7a on the Mac.
+
+   *Recommendation:* (a). (b) serialises three sessions' work into 19–23 Dec; (c) costs several Mac days.
+2. **Feed nodes.**
+   - (a) From the launch design. 7a uses a rectangular (y, f) grid whose axes are the relation's six table values plus one node beyond each end at `margin_sigmas` × σ (8 × 8 = 64 nodes; bilinear interpolation, clamped outside). Item 6 uses the six on-relation loads plus six off-relation nodes: at loads 0.5, 0.75 and 1.0, the anti-diagonal pair ($`y \mp`$ `margin_sigmas` $`\sigma_y`$, $`f \pm`$ `margin_sigmas` $`\sigma_f`$), which gives 6b a second direction (12 nodes). All nodes are computed by the config tool from the design file: the pairs at the end loads lie slightly outside the 0.12–0.15 range in $`y_{feed}`$, and at load 1.0 one has a flow factor above 1; they are the $`\hat d`$ margin and are labelled so. Load 0.75 is not a table node: its (y, f) is the relation's linear interpolation, `load_relation` in `src/plant/feed.jl` (D020). 6b's node box is the bounding rectangle of the item 6 nodes.
+   - (b) On-relation only (6 nodes for each item), with ω and the map as functions of load.
+
+   *Recommendation:* (a). The estimator's $`\hat d`$ leaves the relation by up to the noise margin, and a linear $`\omega(y, f)`$ cannot be identified from collinear nodes.
+3. **ω run design.**
+   - (a) Sizes are the two excitation amplitudes per lever (`[excitation]`, what the controller moves and the training covers); the reference decision is the nominal point at every node; cap K = 100 cycles after the pulse; "resolved" if $`k_{stop} \le K/2`$.
+   - (b) As (a), with sizes the large excitation amplitude and the box half-width, so that $`\Delta N_1`$ is surely above the floor.
+   - (c) As (a), with the reference decision at 7a's $`u_{ss}(d)`$ per node. Item 6 then waits for C2a and runs 21–23 Dec.
+
+   *Recommendation:* (a). The K/2 rule asks the below-floor stretch to be at least as long as the decay; K is a stated assumption that the rule checks.
+4. **Map's purity target.**
+   - (a) 0.90.
+   - (b) 0.90 + ($`Pu_{30} - Pu_{plant}`$) at the nominal decisions from item 5 (A), read by run ID, so that the map aims at plant purity 0.90 at the nominal point.
+
+   `map.csv` carries both column sets either way; the question is which the rung reads. *Recommendation:* (b). With (a) the baseline rung misses the constraint by the model's bias by construction.
+5. **Monte Carlo evaluation reference (7b, later).**
+   - (B1) The plant's own steady state per mismatch draw, at the January draws' load points.
+   - (B2) The nominal plant only.
+
+   *Recommendation:* (B1), decided now. B2 mixes the mismatch's shift of the optimum into the control loss, and a December diagnostic against the Re resolution would decide nothing.
+6. **Item 2 sizes and thresholds.**
+   - (a) ±5 % and ±10 % of each nominal value; $`s^*`$ = 0.5 (the plain "acts mainly in its own cycle"); $`f^*`$ = 2, all stated assumptions.
+   - (b) Fractions of the decision box for $`t_{ads}`$ and $`P_I`$, percentages for the rest, with $`s^*`$ = 0.8.
+
+   *Recommendation:* (a).
+7. **Item 3 plants, timing and resolution.**
+   - (a) Nominal plus `severe1`; re-planning timing, falling back to τ = 0 by the sizing rule of Sec. 6.3; $`\delta_{res}`$ = max(2 × the standard deviation of paired differences across seeds, the repeat-pair difference), used for K2 too.
+   - (b) Nominal plant only, τ = 0.
+
+   *Recommendation:* (a).
+8. **Item 4 comparator.**
+   - (a) The variation of $`E_T`$ along the same iso-purity curve under Pai, Prasad and Rajendran 2021's pressure-dependent pump efficiency. A short-form spec is drafted now and verified when the user can; until then the outcome is "range reported, no verdict".
+   - (b) A stated relative threshold, chosen now.
+
+   *Recommendation:* (a). It tests the argument actually made (setup-todo, "No energy term").
+
+## 8. Recorded, not asked
+
+- Steady state at a changed feed: the route, deviation entry and tests of Sec. 2.2; D012's impact column revised to cite the diagnostic pair.
+- Point read from `tools/mpc_nominal_point.toml`; the plant is not re-chosen by the PG report; the PG flag goes to X1 question 11 (b).
+- Layout rule of Sec. 2.3: all ω estimators on the interface, with $`R_0`$ replaced by the reference run's own per-cycle Re; held runs on the interface, not Newton.
+- Floor from T*/1e-8 pairs (D016 construction), three runs per node; floor members reuse the T* Newton start and warm-up bitwise and run at 1e-8 from cycle 1 (OM6 checks the state before cycle 1); the C2 bound as the worst-case sum of floors; usability from $`\varphi_N`$ and INV-6.
+- Held settling tested against $`2\varphi_r`$; $`u_n`$ from the floors that enter $`w_{sus}`$, per case $`(2\varphi_r + |w_{sus}|\varphi_N)/|\Delta N_1|`$, maximum over the node's cases (the first of the two options the review offered; a pooled value was the other), derived in `docs/derivations/omega.md`, not the C2 bound.
+- `omega_pulse.jl` takes its Newton start from `mpc_training.jl`'s call (OM7); C1's memory and walltime from one Mac member (floor kind, lowest-flow node) before the manifest is fixed.
+- 6c repeats the 20-run set, with its own floor runs and C1, per compared node and plant.
+- Item 6 off-relation node at load 0.75 from the relation's interpolation (`load_relation`, `src/plant/feed.jl`), the first of the review's options (the other was table load 0.7 or 0.8); end-load pairs slightly outside 0.12–0.15, labelled as the $`\hat d`$ margin.
+- Per-node pooling of both levers by least squares through the origin; lever disagreement reported under C3; 6b by leave-one-node-out; 6c at N = 30 at every node and on `mild1`, `severe1` at the nominal node.
+- ω's derivation in its own file, verified Thu 17, apart from `plant-interface.md` part 2 (MPC session; parent question 22 to the user now).
+- 7a: 9 $`P_I`$ levels, $`\Delta t_{ads}`$ = 0.01 s, tie rule nearest the nominal decision, the highest-Pu point when unreachable, M6 monotonicity check; "S1" in M4 renamed the iso-purity grid optimum.
+- Closed loop's nominal point: the harness's NOMAD steady-state optimum (decision of 2026-12-14); 7a's design cell is its cross-check.
+- Item 5: (A)–(C) at 1, ½, ¼ s; gains by central differences at the small excitation amplitudes; (D) in W19. A sign difference counts only when both gains exceed their resolution (the central/one-sided spread), else "sign unresolved". (B) by `iso_purity_cell.jl` with the decision box as bounds (the first of the review's options; the other was writing the box into retune configs and treating "no bracket" as outcome (ii)).
+- Item 5 (A) starts Thu 17, before the user's 19–23 Dec window, as a scheduling choice: PR 1's config tool reads its run ID for question 4 (b). It goes through its own PR 0, merged with a merge commit, and runs from that commit; if it is late, the 4 (b) target is "pending" and PR 1 does not wait. (B), (C) stay in the window.
+- Item 7b (the plant evaluation reference) runs later, with item 4, because no css-route plant solve goes to the cluster 19–23 Dec.
+- Iso-purity cells bisect both purity targets in one chain (IP7); C2 split into C2a (cells, N = 30 diagnostic pair) and C2b (6c at N = 30), each with its own walltime; array sizes cited from the manifests' projections, not worked out here.
+- Every contradiction follows the setup-todo rule (official result wins), put to the user as yes or no with its cost; no "whatever the result".
+- Item 1: 0.07 bar reused on the frozen-path evidence, 0.02 bar rerun on the Mac; the ⅟₆₄ s rule; F18's band beside atol/3; Ward and Pini beside each row.
+- Item 2: one-cycle effects for $`t_{ads}`$ and $`P_I`$ only; $`P_H`$ molar basis through the override (A) and `FeedInput` (B); D011's anchored measurement deferred.
+- Item 3: rivals are the objective forms only; $`c_1`$ at the official ω; an "inconclusive" outcome; L from item 6; settledness from NOMAD's minimum mesh.
+- Monte Carlo scoring feed: the cycle-mean true feed, with settled plateaus as a check.
+- Memory and walltime rules of Sec. 4; no css-route plant solve on the cluster 19–23 Dec.
+- Three PRs: PR 0 (item 5 (A) level file and configs) Thu 17, PR 1 (run code) Fri 18, PR 2 (reports) Tue 22 as a merge yes or no.
+- Smoke tests in one process at tiny N; fast tier timed in PR 1, nothing cut.
+- Cut order if time runs short: C1, then C2a, then C2b; within C1, the `mild1`/`severe1` members last.
+
+## 9. Dependencies on the MPC session
+
+- Agree before 18 Dec: the clone arrangement (question 1) and the README amendment; launch priority; the `omega.toml` and `map.csv` formats; the order of commits.
+- 7a's M4 needs W30 (PR A) and the harness's statement of which model the NOMAD steady-state optimum uses.
+- Item 5 (D) is W19's nominal subset.
+- Item 3 needs PR A, PR B, W21b's kept run, and phase B's CP1–CP4 and CP6.
+- The January config tool reads `omega.toml` (constant or coefficients) and `map.csv` (with `map_lookup`). The January Monte Carlo design plan does not set ω.
