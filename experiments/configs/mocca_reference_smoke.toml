@@ -1,0 +1,27 @@
+# Smoke version of mocca_reference.toml for the fast tier: one coarse, short breakthrough and
+# a single Anderson cycle of the library process (not converged).
+seed = 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[breakthrough]
+ncells = [10]
+column_length = 1.0
+duration = 10.0
+velocity = 1.0
+composition = { CO2 = 0.15, N2 = 0.85 }
+T_feed = 298.15
+P_feed = 1.0e5
+max_dt = 10.0
+first_dt = 10.0
+[breakthrough.timestep_selector]
+y = 0.01
+Temperature = 10.0
+Pressure = 10.0
+
+[cycle]
+process = "haghpanah_2013_four_stage_vsa"
+method = "anderson"
+max_cycles = 1

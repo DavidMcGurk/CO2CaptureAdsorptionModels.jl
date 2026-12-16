@@ -86,6 +86,8 @@ if TIER in ("fast", "all")
         include("haghpanah2013/plant_convergence_report.jl")
         # The Ward and Pini comparison (WC1-WC3): productivity at the Table 6 rows against ward2022 V1.
         include("haghpanah2013/ward2022_comparison.jl")
+        # The Mocca reference run (plan docs/plans/mocca-reference-run.md, MR1-MR3).
+        include("haghpanah2013/mocca_reference.jl")
         # A2b: restart equivalence and the cycle window (PF7, PF8), the breakthrough in
         # chunks (PF9, which reuses the S1 smoke run), profiling and the cost probe
         # (PF10-PF12).

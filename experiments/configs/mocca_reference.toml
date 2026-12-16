@@ -1,0 +1,32 @@
+# Mocca's own Haghpanah et al. (2013) breakthrough example and library four-step process, as
+# Mocca publishes them, for the overlay figures (experiments/mocca_overlay.jl). A comparison
+# between implementations, not validation.
+# Run: julia --project experiments/mocca_reference.jl experiments/configs/mocca_reference.toml
+seed = 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Mocca 27b7e6d, examples/breakthrough.jl, except ncells: the example's 200, and 100, the grid
+# of this package's kept breakthrough run.
+[breakthrough]
+ncells = [200, 100]
+column_length = 1.0         # m, Mocca.haghpanah_2013_column default
+duration = 5000.0          # s, one adsorption step
+velocity = 1.0             # m/s, interstitial feed velocity
+composition = { CO2 = 0.15, N2 = 0.85 }
+T_feed = 298.15            # K
+P_feed = 1.0e5             # Pa (the example's 1bar)
+max_dt = 5000.0            # s
+first_dt = 5000.0          # s
+# Target change per step of the bed's y (1), Temperature (K) and Pressure (Pa).
+[breakthrough.timestep_selector]
+y = 0.01
+Temperature = 10.0
+Pressure = 10.0
+
+# Mocca 27b7e6d, docs/src/vsa_cycle.md: the library process taken to cyclic steady state with
+# Mocca's defaults (method :newton, max_cycles 500). method and max_cycles, if given, override them.
+[cycle]
+process = "haghpanah_2013_four_stage_vsa"
