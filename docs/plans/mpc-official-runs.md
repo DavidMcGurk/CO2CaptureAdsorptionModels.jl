@@ -1,6 +1,6 @@
 # Remaining official runs for the January 2027 papers
 
-Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; questions 1–4, 6 and 8 decided 2026-12-16 (Sec. 7), questions 5 and 7 open.
+Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; questions 1–6 and 8 decided 2026-12-16 (Sec. 7), question 7 open.
 
 ## 1. Purpose and scope
 
@@ -314,7 +314,7 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
    - (B1) The plant's own steady state per mismatch draw, at the January draws' load points.
    - (B2) The nominal plant only.
 
-   *Recommendation:* (B1), decided now. B2 mixes the mismatch's shift of the optimum into the control loss, and a December diagnostic against the Re resolution would decide nothing.
+   *Recommendation:* (B1), decided now. B2 mixes the mismatch's shift of the optimum into the control loss, and a December diagnostic against the Re resolution would decide nothing. **Decided 2026-12-16: (B1).** The loss of each draw is measured against the optimum of that draw's own (mismatched) plant, as self-optimizing control defines loss against the true optimum.
 6. **Item 2 sizes and thresholds.**
    - (a) ±5 % and ±10 % of each nominal value; $`s^*`$ = 0.5 (the plain "acts mainly in its own cycle"); $`f^*`$ = 2, all stated assumptions.
    - (b) Fractions of the decision box for $`t_{ads}`$ and $`P_I`$, percentages for the rest, with $`s^*`$ = 0.8.
