@@ -1,6 +1,6 @@
 # Remaining official runs for the January 2027 papers
 
-Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day.
+Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; questions 1–4, 6 and 8 decided 2026-12-16 (Sec. 7), questions 5 and 7 open.
 
 ## 1. Purpose and scope
 
@@ -241,7 +241,13 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
 - B. One-cycle effects on the interface for $`t_{ads}`$ and $`P_I`$ only, paired against a reference on identical timing, to item 6's floor and stop rule; `FeedInput` carries the molar basis there.
 - The $`P_H`$/$`P_L`$ swaps and D011's anchored-evacuation measurement are deferred: the helper is not in scope. The paper states that $`P_L`$'s deferral rests on scope and the bound argument.
 
-**Criteria.** C2.1–C2.3 with $`s^*`$ and $`f^*`$ of question 6. On a contradiction the design changes (setup-todo rule): the change, what it costs the launch's data (the MVs it trained on) and the alternatives go to the user as yes or no. Nothing is decided "whatever the result".
+**Criteria** ($`s^*`$ and $`f^*`$ of question 6):
+- C2.1. $`t_{ads}`$ and $`P_I`$ are confirmed as within-cycle MVs if the cycle-1 purity effect has the sustained effect's sign and a cycle-1 share ≥ $`s^*`$ at both sizes and signs, and the effect resolves (two-size ratio within the floor-derived band).
+- C2.2. $`P_L`$ stays a deferred two-cycle decision if its cycle-1 purity effect opposes its sustained effect, or its cycle-2 recovery effect cancels at least half its cycle-1 recovery effect. Otherwise the paper rests the deferral on scope and the bound argument only.
+- C2.3. $`P_H`$ stays fixed if on the molar basis its sustained purity effect per relative change is smaller than $`P_I`$'s by $`f^*`$, and with $`v_{feed}`$ fixed its cycle-2 recovery effect opposes cycle 1. Otherwise the paper rests $`P_H`$ on the multi-bed argument alone.
+- C2.4. D011's impact column gets the run ID and the measured difference, labelled resolved or unresolved against the floor of C.
+
+ On a contradiction the design changes (setup-todo rule): the change, what it costs the launch's data (the MVs it trained on) and the alternatives go to the user as yes or no. Nothing is decided "whatever the result".
 
 **Needed later.** `input_authority_steady.jl`, the one-cycle kind in `omega_pulse.jl`, tests IA1–IA4. IA5 is split: (A) against the override, (B) against `FeedInput`.
 
@@ -287,23 +293,23 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
    - (b) One clone; this plan's arrays wait until the launch and phase A have no task pending.
    - (c) Items 6 and 7a on the Mac.
 
-   *Recommendation:* (a). (b) serialises three sessions' work into 19–23 Dec; (c) costs several Mac days.
+   *Recommendation:* (a). (b) serialises three sessions' work into 19–23 Dec; (c) costs several Mac days. **Decided 2026-12-16: (a).** The README amendment is agreed with the MPC session before 18 Dec (Sec. 9).
 2. **Feed nodes.**
    - (a) From the launch design. 7a uses a rectangular (y, f) grid whose axes are the relation's six table values plus one node beyond each end at `margin_sigmas` × σ (8 × 8 = 64 nodes; bilinear interpolation, clamped outside). Item 6 uses the six on-relation loads plus six off-relation nodes: at loads 0.5, 0.75 and 1.0, the anti-diagonal pair ($`y \mp`$ `margin_sigmas` $`\sigma_y`$, $`f \pm`$ `margin_sigmas` $`\sigma_f`$), which gives 6b a second direction (12 nodes). All nodes are computed by the config tool from the design file: the pairs at the end loads lie slightly outside the 0.12–0.15 range in $`y_{feed}`$, and at load 1.0 one has a flow factor above 1; they are the $`\hat d`$ margin and are labelled so. Load 0.75 is not a table node: its (y, f) is the relation's linear interpolation, `load_relation` in `src/plant/feed.jl` (D020). 6b's node box is the bounding rectangle of the item 6 nodes.
    - (b) On-relation only (6 nodes for each item), with ω and the map as functions of load.
 
-   *Recommendation:* (a). The estimator's $`\hat d`$ leaves the relation by up to the noise margin, and a linear $`\omega(y, f)`$ cannot be identified from collinear nodes.
+   *Recommendation:* (a). The estimator's $`\hat d`$ leaves the relation by up to the noise margin, and a linear $`\omega(y, f)`$ cannot be identified from collinear nodes. **Decided 2026-12-16: (a).**
 3. **ω run design.**
    - (a) Sizes are the two excitation amplitudes per lever (`[excitation]`, what the controller moves and the training covers); the reference decision is the nominal point at every node; cap K = 100 cycles after the pulse; "resolved" if $`k_{stop} \le K/2`$.
    - (b) As (a), with sizes the large excitation amplitude and the box half-width, so that $`\Delta N_1`$ is surely above the floor.
    - (c) As (a), with the reference decision at 7a's $`u_{ss}(d)`$ per node. Item 6 then waits for C2a and runs 21–23 Dec.
 
-   *Recommendation:* (a). The K/2 rule asks the below-floor stretch to be at least as long as the decay; K is a stated assumption that the rule checks.
+   *Recommendation:* (a). The K/2 rule asks the below-floor stretch to be at least as long as the decay; K is a stated assumption that the rule checks. **Decided 2026-12-16: (a).**
 4. **Map's purity target.**
    - (a) 0.90.
    - (b) 0.90 + ($`Pu_{30} - Pu_{plant}`$) at the nominal decisions from item 5 (A), read by run ID, so that the map aims at plant purity 0.90 at the nominal point.
 
-   `map.csv` carries both column sets either way; the question is which the rung reads. *Recommendation:* (b). With (a) the baseline rung misses the constraint by the model's bias by construction.
+   `map.csv` carries both column sets either way; the question is which the rung reads. *Recommendation:* (b). With (a) the baseline rung misses the constraint by the model's bias by construction. **Decided 2026-12-16: (b).**
 5. **Monte Carlo evaluation reference (7b, later).**
    - (B1) The plant's own steady state per mismatch draw, at the January draws' load points.
    - (B2) The nominal plant only.
@@ -313,7 +319,7 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
    - (a) ±5 % and ±10 % of each nominal value; $`s^*`$ = 0.5 (the plain "acts mainly in its own cycle"); $`f^*`$ = 2, all stated assumptions.
    - (b) Fractions of the decision box for $`t_{ads}`$ and $`P_I`$, percentages for the rest, with $`s^*`$ = 0.8.
 
-   *Recommendation:* (a).
+   *Recommendation:* (a). **Decided 2026-12-16: (a), provisionally.** The sizes, $`s^*`$ and $`f^*`$ may be revised until item 2's first run, and not after it: criteria are fixed before the runs they judge.
 7. **Item 3 plants, timing and resolution.**
    - (a) Nominal plus `severe1`; re-planning timing, falling back to τ = 0 by the sizing rule of Sec. 6.3; $`\delta_{res}`$ = max(2 × the standard deviation of paired differences across seeds, the repeat-pair difference), used for K2 too.
    - (b) Nominal plant only, τ = 0.
@@ -323,7 +329,7 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
    - (a) The variation of $`E_T`$ along the same iso-purity curve under Pai, Prasad and Rajendran 2021's pressure-dependent pump efficiency. A short-form spec is drafted now and verified when the user can; until then the outcome is "range reported, no verdict".
    - (b) A stated relative threshold, chosen now.
 
-   *Recommendation:* (a). It tests the argument actually made (setup-todo, "No energy term").
+   *Recommendation:* (a). It tests the argument actually made (setup-todo, "No energy term"). **Decided 2026-12-16: (a).**
 
 ## 8. Recorded, not asked
 
