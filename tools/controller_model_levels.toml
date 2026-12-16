@@ -1,0 +1,22 @@
+# Levels of the controller model against the plant at the MPC nominal point
+# (docs/plans/mpc-official-runs.md, item 5 (A), Sec. 3.5): the N = 30 controller model at
+# the steps of parent question 23, at the plant's frozen settings otherwise. The plant side
+# is the retune's accepted evaluation and the (100, 1/8 s) plant-convergence run.
+# tools/plant_convergence_configs.jl reads the frozen settings from the retune run's config
+# copy and the t_ads factor from its nominal.toml.
+retune_run = "nominal_retune_20261215T124404.925Z_12936ce"
+concurrency = 3   # runs at once on the Mac
+prefix = "cm_newton"
+config_dir = "experiments/configs/controller_model"
+title = "Controller model (N = 30) against the plant at the MPC nominal point (docs/plans/mpc-official-runs.md, item 5 (A))."
+batch_title = "Batch of the controller model (N = 30) at the MPC nominal point"
+
+[[levels]]
+ncells = 30
+max_dt = 1.0
+[[levels]]
+ncells = 30
+max_dt = 0.5
+[[levels]]
+ncells = 30
+max_dt = 0.25
