@@ -1,6 +1,6 @@
 # Remaining official runs for the January 2027 papers
 
-Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; questions 1–6 and 8 decided 2026-12-16 (Sec. 7), question 7 open.
+Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; all eight questions decided 2026-12-16 (Sec. 7).
 
 ## 1. Purpose and scope
 
@@ -324,7 +324,7 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
    - (a) Nominal plus `severe1`; re-planning timing, falling back to τ = 0 by the sizing rule of Sec. 6.3; $`\delta_{res}`$ = max(2 × the standard deviation of paired differences across seeds, the repeat-pair difference), used for K2 too.
    - (b) Nominal plant only, τ = 0.
 
-   *Recommendation:* (a).
+   *Recommendation:* (a). **Decided 2026-12-16: (a).**
 8. **Item 4 comparator.**
    - (a) The variation of $`E_T`$ along the same iso-purity curve under Pai, Prasad and Rajendran 2021's pressure-dependent pump efficiency. A short-form spec is drafted now and verified when the user can; until then the outcome is "range reported, no verdict".
    - (b) A stated relative threshold, chosen now.
