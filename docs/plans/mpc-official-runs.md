@@ -1,6 +1,6 @@
 # Remaining official runs for the January 2027 papers
 
-Status: draft for approval, revised 2026-12-15 after two reviews and a re-review and the user's scope decisions of the same day; all eight questions decided 2026-12-16 (Sec. 7).
+Status: approved by the user on 2026-12-16, with all eight questions of Sec. 7 decided. `docs/derivations/omega.md` (Sec. 3.6) is verified separately. Later changes are recorded in place as dated amendments.
 
 ## 1. Purpose and scope
 
