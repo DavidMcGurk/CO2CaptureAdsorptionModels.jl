@@ -110,13 +110,10 @@ const EB_REPORT_HEADERS = Dict(
 """
     eb_report_sandbox() -> Module
 
-A fresh module with `experiments/x1_report.jl` included.
+The module with `experiments/x1_report.jl` included, shared within this test process
+(`shared_sandbox`).
 """
-function eb_report_sandbox()
-    sandbox = Module(gensym(:x1_report))
-    Base.include(sandbox, joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "x1_report.jl"))
-    return sandbox
-end
+eb_report_sandbox() = shared_sandbox(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "x1_report.jl"))
 
 """
     eb_csv_rows(path::AbstractString) -> NamedTuple

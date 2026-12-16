@@ -30,13 +30,10 @@ const WC_FLAG_FACTOR = 10.0   # the synthetic X1 report's [refinement] flag_fact
 """
     wc_sandbox() -> Module
 
-A fresh module with `experiments/ward2022_comparison.jl` included.
+The module with `experiments/ward2022_comparison.jl` included, shared within this test
+process (`shared_sandbox`).
 """
-function wc_sandbox()
-    sandbox = Module(gensym(:ward2022_comparison))
-    Base.include(sandbox, joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "ward2022_comparison.jl"))
-    return sandbox
-end
+wc_sandbox() = shared_sandbox(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "ward2022_comparison.jl"))
 
 """
     wc_write_csv(path::AbstractString, header::AbstractVector{<:AbstractString}, rows::AbstractVector) -> Nothing

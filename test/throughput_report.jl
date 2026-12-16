@@ -56,13 +56,10 @@ using TOML
 """
     report_sandbox() -> Module
 
-A fresh module with `experiments/throughput_report.jl` included.
+The module with `experiments/throughput_report.jl` included, shared within this test
+process (`shared_sandbox`).
 """
-function report_sandbox()
-    sandbox = Module(gensym(:report))
-    Base.include(sandbox, joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "throughput_report.jl"))
-    return sandbox
-end
+report_sandbox() = shared_sandbox(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "throughput_report.jl"))
 
 @testset "PF16: throughput, busy-window rate, spread, memory-limited concurrency and makespan from synthetic records [A2b W13; closed form]" begin
     sandbox = report_sandbox()
