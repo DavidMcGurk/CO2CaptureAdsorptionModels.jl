@@ -270,8 +270,8 @@ end
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
-    profile, probe, report, css_cycle, x1_report, ward2022 = experiment_script_module.(
-        Ref(root), ("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report", "ward2022_comparison")
+    profile, probe, report, css_cycle, x1_report, ward2022, mocca_reference = experiment_script_module.(
+        Ref(root), ("profile", "css_cost_probe", "throughput_report", "css_cycle", "x1_report", "ward2022_comparison", "mocca_reference")
     )
     # `call` must still reach the shared config module: loading the scripts once rebound it.
     @test sandbox === config_module && isdefined(sandbox, :case_parameters)
@@ -281,6 +281,7 @@ end
     x2c_configs = String[]
     mpc_configs = String[]
     ward2022_configs = String[]
+    mocca_reference_configs = String[]
     css_configs = String[]
     x1_report_configs = String[]
     batch_configs = String[]
@@ -371,6 +372,14 @@ end
             @test call_sandbox(ward2022, :comparison_settings, config, root) isa NamedTuple
             continue
         end
+        # The Mocca reference run runs Mocca's own setup, not a case: checked by its own settings
+        # (docs/plans/mocca-reference-run.md).
+        if startswith(basename(file), "mocca_reference")
+            push!(mocca_reference_configs, relpath(file, root))
+            @test call_sandbox(mocca_reference, :breakthrough_settings, config) isa NamedTuple
+            @test call_sandbox(mocca_reference, :cycle_settings, config) isa NamedTuple
+            continue
+        end
         haskey(config, "case") && @test call(:case_parameters, config) isa Haghpanah2013Parameters
         haskey(config, "departures") && @test call(:config_departures, config) isa AbstractVector
         # Each config is read by one script, known by the tables it holds, and checked by
@@ -431,6 +440,7 @@ end
         "experiments", "configs", ["x2b_exit_velocity.toml", "x2b_exit_velocity_rp_halved.toml", "x2b_exit_velocity_smoke.toml"],
     )
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
+    @test mocca_reference_configs == joinpath.("experiments", "configs", ["mocca_reference.toml", "mocca_reference_smoke.toml"])
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
