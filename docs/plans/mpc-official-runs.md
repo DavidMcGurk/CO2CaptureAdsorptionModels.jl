@@ -362,6 +362,14 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
 ## 9. Dependencies on the MPC session
 
 - Agree before 18 Dec: the clone arrangement (question 1) and the README amendment; launch priority; the `omega.toml` and `map.csv` formats; the order of commits.
+  - **Agreed with the MPC training session on 2026-12-16.**
+    - `~/ccam` stays the MPC training clone, moved only by that session.
+    - New arrays use `~/ccam-<short sha>` at a clean origin/main commit, each with its own one-core precompile job; the build and test rule applies per clone.
+    - Each clone move or precompile is its own yes or no to the user.
+    - Because the depot is shared, a precompile job never runs while another clone's tasks are starting.
+    - The README amendment goes in PR 1, for that session to check. It also documents the sized-manifest step of the MPC plan Sec. 2.13: the report's manifest is copied unchanged into `experiments/configs/cluster/<set stem>_sized.toml`, checked by SHA-256, and committed before submission.
+    - Priority: launch, then C1, C2a, C2b.
+    - Formats: sent with PR 1 on Fri 18.
 - 7a's M4 needs W30 (PR A) and the harness's statement of which model the NOMAD steady-state optimum uses.
 - Item 5 (D) is W19's nominal subset.
 - Item 3 needs PR A, PR B, W21b's kept run, and phase B's CP1–CP4 and CP6.
