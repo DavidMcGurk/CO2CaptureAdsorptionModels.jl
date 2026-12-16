@@ -1,0 +1,27 @@
+# Launch array manifest (Sec. 2.13) written by experiments/mpc_training_report.jl from the pilot runs: launch.csv.
+seed = 20261216
+
+[job]
+memory_bytes = 4073717760
+walltime_s = 6869
+
+[[members]]
+config = "experiments/configs/mpc_training/rehearsal/mpc_train_rehearsal_training_r1.toml"
+replicates = 1
+script = "experiments/mpc_training.jl"
+[[members]]
+config = "experiments/configs/mpc_training/rehearsal/mpc_train_rehearsal_test_r1.toml"
+replicates = 1
+script = "experiments/mpc_training.jl"
+[[members]]
+config = "experiments/configs/mpc_training/rehearsal/mpc_train_rehearsal_training_r2.toml"
+replicates = 1
+script = "experiments/mpc_training.jl"
+[[members]]
+config = "experiments/configs/mpc_training/rehearsal/mpc_train_rehearsal_training_r3.toml"
+replicates = 1
+script = "experiments/mpc_training.jl"
+[[members]]
+config = "experiments/configs/mpc_training/rehearsal/mpc_train_rehearsal_test_r2.toml"
+replicates = 1
+script = "experiments/mpc_training.jl"

@@ -432,7 +432,9 @@ end
     )
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
-    @test array_manifests == [joinpath("experiments", "configs", "cluster", "smoke.toml")]
+    # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
+    # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml.
+    @test array_manifests == joinpath.("experiments", "configs", "cluster", ["mpc_training_rehearsal_sized.toml", "smoke.toml"])
     # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) also runs on x1_report.jl.
     @test x1_report_configs ==
         joinpath.("experiments", "configs", ["plant_convergence_report.toml", "x1_report.toml", "x1_report_smoke.toml"])
