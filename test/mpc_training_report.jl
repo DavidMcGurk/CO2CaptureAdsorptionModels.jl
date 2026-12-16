@@ -883,3 +883,41 @@ end
     status = Dict(r["criterion"] => (r["status"], r["value"]) for r in td15_rows(directory, "criteria.csv"))
     @test status["P4"] == ("fail", "1")
 end
+
+@testset "RH3: a pair whose runs are on the cluster only is evaluated there, and P4 counts it; a pair whose runs share no machine is refused, naming it [plan Sec. 2.12 (P4, clean rehearsal); question 21]" begin
+    runs = td15_pair_runs()
+    root = mktempdir()
+    for name in (:source, :restart)
+        cp(getfield(runs, name), joinpath(root, "run_$(name)_cluster"))
+    end
+    cp(runs.restart, joinpath(root, "run_restart_mac"))
+    config = TOML.parsefile(smoke_session_config(TD15_SMOKE))
+    config["runs"] = [Dict{String, Any}("stem" => String(name), "cluster" => "run_$(name)_cluster") for name in (:source, :restart)]
+    config["pairs"] = [Dict{String, Any}("kind" => "restart", "first" => "source", "second" => "restart")]
+    config_path = joinpath(mktempdir(), "mpc_training_report_cluster_only.toml")
+    open(io -> TOML.print(io, config), config_path, "w")
+    directory = td15_report(config_path, root)
+
+    rows = td15_rows(directory, "pairs.csv")
+    @test [(r["kind"], r["first_machine"], r["second_machine"]) for r in rows] == [("restart", "cluster", "cluster")]
+    @test only(rows)["identical_rows"] == "true"
+    status = Dict(r["criterion"] => (r["status"], r["value"]) for r in td15_rows(directory, "criteria.csv"))
+    @test status["P1"] == ("pass", "0")
+    @test status["P4"] == ("pass", "0")
+
+    # The source on the cluster only, the restart on the Mac only: no machine has both.
+    config["runs"] = [
+        Dict{String, Any}("stem" => "source", "cluster" => "run_source_cluster"),
+        Dict{String, Any}("stem" => "restart", "mac" => "run_restart_mac"),
+    ]
+    open(io -> TOML.print(io, config), config_path, "w")
+    error = try
+        td15_report(config_path, root)
+        nothing
+    catch err
+        err
+    end
+    @test error isa ArgumentError
+    @test occursin("[pairs[1]]", sprint(showerror, error))
+    @test occursin("no machine", sprint(showerror, error))
+end

@@ -484,20 +484,27 @@ end
         @test [(p["execution"]["julia_threads"], p["execution"]["blas_threads"]) for p in probes] == [(1, 1), (4, 1), (1, 10)]
     end
     @test run_lists == [joinpath("experiments", "configs", "x1", "run_list", "x1_runs.toml")]
-    # W12 and W15 of the MPC plan: the generated configs of the pilot and of the launch
-    # (question 20; TD1 checks both against their design files), each set with one batch,
-    # its manifests and one run list; the report configs.
-    @test mpc_report_configs == joinpath.("experiments", "configs", ["mpc_training_report.toml", "mpc_training_report_smoke.toml"])
+    # W12 and W15 of the MPC plan: the generated configs of the pilot, the launch (question
+    # 20) and the rehearsal (Sec. 2.12; TD1, RH2 check each against its design file), each
+    # set with one batch, its manifests and one run list; the report configs, the rehearsal's
+    # writing the rehearsal's job from the pilot runs.
+    @test mpc_report_configs ==
+        joinpath.("experiments", "configs", ["mpc_training_report.toml", "mpc_training_report_rehearsal.toml", "mpc_training_report_smoke.toml"])
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")
-    @test any(startswith(pilot), mpc_generated["configs"]) && any(startswith(launch), mpc_generated["configs"])
-    @test all(name -> startswith(name, pilot) || startswith(name, launch), mpc_generated["configs"])
-    @test mpc_generated["batches"] == [joinpath(launch, "batch", "mpc_training_launch.toml"), joinpath(pilot, "batch", "mpc_training_pilot.toml")]
+    rehearsal = joinpath("experiments", "configs", "mpc_training", "rehearsal")
+    @test all(set -> any(startswith(set), mpc_generated["configs"]), (pilot, launch, rehearsal))
+    @test all(name -> startswith(name, pilot) || startswith(name, launch) || startswith(name, rehearsal), mpc_generated["configs"])
+    @test mpc_generated["batches"] == [
+        joinpath(launch, "batch", "mpc_training_launch.toml"), joinpath(pilot, "batch", "mpc_training_pilot.toml"),
+        joinpath(rehearsal, "batch", "mpc_training_rehearsal.toml"),
+    ]
     # The restarts of P4 have their own manifest, submitted after the first (MPC plan Sec. 2.12);
     # the launch has no restarts.
     @test mpc_generated["manifests"] == [
         joinpath(launch, "cluster", "mpc_training_launch.toml");
-        joinpath.(pilot, "cluster", ["mpc_training_pilot.toml", "mpc_training_pilot_restart.toml"])
+        joinpath.(pilot, "cluster", ["mpc_training_pilot.toml", "mpc_training_pilot_restart.toml"]);
+        joinpath.(rehearsal, "cluster", ["mpc_training_rehearsal.toml", "mpc_training_rehearsal_restart.toml"])
     ]
-    @test mpc_generated["run_lists"] == [joinpath(launch, "run_list.toml"), joinpath(pilot, "run_list.toml")]
+    @test mpc_generated["run_lists"] == [joinpath(launch, "run_list.toml"), joinpath(pilot, "run_list.toml"), joinpath(rehearsal, "run_list.toml")]
 end
