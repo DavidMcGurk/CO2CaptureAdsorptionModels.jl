@@ -1,0 +1,20 @@
+# Batch of the controller model (N = 30) at the MPC nominal point; generated, do not edit.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/controller_model/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 3
+
+    [[phases.members]]
+    config = "experiments/configs/controller_model/cm_newton_n30_dt4.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/controller_model/cm_newton_n30_dt2.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+    [[phases.members]]
+    config = "experiments/configs/controller_model/cm_newton_n30_dt1.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
