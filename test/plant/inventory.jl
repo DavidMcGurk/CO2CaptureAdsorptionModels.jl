@@ -48,11 +48,14 @@ end
 """
     inventory_beta_forms(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> NamedTuple
 
-`(; stream, inventory, bound)`, all in 1, for the cycle the segment records `records`
+`(; stream, inventory, B_k, O, bound)` for the cycle the segment records `records`
 cover from the state `start` to the state `stop`: beta from the stream totals
-(`cycle_outcome`); its inventory form, the CO2 of `stop` minus that of `start` (gas plus
-adsorbed, `bed_inventory`; INV-1, INV-4) over n_fed; and B_k / n_fed, with B_k the
-`balance_bound` at the model's nonlinear tolerance (INV-6).
+(`cycle_outcome`, 1); its inventory form, the CO2 of `stop` minus that of `start` (gas
+plus adsorbed, `bed_inventory`; INV-1, INV-4) over n_fed (1); B_k, the `balance_bound` at
+the model's nonlinear tolerance (INV-6, mol); O, the signed CO2 of the device-step pairs
+the stream totals leave out (feed in bd and evac, less product in press and evac and
+extract in press, ads and bd; mol), so that beta - inventory = (r_CO2 - O) / n_fed by
+INV-5; and the bound (B_k + B_fp + |O|) / n_fed (1), with B_fp = `PLANT_B_FP`.
 """
 function inventory_beta_forms(
         model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
@@ -61,23 +64,31 @@ function inventory_beta_forms(
     first_inventory, last_inventory = bed_inventory(model, start), bed_inventory(model, stop)
     dN_bed = (last_inventory.gas[1] + last_inventory.adsorbed[1]) - (first_inventory.gas[1] + first_inventory.adsorbed[1])
     B_k = balance_bound(records, model.numerics.nonlinear_tolerance)
-    return (; stream = outcome.beta, inventory = dN_bed / outcome.n_fed, bound = B_k / outcome.n_fed)
+    ledger = combine([segment_ledger(model, record) for record in records])
+    co2 = (device::Symbol, step::Symbol) -> ledger_moles(ledger, device, step)[1]
+    O = co2(FEED_DEVICE, :bd) + co2(FEED_DEVICE, :evac) -
+        co2(PRODUCT_DEVICE, :press) - co2(PRODUCT_DEVICE, :evac) -
+        co2(EXTRACT_DEVICE, :press) - co2(EXTRACT_DEVICE, :ads) - co2(EXTRACT_DEVICE, :bd)
+    return (;
+        stream = outcome.beta, inventory = dN_bed / outcome.n_fed, B_k, O,
+        bound = (B_k + PLANT_B_FP + abs(O)) / outcome.n_fed,
+    )
 end
 
 """
     inventory_beta_checks(model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState) -> Nothing
 
 The beta assertions on one cycle (`inventory_beta_forms`): the stream and inventory forms
-differ by r_CO2 / n_fed (INV-5) when no device carries flow outside its own steps, so by
-at most B_k / n_fed (INV-6). B_k alone, as the approved test list states it: the rounding
-term B_fp (1e-12 mol) is left out.
+differ by (r_CO2 - O) / n_fed (INV-5), so by at most (B_k + B_fp + |O|) / n_fed (INV-6):
+a closed device's flow is a primary converged to the nonlinear tolerance, not exactly
+zero, so O is kept. Margin decided by the user on 2026-12-16 (omega derivation, OD-4).
 """
 function inventory_beta_checks(
         model::CycleModel, records::AbstractVector{<:SegmentRecord}, start::PlantState, stop::PlantState,
     )
-    @testset "beta2: beta from stream totals against its inventory form within B_k / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6]" begin
+    @testset "beta2: beta from stream totals against its inventory form within (B_k + B_fp + |O_k|) / n_fed [formal statement, Prediction model; plant-interface derivation, INV-1, INV-4 to INV-6; omega derivation, OD-4]" begin
         forms = inventory_beta_forms(model, records, start, stop)
-        @test forms.bound > 0
+        @test forms.B_k > 0
         @test abs(forms.stream - forms.inventory) <= forms.bound
     end
     return nothing
