@@ -1,0 +1,95 @@
+# Report on the rehearsal's runs (docs/plans/mpc-interface-and-training-data.md, Sec. 2.12
+# "Clean rehearsal"; question 21 (a)): P1-P4 on the six run directories of the rehearsal
+# (cluster array 646371 and restart 646372 at 7fbb2de, copied back into results/), and the
+# launch's projection and job recomputed from the rehearsal's measured costs, whose
+# full-length runs reach the upper t_ads bound, against the job the launch gets.
+# Run: julia --project experiments/mpc_training_report.jl experiments/configs/mpc_training_report_rehearsal_runs.toml
+#
+# The body is experiments/configs/mpc_training_report_rehearsal.toml's with the launch's
+# templates. [[runs]] were filled on 2026-12-16 from the provenance of the run directories
+# (run_label) by a script; the restart pair is training r4 from training r2's cycle 16.
+
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+# Plant rule (X1 decision M10; P6, P9, P10): the V7 atols of the 0.07 bar row.
+reference_file = "test/reference/haghpanah2013.toml"
+purity_entry = "v7-purity-min-pl0.07bar"
+recovery_entry = "v7-recovery-min-pl0.07bar"
+energy_entry = "v7-energy-pl0.07bar"
+# The batch config and manifest whose members are projected and whose concurrency,
+# member timeout, memory and walltime the report sets (Sec. 2.13): the rehearsal's, with
+# the launch design's numbers (RH1; generated from tools/mpc_training_design_rehearsal.toml).
+batch_template = "experiments/configs/mpc_training/launch/batch/mpc_training_launch.toml"
+manifest_template = "experiments/configs/mpc_training/launch/cluster/mpc_training_launch.toml"
+# The Mac batch the pilot ran: its concurrency is the one the pilot's costs were measured at.
+pilot_batch = "experiments/configs/mpc_training/pilot/batch/mpc_training_pilot.toml"
+
+# The numbers of the criteria of Sec. 2.12 (draft, question 19) and the rule of Sec. 2.13.
+[criteria]
+plant_rule_divisor = 3.0       # one third of each atol (M10)
+machines_divisor = 30.0        # P10: one tenth of the plant rule
+b_fp_mol = 1.0e-12             # P2: INV-6 with B_fp = 1e-12 mol
+memory_fraction = 0.75         # P7; Mac concurrency and job memory (Sec. 2.13)
+max_concurrency = 10           # Sec. 2.13: at most ten processes on the Mac
+qos_walltime_s = 259200.0      # 72 h, QOS 1cpu72h (Sec. 11, 2026-12-10)
+qos_fraction = 0.5             # P8: the longest run at most half of it
+mac_total_limit_s = 86400.0    # P8: the Mac total at most 24 h
+# PROVISIONAL: the "stated multiple" of Sec. 2.13 for the member timeout and walltime.
+timeout_factor = 2.0
+# Plan Sec. 2.12: "the concurrency slowdown is between the report's 1.25 ... and the scratch 1.8"; the upper value.
+concurrency_slowdown = 1.8
+
+# P11, reported only: a 5 × 5 grid over the decision bounds; lags in cycles.
+[coverage]
+bins = 5
+lags = [1, 2, 5]
+[[runs]]
+stem = "mpc_train_rehearsal_test_r1"
+cluster = "mpc_training_20261216T135510.785Z_7fbb2de"
+[[runs]]
+stem = "mpc_train_rehearsal_test_r2"
+cluster = "mpc_training_20261216T135453.446Z_7fbb2de"
+[[runs]]
+stem = "mpc_train_rehearsal_training_r1"
+cluster = "mpc_training_20261216T135503.643Z_7fbb2de"
+[[runs]]
+stem = "mpc_train_rehearsal_training_r2"
+cluster = "mpc_training_20261216T135446.785Z_7fbb2de"
+[[runs]]
+stem = "mpc_train_rehearsal_training_r3"
+cluster = "mpc_training_20261216T135447.625Z_7fbb2de"
+[[runs]]
+stem = "mpc_train_rehearsal_training_r4"
+cluster = "mpc_training_20261216T140656.994Z_7fbb2de"
+
+# P4: the restart (tools/mpc_training_design_rehearsal.toml, nominal_restart).
+[[pairs]]
+kind = "restart"
+first = "mpc_train_rehearsal_training_r2"
+second = "mpc_train_rehearsal_training_r4"
+
+# The planning table of Sec. 2.12 (question 18): runs and cycles of the launch sets.
+# PROVISIONAL warm-up as in tools/mpc_training_design.toml.
+[[projection]]
+name = "nominal"
+runs = 50
+cycles_after_warmup = 250
+warmup_cycles = 5
+
+[[projection]]
+name = "mild"
+runs = 44
+cycles_after_warmup = 250
+warmup_cycles = 5
+
+[[projection]]
+name = "severe"
+runs = 44
+cycles_after_warmup = 250
+warmup_cycles = 5

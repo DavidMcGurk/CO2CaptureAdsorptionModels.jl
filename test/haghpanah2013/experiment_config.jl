@@ -490,8 +490,13 @@ end
     # 20) and the rehearsal (Sec. 2.12; TD1, RH2 check each against its design file), each
     # set with one batch, its manifests and one run list; the report configs, the rehearsal's
     # writing the rehearsal's job from the pilot runs.
-    @test mpc_report_configs ==
-        joinpath.("experiments", "configs", ["mpc_training_report.toml", "mpc_training_report_rehearsal.toml", "mpc_training_report_smoke.toml"])
+    @test mpc_report_configs == joinpath.(
+        "experiments", "configs",
+        [
+            "mpc_training_report.toml", "mpc_training_report_rehearsal.toml", "mpc_training_report_rehearsal_runs.toml",
+            "mpc_training_report_smoke.toml",
+        ],
+    )
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")
     rehearsal = joinpath("experiments", "configs", "mpc_training", "rehearsal")
