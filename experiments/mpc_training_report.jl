@@ -178,8 +178,8 @@ pilot ran, whose largest phase concurrency is `pilot_concurrency`; paths relativ
 `concurrency_slowdown`, at least 1), `coverage` (`bins`, `lags`),
 `runs` (per stem its run directories by machine, names relative to the results `root`,
 each refused if it does not exist), `pairs` (`kind` one of layout, hold, restart; `first`
-and `second` stems with Mac directories) and `projection` (`name`, `runs`,
-`cycles_after_warmup`, `warmup_cycles`). Unknown entries are refused everywhere.
+and `second` stems of `runs` with run directories on at least one machine in common) and
+`projection` (`name`, `runs`, `cycles_after_warmup`, `warmup_cycles`). Unknown entries are refused everywhere.
 """
 function report_settings(config::AbstractDict, root::AbstractString, repository::AbstractString)
     check_known_entries(config, TOP_ENTRIES; table_name = "config")
@@ -242,15 +242,18 @@ function report_settings(config::AbstractDict, root::AbstractString, repository:
         (; stem = String(stem), directories)
     end
     allunique(run.stem for run in runs) || throw(ArgumentError("[[runs]] lists a stem twice"))
-    with_mac = Set(run.stem for run in runs if haskey(run.directories, "mac"))
+    machines_of = Dict(run.stem => Set(keys(run.directories)) for run in runs)
     pairs = map(enumerate(get(config, "pairs", []))) do (k, pair)
         check_known_entries(pair, PAIR_ENTRIES; table_name = "pairs[$k]")
         kind = get(pair, "kind", nothing)
         kind in PAIR_KINDS || throw(ArgumentError("[pairs[$k]] kind must be one of $(join(PAIR_KINDS, ", ")), got $(repr(kind))"))
         for side in ("first", "second")
-            get(pair, side, nothing) in with_mac ||
-                throw(ArgumentError("[pairs[$k]] $side = $(repr(get(pair, side, nothing))) is not a stem of [[runs]] with a mac directory"))
+            haskey(machines_of, get(pair, side, nothing)) ||
+                throw(ArgumentError("[pairs[$k]] $side = $(repr(get(pair, side, nothing))) is not a stem of [[runs]]"))
         end
+        isempty(intersect(machines_of[pair["first"]], machines_of[pair["second"]])) && throw(
+            ArgumentError("[pairs[$k]] $(repr(pair["first"])) and $(repr(pair["second"])) have run directories on no machine in common"),
+        )
         (; kind = String(kind), first = String(pair["first"]), second = String(pair["second"]))
     end
     projection = map(enumerate(get(config, "projection", []))) do (k, set)
@@ -656,7 +659,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     find = (stem::AbstractString, machine::AbstractString) -> only((stem, m, s) for (st, m, _, s) in summaries if st == stem && m == machine)
 
     # Each configured pair on every machine with a run of both its stems (P4 on each machine,
-    # plan Sec. 2.3); the settings require the Mac.
+    # plan Sec. 2.3); the settings require at least one.
     on_machine = (stem::AbstractString, machine::AbstractString) -> any(r -> r.stem == stem && haskey(r.directories, machine), settings.runs)
     pair_results = Tuple{String, NamedTuple}[]
     for pair in settings.pairs, machine in MACHINES
