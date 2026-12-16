@@ -1,50 +1,14 @@
-# Tests NR1-NR7 of docs/plans/mpc-nominal-retune.md (Sec. 5): experiments/nominal_retune.jl,
+# Tests NR1-NR5 and NR7 of docs/plans/mpc-nominal-retune.md (Sec. 5): experiments/nominal_retune.jl,
 # the official retune of the MPC nominal point. NR1-NR5 check the grid bisection and the
-# config checks without Mocca; NR6 runs the script on a small grid with a target set from
-# its own end-point solves; NR7 checks the config against the MPC design file. Everything
-# is written under mktempdir().
+# config checks without Mocca; NR7 checks the config against the MPC design file. NR6, the
+# script's smoke run, solves to cyclic steady state several times and is in the validation
+# tier (test/validation/nominal_retune.jl). Everything is written under mktempdir().
 using CO2CaptureAdsorptionModels
 using TOML: TOML
 
 @isdefined(call_sandbox) || include("../sandbox.jl")
-# smoke_repository_files (NR6) comes from smoke.jl, which runtests.jl includes first.
-@isdefined(smoke_repository_files) || include("smoke.jl")
+@isdefined(nr_session_copy) || include("nominal_retune_helpers.jl")
 
-const NR_REPOSITORY = pkgdir(CO2CaptureAdsorptionModels)
-const NR_CONFIG = joinpath(NR_REPOSITORY, "experiments", "configs", "nominal_retune.toml")
-const NR_SMOKE = joinpath(NR_REPOSITORY, "experiments", "configs", "nominal_retune_smoke.toml")
-
-"""
-    nr_sandbox() -> Module
-
-A fresh module with experiments/nominal_retune.jl included.
-"""
-function nr_sandbox()
-    sandbox = Module(gensym(:nominal_retune))
-    Base.include(sandbox, joinpath(NR_REPOSITORY, "experiments", "nominal_retune.jl"))
-    return sandbox
-end
-
-"""
-    nr_session_copy(config::AbstractDict; changes::Tuple = ()) -> String
-
-The config `config` with `[execution] julia_threads` set to this session's thread count
-and the `"table.entry" => value` `changes` applied, written under `mktempdir()`; return
-its path.
-"""
-function nr_session_copy(config::AbstractDict; changes::Tuple = ())
-    copy = deepcopy(config)
-    copy["execution"]["julia_threads"] = Threads.nthreads()
-    for (key, value) in changes
-        table, entry = split(key, '.')
-        copy[table][entry] = value
-    end
-    path = joinpath(mktempdir(), "nominal_retune.toml")
-    open(io -> TOML.print(io, copy), path, "w")
-    return path
-end
-
-const NR_SANDBOX = nr_sandbox()
 nr_bisection(args::Any...) = call_sandbox(NR_SANDBOX, :grid_bisection, args...)
 
 @testset "NR1: grid bisection returns the smallest grid point with f >= target, within 2 + ceil(log2 n) evaluations [nominal retune plan Sec. 3, 5]" begin
@@ -154,66 +118,6 @@ end
     end
     @test error isa ArgumentError && occursin("operating.t_ads", error.msg)
     @test isempty(readdir(root))
-end
-
-@testset "NR6: the script on the smoke grid, with a target set from its own end-point solves (plumbing check) [nominal retune plan Sec. 5; experiments rule]" begin
-    smoke = TOML.parsefile(NR_SMOKE)
-    root = mktempdir()
-    retune = smoke["retune"]
-    # The target: midway between the purities the smoke model gives at the two ends, from
-    # the script's own evaluation in a probe run under the temporary root.
-    probe_path = nr_session_copy(smoke)
-    settings = call_sandbox(NR_SANDBOX, :retune_settings, smoke)
-    p_row = call_sandbox(NR_SANDBOX, :case_parameters, smoke)
-    ends = withenv("RESULTS_ROOT" => mktempdir()) do
-        probe = CO2CaptureAdsorptionModels.start_run("nominal_retune_probe", probe_path)
-        [
-            call_sandbox(NR_SANDBOX, :evaluate_t_ads, probe, settings, p_row, Pair[], t, k).purity
-                for (k, t) in enumerate((retune["t_ads_low"], retune["t_ads_high"]))
-        ]
-    end
-    @test ends[1] < ends[2]
-    target = (ends[1] + ends[2]) / 2
-    path = nr_session_copy(smoke; changes = ("retune.target_purity" => target,))
-    before = smoke_repository_files(NR_REPOSITORY)
-    directory = withenv(() -> call_sandbox(NR_SANDBOX, :main, path), "RESULTS_ROOT" => root)
-    after = smoke_repository_files(NR_REPOSITORY)
-    @test startswith(directory, root)
-    @test isfile(joinpath(directory, "provenance.toml"))
-    @test haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time")
-    nominal = TOML.parsefile(joinpath(directory, "nominal.toml"))
-    for key in (
-            "t_ads_s", "t_ads_factor", "target_purity", "dt_resolution_s", "evaluation", "purity", "recovery",
-            "E_T_J_per_kg", "productivity_mol_m3_s", "productivity_basis", "purity_step", "monotone", "departures",
-        )
-        @test haskey(nominal, key)
-    end
-    @test nominal["purity"] >= target
-    @test nominal["productivity_basis"] == "M5 (a)"
-    Δ, t_low = retune["dt_resolution"], retune["t_ads_low"]
-    @test isapprox((nominal["t_ads_s"] - t_low) / Δ, round((nominal["t_ads_s"] - t_low) / Δ); atol = 1.0e-9)
-    row_t_ads = table6_operating(smoke["case"]["P_L"]).t_ads
-    @test nominal["t_ads_factor"] ≈ nominal["t_ads_s"] / row_t_ads rtol = 1.0e-12
-    departure = only(nominal["departures"])
-    @test departure["factor"] ≈ nominal["t_ads_factor"] rtol = 1.0e-12
-    k = nominal["evaluation"]
-    for file in ("performance.csv", "step_end_profiles.csv", "css.csv", "timing.csv", "bed_end_flows.csv")
-        @test isfile(joinpath(directory, "iter$(k)_$file"))
-    end
-    @test first(readlines(joinpath(directory, "iter$(k)_performance.csv"))) ==
-        join(["cycle"; sandbox_global(NR_SANDBOX, :PERFORMANCE_HEADER)], ',')
-    @test first(readlines(joinpath(directory, "iter$(k)_css.csv"))) == join(sandbox_global(NR_SANDBOX, :CSS_HEADER), ',')
-    iterates = readlines(joinpath(directory, "iterates.csv"))
-    @test first(iterates) == join(sandbox_global(NR_SANDBOX, :ITERATES_HEADER), ',')
-    @test length(iterates) - 1 <= 2 + ceil(Int, log2(round(Int, (retune["t_ads_high"] - t_low) / Δ)))
-    # Nothing was written in the repository.
-    @test before == after
-
-    # A target outside the end purities: refused after the two end solves, with no nominal.toml.
-    refused_root = mktempdir()
-    refused = nr_session_copy(smoke; changes = ("retune.target_purity" => (maximum(ends) + 1) / 2,))
-    @test_throws ArgumentError withenv(() -> call_sandbox(NR_SANDBOX, :main, refused), "RESULTS_ROOT" => refused_root)
-    @test !any(f -> f == "nominal.toml", reduce(vcat, (files for (_, _, files) in walkdir(refused_root)); init = String[]))
 end
 
 @testset "NR7: the retune config's numerics and [css] equal the MPC design file's [nominal retune plan Sec. 2]" begin

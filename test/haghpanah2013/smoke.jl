@@ -19,6 +19,7 @@ using TOML
 
 isdefined(@__MODULE__, :haghpanah2013_fixtures) || include("fixtures.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
+@isdefined(smoke_repository_files) || include("smoke_helpers.jl")
 
 # The smoke configs as committed set [execution] julia_threads = 1 and blas_threads = 1,
 # and the scripts refuse a config whose julia_threads differs from Threads.nthreads()
@@ -64,28 +65,6 @@ end
 if !@isdefined(SMOKE_RUNS)
     # Run directory of each smoke run of this tier, keyed by script name.
     const SMOKE_RUNS = Dict{String, String}()
-end
-
-"""
-    smoke_repository_files(root::AbstractString) -> Dict{String, Tuple{Float64, Int64}}
-
-The modification time and size of every file under the repository `root`, keyed by its
-path relative to `root`, leaving out git's own directory and the editor's state.
-"""
-function smoke_repository_files(root::AbstractString)
-    # .git, .claude/.cache and .DS_Store change outside the code under test.
-    skipped = (joinpath(root, ".git"), joinpath(root, ".claude", ".cache"))
-    files = Dict{String, Tuple{Float64, Int64}}()
-    for (path, _, names) in walkdir(root)
-        any(dir -> path == dir || startswith(path, joinpath(dir, "")), skipped) && continue
-        for name in names
-            name == ".DS_Store" && continue
-            file = joinpath(path, name)
-            info = stat(file)
-            files[relpath(file, root)] = (info.mtime, Int64(info.size))
-        end
-    end
-    return files
 end
 
 """
