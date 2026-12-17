@@ -171,6 +171,8 @@ the cell sum of the inventory I_i whose balance dI_i/dt = N_i(0) − N_i(L) is d
 
 Positions are given in metres, so one measurement set applies to both grids; a position outside the range of the coarser grid's cell centres is refused, not extrapolated. Signals are instantaneous values at ministep ends. The driver records them at a sampling interval that is a multiple of the step grid, so every sample time is a report-step end; the generator's test asserts this (TD2). For a state without device primaries (a mapped state, a sigma point before propagation) the flow signals are flagged unavailable and outlet compositions are taken from the end cell.
 
+**Superseded (2026-12-17, derivation part 2, question 3 (a)).** The signal definitions and availability are those of `docs/derivations/plant-interface-part2.md`, Sec. 4 (MEAS-1 to MEAS-5), as the launch's training data records them: a temperature position is refused outside the cell centres of the grid measured, and pressure positions anywhere in $`[0, L]`$ are accepted (PI25). The closed-loop config reader (W27) refuses temperature positions outside the controller grid's centres.
+
 ### 2.8 Plant-to-controller state mapping (A3)
 
 **Weights.** Cell j of the fine grid contributes to coarse cell c in proportion to their overlap, computed in integers so that it is exact. 100 and 30 are not nested: three coarse cells cover ten fine ones, so the weight matrix is ten identical 3 × 10 blocks; as fractions of a fine cell the entries are 1, 2/3 and 1/3 (fine cells 4 and 7 of each block are split), and as weights of a coarse-cell average they are 3/10, 2/10 and 1/10.
