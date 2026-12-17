@@ -8,8 +8,8 @@ using CO2CaptureAdsorptionModels
 using Mocca: Mocca
 
 @isdefined(haghpanah2013_fixtures) || include("../haghpanah2013/fixtures.jl")
-@isdefined(fixture_balance_bound) || include("../haghpanah2013/fixtures_invariants.jl")
-@isdefined(restart_changes_first_ministep) || include("../haghpanah2013/restart.jl")
+@isdefined(fixture_balance_bound) || include("../haghpanah2013/fixtures_invariants_helpers.jl")
+@isdefined(restart_changes_first_ministep) || include("../haghpanah2013/restart_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 if !@isdefined(PLANT_NUMERICS)

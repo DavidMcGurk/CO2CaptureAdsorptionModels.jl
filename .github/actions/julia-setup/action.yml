@@ -1,0 +1,43 @@
+name: Julia setup
+description: The Julia of Manifest.toml, the shared package cache, and the instantiated and precompiled workspace, for the test jobs of tests.yml.
+
+runs:
+  using: composite
+  steps:
+    # The Julia version the committed Manifest.toml was resolved with.
+    - name: Read Julia version from Manifest.toml
+      id: julia-version
+      shell: bash
+      run: |
+        version=$(sed -n 's/^julia_version = "\(.*\)"$/\1/p' Manifest.toml)
+        test -n "$version" || { echo "::error file=Manifest.toml::no julia_version line"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+      with:
+        version: ${{ steps.julia-version.outputs.version }}
+
+    # The runner's CPU, so that a cold precompile can be traced to it.
+    - name: Julia and CPU
+      shell: bash
+      run: julia -e 'using InteractiveUtils; versioninfo()'
+
+    # The cache name carries a tag for JULIA_CPU_TARGET: images compiled for another
+    # target fail to load under this one ("Precompiled image ... not available with
+    # flags"), so a cache from another target must never be restored. Change the tag
+    # whenever JULIA_CPU_TARGET changes.
+    # Every test job shares one cache: the same commit gives the same Manifest.toml and
+    # JULIA_CPU_TARGET, so their depots are interchangeable. The name keeps `job=julia`,
+    # the id of the single test job that first saved under it, and include-matrix: false
+    # keeps the matrix out of the key. All jobs of a run try to save under the same key;
+    # all but the first get a reserve error, which the action logs as "Cache already
+    # exists, skipping save" (julia-actions/cache v3.5.0, src/post.ts).
+    - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+      with:
+        cache-name: julia-cache;workflow=${{ github.workflow }};job=julia;cpu-target=release-1.13
+        include-matrix: false
+
+    # strict: a package that fails to precompile fails this step, not only the tests.
+    - name: Instantiate and precompile the workspace
+      shell: bash
+      run: julia --project -e 'using Pkg; Pkg.instantiate(; workspace=true); Pkg.precompile(; workspace=true, strict=true)'

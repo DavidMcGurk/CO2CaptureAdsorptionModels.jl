@@ -20,21 +20,17 @@ permissions:
   actions: write # julia-actions/cache deletes the caches it supersedes
 
 jobs:
-  # One job per test tier, in parallel, so each tier reports its own check as soon as it
-  # finishes: a failing fast tier shows without waiting for validation. fail-fast is off,
-  # so validation still runs, and reports, when the fast tier fails.
-  julia:
-    name: Julia ${{ matrix.tier }} tier
+  # The fast tier runs one job per group of test/groups.jl, in parallel, each in its own
+  # process as the Stop hook runs them; test/groups_check.jl checks that the matrix lists
+  # every group. fail-fast is off, so every group reports.
+  fast-group:
+    name: Julia fast tier, group ${{ matrix.group }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - tier: fast
-            test_args: "String[]"
-          - tier: validation
-            test_args: '["validation"]'
+        group: [core, haghpanah2013, experiments]
     env:
       # Hosted runners have different CPUs (AMD and Intel). Package images are compiled
       # for the "native" CPU unless this is set, so a cache saved on one CPU is rejected
@@ -47,45 +43,43 @@ jobs:
         with:
           persist-credentials: false
 
-      # The Julia version the committed Manifest.toml was resolved with.
-      - name: Read Julia version from Manifest.toml
-        id: julia-version
+      - uses: ./.github/actions/julia-setup
+
+      # The group name comes from the matrix above, not from any event input.
+      - name: Tests (fast tier, group ${{ matrix.group }})
+        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ["group=${{ matrix.group }}"])'
+
+  # The check "Julia fast tier" that the main branch's ruleset requires: it passes only if
+  # every group of the fast tier passed.
+  fast-tier:
+    name: Julia fast tier
+    runs-on: ubuntu-latest
+    needs: fast-group
+    if: always()
+    steps:
+      - name: Every group of the fast tier passed
+        env:
+          RESULT: ${{ needs.fast-group.result }}
         run: |
-          version=$(sed -n 's/^julia_version = "\(.*\)"$/\1/p' Manifest.toml)
-          test -n "$version" || { echo "::error file=Manifest.toml::no julia_version line"; exit 1; }
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "fast-tier groups: $RESULT"
+          test "$RESULT" = success
 
-      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+  validation:
+    name: Julia validation tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      # As in fast-group.
+      JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          version: ${{ steps.julia-version.outputs.version }}
+          persist-credentials: false
 
-      # The runner's CPU, so that a cold precompile can be traced to it.
-      - name: Julia and CPU
-        run: julia -e 'using InteractiveUtils; versioninfo()'
+      - uses: ./.github/actions/julia-setup
 
-      # The cache name carries a tag for JULIA_CPU_TARGET: images compiled for another
-      # target fail to load under this one ("Precompiled image ... not available with
-      # flags"), so a cache from another target must never be restored. Change the tag
-      # whenever JULIA_CPU_TARGET changes.
-      # Both tiers share one cache: the same commit gives the same Manifest.toml and
-      # JULIA_CPU_TARGET, so their depots are interchangeable. include-matrix: false keeps
-      # the tier out of the key; the job id stays `julia`, so the name is the one the
-      # earlier single job saved under. Both jobs of a run try to save under the same
-      # key; the second gets a reserve error, which the action logs as "Cache already
-      # exists, skipping save" (julia-actions/cache v3.5.0, src/post.ts).
-      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
-        with:
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu-target=release-1.13
-          include-matrix: false
-
-      # strict: a package that fails to precompile fails this step, not only the tests.
-      - name: Instantiate and precompile the workspace
-        id: instantiate
-        run: julia --project -e 'using Pkg; Pkg.instantiate(; workspace=true); Pkg.precompile(; workspace=true, strict=true)'
-
-      # test_args is a Julia literal from the matrix above, not from any event input.
-      - name: Tests (${{ matrix.tier }} tier)
-        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ${{ matrix.test_args }})'
+      - name: Tests (validation tier)
+        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ["validation"])'
 
   stop-hook:
     name: Stop-hook scenario tests

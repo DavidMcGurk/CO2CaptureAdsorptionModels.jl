@@ -33,7 +33,7 @@ using Test
 using TOML
 
 # smoke_run, smoke_repository_files and smoke_session_config (smoke.jl).
-@isdefined(smoke_run) || include("smoke.jl")
+@isdefined(smoke_run) || include("smoke_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 const CCAM = CO2CaptureAdsorptionModels

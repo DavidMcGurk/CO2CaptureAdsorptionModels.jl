@@ -15,7 +15,7 @@ using LinearAlgebra: BLAS
 using TOML
 
 @isdefined(call_sandbox) || include("../sandbox.jl")
-@isdefined(TEST_GIT_ENV) || include("../runs.jl")
+@isdefined(TEST_GIT_ENV) || include("../runs_helpers.jl")
 
 """
     config_sandbox() -> Module

@@ -20,7 +20,7 @@ using Mocca: Mocca
 using TOML
 
 @isdefined(haghpanah2013_fixtures) || include("fixtures.jl")
-@isdefined(smoke_run) || include("smoke.jl")
+@isdefined(smoke_run) || include("smoke_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 const MINISTEP_FIELDS = (

@@ -18,8 +18,10 @@ using Mocca: Mocca
 using TOML
 
 @isdefined(haghpanah2013_fixtures) || include("fixtures.jl")
-@isdefined(expected_chunk_ranges) || include("smoke.jl")
-@isdefined(primary_differences) || include("restart.jl")
+# PF9 reads the smoke runs that smoke.jl's test sets keep in SMOKE_RUNS: run on its own,
+# this file needs smoke.jl included first (test/groups.jl, FAST_GROUP_ORDER).
+@isdefined(expected_chunk_ranges) || include("smoke_helpers.jl")
+@isdefined(primary_differences) || include("restart_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 """

@@ -5,7 +5,8 @@ Applies to everything under `test/`. Loaded in every session, because these rule
 ## Tiers
 - **Fast** (default): `Pkg.test()`. Unit tests, analytical limits, invariants on small problems, smoke runs of experiments, quality checks. The whole tier stays under about three minutes. This is what the Stop hook runs.
 - **Validation**: `Pkg.test(; test_args=["validation"])`. Reproduction of published results, cycles to cyclic steady state, grid and time-step refinement. Lives in `test/validation/`. Run it only when asked, or on CI or the cluster.
-- `test/runtests.jl` dispatches on `ARGS`: no argument runs the fast tier, `"validation"` runs validation, `"all"` runs both.
+- `test/runtests.jl` dispatches on `ARGS`: no argument runs the fast tier in one process, `"group=<name>"` runs one group of it (`test/groups.jl`), `"validation"` runs validation, `"all"` runs both. The Stop hook and CI run the fast tier one group per process.
+- Every fast-tier test file is in exactly one group of `test/groups.jl`. A file that other test files include holds no test sets; shared helpers go in a `*_helpers.jl` file. `test/groups_check.jl` enforces both.
 
 ## Where expected values come from
 Strongest first. The output of the code under test is never its own expected value.

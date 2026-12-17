@@ -17,7 +17,7 @@ using CO2CaptureAdsorptionModels
 using Dates
 using TOML
 
-@isdefined(test_repository) || include("runs.jl")
+@isdefined(test_repository) || include("runs_helpers.jl")
 @isdefined(call_sandbox) || include("sandbox.jl")
 
 """
