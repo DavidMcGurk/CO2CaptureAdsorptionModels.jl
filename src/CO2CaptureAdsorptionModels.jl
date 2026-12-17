@@ -31,6 +31,7 @@ include("haghpanah2013/front_time.jl")
 include("refinement.jl")
 include("plant/state.jl")
 include("plant/stages.jl")
+include("plant/node_feed.jl")
 include("plant/model.jl")
 # ledger.jl after model.jl: segment_ledger has a method on CycleModel; model.jl uses
 # SegmentRecord only inside function bodies.

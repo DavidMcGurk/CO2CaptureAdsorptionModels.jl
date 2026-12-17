@@ -1,0 +1,43 @@
+# Input of tools/iso_purity_configs.jl (docs/plans/mpc-official-runs.md, Secs. 2.1, 2.2,
+# 2.4, 3.5 (B), (C), 3.7, 4): the iso-purity cells of item 7a (array C2a) with the N = 30
+# diagnostic pair of Sec. 2.2, and the Mac configs of item 5 (B), (C) with the plant's
+# diagnostic pair. The point, feed axes, decision box and excitation amplitudes are read
+# from the launch design and the files it names; the model from the retune config. Times
+# in s, fractions dimensionless.
+#
+#     julia --project tools/iso_purity_configs.jl snapshot tools/iso_purity_design.toml results
+#     julia --project tools/iso_purity_configs.jl configs tools/iso_purity_design.toml experiments/configs/iso_purity
+design = "tools/mpc_training_design_launch.toml"
+retune_config = "experiments/configs/nominal_retune.toml"
+inputs = "tools/iso_purity_inputs.toml"
+config_dir = "experiments/configs/iso_purity"
+
+# The controller model (Sec. 2.1; parent question 23 (a), provisional): N = 30; the first
+# step is the controller's (7a, (C), the N = 30 pair), all three are item 5 (B)'s.
+[controller]
+ncells = 30
+max_dt = [1.0, 0.5, 0.25]   # s
+
+# Sec. 3.7 and question 2 (a): 9 P_I levels across the decision box, Δt_ads = 0.01 s, the
+# first purity target 0.90; the second is question 4 (b)'s, from the snapshot.
+[cell]
+dt_resolution = 0.01   # s
+P_I_levels = 9
+target_purity = 0.90   # 1
+
+# Kept runs read by the snapshot (Secs. 3.5 (A), 4): item 5 (A)'s N = 30 at 1 s and plant
+# (100, 1/8 s) runs for question 4 (b); the N = 30 solve timings; the cluster/Mac ratios
+# and P7's memory fraction.
+[runs]
+controller_run = "css_cycle_20261216T153413.116Z_c0acde2"
+plant_run = "css_cycle_20261215T153222.330Z_33efce4"
+timing_run = "css_cycle_20261210T183138.939Z_b98f7a2"
+report_run = "mpc_training_report_20261214T162539.532Z_ce3abf5"
+
+# Sec. 4: the stated operational safety factor on the projected walltime (not a result criterion).
+[cluster]
+safety_factor = 2.0
+
+# Item 5 (B), (C) and the plant pair on the Mac: runs at once.
+[batch]
+concurrency = 3

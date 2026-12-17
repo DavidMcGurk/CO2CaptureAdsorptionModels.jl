@@ -267,6 +267,12 @@ end
     # throughput report below.
     mpc_report = Module(gensym(:mpc_training_report))
     Base.include(mpc_report, joinpath(root, "experiments", "mpc_training_report.jl"))
+    # The iso-purity cell configs (official-runs plan Sec. 2.4; a [cell] table) by their
+    # script's cell_settings.
+    iso_purity = shared_sandbox(joinpath(root, "experiments", "iso_purity_cell.jl"))
+    # The item 6 run configs (official-runs plan Sec. 3.6; an [omega] table) by their
+    # script's omega_settings.
+    omega = shared_sandbox(joinpath(root, "experiments", "omega_pulse.jl"))
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -288,6 +294,9 @@ end
     array_manifests = String[]
     run_lists = String[]
     mpc_report_configs = String[]
+    iso_purity_configs = String[]
+    omega_configs = String[]
+    omega_data = String[]
     mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
@@ -315,6 +324,13 @@ end
                 @test mpc_loaded && call_sandbox(mpc, :mpc_training_settings, config) isa NamedTuple
                 push!(mpc_generated["configs"], name)
             end
+            continue
+        end
+        # The item 6 tool's node table and sizing record (tools/omega_configs.jl; their
+        # content is tested by OM8): data the tool writes beside its configs, not run configs.
+        if occursin(joinpath("configs", "omega", ""), file) && basename(file) in ("nodes.toml", "projection.toml")
+            @test !isempty(config)
+            push!(omega_data, relpath(file, root))
             continue
         end
         if startswith(basename(file), "mpc_training_report")
@@ -346,6 +362,18 @@ end
         end
         @test CO2CaptureAdsorptionModels.config_seed(config) isa Int
         @test call(:execution_settings, config) isa NamedTuple
+        if haskey(config, "omega")
+            push!(omega_configs, relpath(file, root))
+            @test call_sandbox(omega, :omega_settings, config) isa NamedTuple
+            continue
+        end
+        if haskey(config, "cell")
+            push!(iso_purity_configs, relpath(file, root))
+            @test call_sandbox(iso_purity, :cell_settings, config) isa NamedTuple
+            @test call(:case_parameters, config) isa Haghpanah2013Parameters
+            @test call(:config_departures, config) isa AbstractVector
+            continue
+        end
         if startswith(basename(file), "x2d_productivity_basis")
             push!(x2d_configs, relpath(file, root))
             @test call_sandbox(x2d, :x2d_settings, config, root) isa NamedTuple
@@ -445,10 +473,20 @@ end
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
     # mpc_training_report_rehearsal_runs.toml (decision of 2026-12-16).
-    @test array_manifests == joinpath.(
-        "experiments", "configs", "cluster",
-        ["mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"],
-    )
+    @test array_manifests == [
+        joinpath.("experiments", "configs", "cluster", ["mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
+        joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
+        joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml"])
+    ]
+    # Item 6: the smoke config, the 280 run configs of C1 and the 240 of C2b, and the tool's data.
+    @test joinpath("experiments", "configs", "omega_pulse_smoke.toml") in omega_configs
+    @test count(file -> occursin(joinpath("omega", "c1", ""), file), omega_configs) == 280
+    @test count(file -> occursin(joinpath("omega", "c2b", ""), file), omega_configs) == 240
+    @test omega_data == joinpath.("experiments", "configs", "omega", ["nodes.toml", "projection.toml"])
+    # The iso-purity cells: the smoke config, the 7a cells of C2a and item 5 (B)'s.
+    @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
+    @test count(file -> occursin(joinpath("iso_purity", "c2a", "cell_"), file), iso_purity_configs) == 576
+    @test count(file -> occursin(joinpath("iso_purity", "item5", "cell_"), file), iso_purity_configs) == 3
     # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) also runs on x1_report.jl.
     @test x1_report_configs ==
         joinpath.("experiments", "configs", ["plant_convergence_report.toml", "x1_report.toml", "x1_report_smoke.toml"])

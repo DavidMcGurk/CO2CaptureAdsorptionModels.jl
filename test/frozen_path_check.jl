@@ -306,7 +306,10 @@ end
 
     @testset "the committed smoke configs of the four scripts are found in this tree" begin
         root = pkgdir(CO2CaptureAdsorptionModels)
-        files = ["experiments/configs/$name" for name in readdir(joinpath(root, "experiments", "configs"))]
+        files = [
+            ["experiments/configs/$name" for name in readdir(joinpath(root, "experiments", "configs"))];
+            ["experiments/$name" for name in readdir(joinpath(root, "experiments")) if endswith(name, ".jl")]
+        ]
         found = reduce(vcat, [call_sandbox(tool, :smoke_configs, files, script) for script in sandbox_global(tool, :SCRIPTS)])
         @test issubset(
             ["breakthrough_chunked_smoke.toml", "breakthrough_smoke.toml", "css_cycle_smoke.toml", "cycle_smoke.toml"],
@@ -315,6 +318,16 @@ end
         # No smoke config of another script is taken for one of the four.
         @test all(name -> any(script -> startswith(name, script * "_"), sandbox_global(tool, :SCRIPTS)), basename.(found))
         @test !("css_cost_probe_smoke.toml" in basename.(found))
+        # A smoke config of a script whose name extends another's goes to the longer one
+        # (experiments/mpc_training_report.jl's config is not mpc_training.jl's).
+        @test !("mpc_training_report_smoke.toml" in basename.(found))
+        synthetic = [
+            "experiments/mpc_training.jl", "experiments/mpc_training_report.jl", "experiments/configs/mpc_training_smoke.toml",
+            "experiments/configs/mpc_training_mismatch_smoke.toml", "experiments/configs/mpc_training_report_smoke.toml",
+        ]
+        @test call_sandbox(tool, :smoke_configs, synthetic, "mpc_training") ==
+            ["experiments/configs/mpc_training_mismatch_smoke.toml", "experiments/configs/mpc_training_smoke.toml"]
+        @test call_sandbox(tool, :smoke_configs, synthetic, "mpc_training_report") == ["experiments/configs/mpc_training_report_smoke.toml"]
     end
 
     @testset "parameter record of a config: parameters after departures and the provenance record [PI38 (c)]" begin

@@ -222,11 +222,18 @@ end
 
 The smoke configs of experiment `script` (a stem such as `"cycle"`) among the repository
 paths `files`: `experiments/configs/<script>_smoke.toml` and
-`experiments/configs/<script>_<words>_smoke.toml`, sorted.
+`experiments/configs/<script>_<words>_smoke.toml`, sorted. A config whose name also
+starts with that of a longer script among `files` (`experiments/<script>_<words>.jl`,
+such as `mpc_training_report` for `mpc_training`) is that script's, not this one's.
 """
 function smoke_configs(files::AbstractVector{<:AbstractString}, script::AbstractString)
     pattern = Regex("^experiments/configs/\\Q$script\\E(_[A-Za-z0-9]+)*_smoke\\.toml\$")
-    return sort!(String[file for file in files if occursin(pattern, file)])
+    longer = [
+        chopsuffix(chopprefix(file, "experiments/"), ".jl") for file in files
+            if occursin(Regex("^experiments/\\Q$(script)_\\E[A-Za-z0-9_]+\\.jl\$"), file)
+    ]
+    owned = (file::AbstractString) -> !any(other -> startswith(basename(file), other * "_"), longer)
+    return sort!(String[file for file in files if occursin(pattern, file) && owned(file)])
 end
 
 """

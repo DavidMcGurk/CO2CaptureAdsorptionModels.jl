@@ -1,0 +1,37 @@
+# Written by tools/iso_purity_configs.jl snapshot from tools/iso_purity_design.toml and the runs it names; do not edit.
+# Inputs of the iso-purity configs read from results/ (docs/plans/mpc-official-runs.md, Secs. 3.5 (A), 4).
+[bias]
+controller_css_sha256 = "c9dd0cd800d2f49cb6f402e369c0c326577c1ef8726d49a96bba5ed04d4ae5cf"
+controller_frozen = false
+controller_performance_sha256 = "87a9a026a6ca48c1a2b9a8027e9ed19a7eef4e8844800a3034806a2fa72906e6"
+controller_run = "css_cycle_20261216T153413.116Z_c0acde2"
+plant_css_sha256 = "7bed82269315b8280b83e473231440b4500726485acd79735c24b1ab179b0739"
+plant_frozen = false
+plant_performance_sha256 = "4b8ed60f504f093dc667d1c8a9afb609cb95949491273ab60e512264498fe750"
+plant_run = "css_cycle_20261215T153222.330Z_33efce4"
+purity_controller = 0.8998743347932859
+purity_plant = 0.9000055443267001
+second_target_purity = 0.8998687904665859
+status = "read"
+target_purity = 0.9
+
+[ratio]
+config_sha256 = "b0f1bff484e600413e3421d01a12f54936e3a9a1544570d922d1fb55f11938f7"
+maxrss_ratio = 1.0416696959359324
+memory_fraction = 0.75
+run = "mpc_training_report_20261214T162539.532Z_ce3abf5"
+runs_csv_sha256 = "35f23111d25c902bb198142225dddd7b8beec51a87ba1c6888e9f977a7c906c3"
+time_ratio = 2.8585981939591316
+time_ratio_quantity = "cycle_wall_mean_s"
+time_ratio_stem = "mpc_train_pilot_training_r9"
+
+[timing]
+basis_cycle_s = 100.0
+compile_s = 46.053430793000004
+config_sha256 = "b201aad5a696e77f0659a067e39ed01a8273621c5418f19217e15a1121bafbb1"
+load_build_s = 20.389321088790894
+load_timing_sha256 = "65f37f792e97fc6b7960550293e117d0802e27483afdff5398e98109b92fb46b"
+maxrss_bytes = 2018623488
+run = "css_cycle_20261210T183138.939Z_b98f7a2"
+solve_s = 24.354184079999982
+timing_csv_sha256 = "fb0f42692f7d57e8a20e7abf0bfbf6b920c394bb34806d7bea33a6f3a43ee784"

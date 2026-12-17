@@ -333,7 +333,7 @@ const PERFORMANCE_HEADER = [
 ]
 
 """
-    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer) -> Vector{Float64}
+    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer; feed::Union{Nothing, FeedInput} = nothing) -> Vector{Float64}
 
 The performance of one simulated cycle `result` of `process`, with `ncells` cells, in
 the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed and all
@@ -343,31 +343,34 @@ CO2 leaving over the cycle and their balance error (%, D001); purity and recover
 energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007, D008, D009):
 valve steps use the face flow F/c_up and the ramp pressure of Eqs. (57)-(59);
 adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of Eq. (36)
-from the first cell's pressure.
+from the first cell's pressure. With a node `feed` (a process of `cycle_process(p, feed;
+…)`, plan Sec. 2.2), v_feed there is `feed.v_feed` (m s⁻¹); without one, that of `p`.
 """
 function cycle_performance(
-        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer;
+        feed::Union{Nothing, FeedInput} = nothing,
     )
     c, o, e = p.column, p.operating, p.energy
     w = step_windows(o)
-    feed = device_record(result, process, FEED_DEVICE)
+    fed = device_record(result, process, FEED_DEVICE)
     product = device_record(result, process, PRODUCT_DEVICE)
     extract = device_record(result, process, EXTRACT_DEVICE)
-    press = restrict(feed, w.press...)
-    ads = restrict(feed, w.ads...)
+    press = restrict(fed, w.press...)
+    ads = restrict(fed, w.ads...)
     bd = restrict(product, w.bd...)
     evac = restrict(extract, w.evac...)
 
     n_press, n_ads, n_evac = component_moles(press), component_moles(ads), component_moles(evac)
-    n_CO2_in = component_moles(feed)[1]
+    n_CO2_in = component_moles(fed)[1]
     n_CO2_out = component_moles(product)[1] + component_moles(extract)[1]
 
-    # The steps of `ads` (n_ads) are the ones E_ads integrates over: feed.t holds every
+    # The steps of `ads` (n_ads) are the ones E_ads integrates over: fed.t holds every
     # step's distinct end time, so each step of `ads` is found by its end time.
-    k_ads = searchsortedfirst.(Ref(feed.t), ads.t)
+    k_ads = searchsortedfirst.(Ref(fed.t), ads.t)
     P_1 = [result.states[k][BED][:Pressure][1] for k in k_ads]
-    P_ads = inlet_face_pressure.(P_1, o.v_feed, ncells, Ref(c))
-    Q_ads = fill(c.ε * CCAM.A(c) * o.v_feed, length(k_ads))
+    v_ads = feed === nothing ? o.v_feed : feed.v_feed
+    P_ads = inlet_face_pressure.(P_1, v_ads, ncells, Ref(c))
+    Q_ads = fill(c.ε * CCAM.A(c) * v_ads, length(k_ads))
 
     energies = (
         E_press(face_flow(press), press.P_in, press.Δt, e),
@@ -412,7 +415,7 @@ const BED_END_PAIRS = [
 ]
 
 """
-    bed_end_series(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, step::Symbol, device::Symbol) -> NamedTuple
+    bed_end_series(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, step::Symbol, device::Symbol; feed::Union{Nothing, FeedInput} = nothing) -> NamedTuple
 
 The face values at the bed end of `device` over the accepted steps of `step` (a key of
 `step_windows`) in one simulated cycle `result` of `process`, built from `p`, the paper's
@@ -435,12 +438,15 @@ and Mocca's side by side (X1 plan Sec. 2.8; D008):
   Mocca's gas constant as its record carries it (D005);
 - `valve` (false only for the adsorption feed) and `feed_end` (the feed device).
 
-An `ArgumentError` names the step, the device and the value (m s⁻¹) if the paper's face
-velocity at the feed end is negative at any step (X1 plan M28).
-Ref: [haghpanah2013, Eqs. (14), (34)–(36), (42); SI Table 1; SI Table 2; U1 (b); A2]; D008
+With a node `feed` (plan Sec. 2.2), the adsorption feed's velocity is `feed.v_feed`
+(m s⁻¹, v̄ = `feed.v_feed`/v_0) and the Danckwerts rows take its composition; v_0, Pe and
+D_L stay those of `p` (D023). An `ArgumentError` names the step, the device and the value
+(m s⁻¹) if the paper's face velocity at the feed end is negative at any step (X1 plan M28).
+Ref: [haghpanah2013, Eqs. (14), (34)–(36), (42); SI Table 1; SI Table 2; U1 (b); A2]; D008; D023
 """
 function bed_end_series(
-        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, step::Symbol, device::Symbol,
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, step::Symbol, device::Symbol;
+        feed::Union{Nothing, FeedInput} = nothing,
     )
     c, o = p.column, p.operating
     whole = device_record(result, process, device)
@@ -464,7 +470,7 @@ function bed_end_series(
         outward = face_velocity_valve.(P_end, P, ncells, Ref(c))
         v = feed_end ? -outward : outward
     else
-        v = fill(face_velocity_feed(p), length(rec.F))
+        v = fill(feed === nothing ? face_velocity_feed(p) : feed.v_feed, length(rec.F))
         P = inlet_face_pressure.(P_end, v, ncells, Ref(c))
     end
     if feed_end
@@ -475,7 +481,7 @@ function bed_end_series(
             ),
         )
         vbar = v ./ CCAM.v_0(p)
-        y_feed = (o.y_feed, CCAM.y_N2_feed(o))
+        y_feed = feed === nothing ? (o.y_feed, CCAM.y_N2_feed(o)) : (feed.y_feed, 1 - feed.y_feed)
         y = stack(danckwerts_face_y.(y_end[i, :], y_feed[i], vbar, CCAM.Pe(p), 1 / ncells) for i in 1:2; dims = 1)
         T = inlet_face_temperature.(T_end, P, vbar, ncells, Ref(p))
     else
@@ -548,20 +554,22 @@ const BED_END_FLOWS_HEADER = [
 ]
 
 """
-    bed_end_flows(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters) -> Vector{AbstractVector}
+    bed_end_flows(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters; feed::Union{Nothing, FeedInput} = nothing) -> Vector{AbstractVector}
 
 The columns of `BED_END_FLOWS_HEADER` for one simulated cycle `result` of `process`,
 built from `p`, one row per (step, device) of `BED_END_PAIRS` (X1 plan W5; D008, D009).
 Mocca's amounts are the sums `cycle_performance` writes. Purity and recovery with the
 backflow at the end cell's composition use the evacuation's `outlet_moles` and Mocca's
-CO2 fed (Eqs. (60), (61)).
+CO2 fed (Eqs. (60), (61)). A node `feed` is passed to `bed_end_series`.
 Ref: [haghpanah2013, Eqs. (60)–(64)]; D007, D008, D009
 """
-function bed_end_flows(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters)
+function bed_end_flows(
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters; feed::Union{Nothing, FeedInput} = nothing,
+    )
     columns = AbstractVector[String[], String[], (Float64[] for _ in 3:length(BED_END_FLOWS_HEADER))...]
     fed, evac_end = Float64[], (0.0, 0.0)
     for (step, device) in BED_END_PAIRS
-        series = bed_end_series(result, process, p, step, device)
+        series = bed_end_series(result, process, p, step, device; feed)
         mocca = component_moles(series.rec)
         variants = (
             bed_end_amounts(series, p; a = false, b = false, c = false, d = false, e = false),
@@ -588,12 +596,16 @@ function bed_end_flows(result::SimulationSteps, process::Mocca.Process, p::Haghp
 end
 
 """
-    bed_end_rows(cycle::Integer, result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters) -> String
+    bed_end_rows(cycle::Integer, result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters; feed::Union{Nothing, FeedInput} = nothing) -> String
 
 The lines of `bed_end_flows.csv` (`"cycle"` then `BED_END_FLOWS_HEADER`) for one simulated
-cycle `result` of `process`, built from `p`, written as cycle `cycle`.
+cycle `result` of `process`, built from `p`, written as cycle `cycle`, with a node `feed`
+as in `bed_end_flows`.
 """
-function bed_end_rows(cycle::Integer, result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters)
-    columns = bed_end_flows(result, process, p)
+function bed_end_rows(
+        cycle::Integer, result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters;
+        feed::Union{Nothing, FeedInput} = nothing,
+    )
+    columns = bed_end_flows(result, process, p; feed)
     return csv_rows(AbstractVector[fill(cycle, length(BED_END_PAIRS)), columns...])
 end

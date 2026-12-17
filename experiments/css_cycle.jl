@@ -13,6 +13,9 @@ const SCRIPT_START = time()
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "haghpanah2013.jl"))
 # The Newton route itself (`newton_route`), shared with experiments/mpc_training.jl.
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "newton_route.jl"))
+# The optional feed node (`config_feed_node`), for the diagnostic pair of
+# docs/plans/mpc-official-runs.md, Sec. 2.2.
+Base.include(@__MODULE__, joinpath(@__DIR__, "common", "feed_node.jl"))
 const LOADED = time()
 
 """
@@ -54,12 +57,31 @@ function css_cycle_settings(config::AbstractDict)
 end
 
 """
+    css_cycle_feed(config::AbstractDict, p::Haghpanah2013Parameters, departures::AbstractVector) -> Union{Nothing, FeedInput}
+
+The feed node of the config's optional `[feed_node]` (`config_feed_node`, on `p` after
+the config's `departures`), or `nothing` without that table, the design feed. With the
+table, a departure of `operating.v_feed` or `operating.y_feed` is refused, naming it,
+since the node sets both (docs/plans/mpc-official-runs.md, Sec. 2.2).
+"""
+function css_cycle_feed(config::AbstractDict, p::Haghpanah2013Parameters, departures::AbstractVector)
+    haskey(config, "feed_node") || return nothing
+    for field in (:v_feed, :y_feed)
+        any(change -> first(change) == (:operating, field), departures) &&
+            throw(ArgumentError("[departures] operating.$field would change the design feed under the [feed_node] table; remove it"))
+    end
+    return config_feed_node(config, p)
+end
+
+"""
     main(config_path::AbstractString) -> String
 
 Run the Newton route (`newton_route`) of the cycle set by the config at `config_path`
 (`seed`; `[case]`; `[numerics]` and `[css]`, checked by `css_cycle_settings`;
 `[execution]` `julia_threads`, `blas_threads`; `[departures]`; optionally
-`[convergence_log]`, `convergence_log_settings`) in a new run directory and return it.
+`[convergence_log]`, `convergence_log_settings`, and `[feed_node]`, `css_cycle_feed`,
+which builds the cycle at that node, `cycle_process(p, feed; …)`, and passes it to the
+Newton route) in a new run directory and return it.
 `load_timing.toml` holds the times at which the script started, had loaded
 its packages and had built the process.
 
@@ -75,16 +97,19 @@ function main(config_path::AbstractString)
     log_settings = convergence_log_settings(config)
     kept = kept_run_directory(log_settings)
     (; ncells, max_dt, first_dt, keep_step_pattern) = settings
-    p, departures = apply_departures(case_parameters(config), config_departures(config))
+    changes = config_departures(config)
+    p, departures = apply_departures(case_parameters(config), changes)
+    feed = css_cycle_feed(config, p, changes)
     apply_execution(config)
-    process = cycle_process(p; ncells, max_dt, first_dt, keep_step_pattern)
+    process = feed === nothing ? cycle_process(p; ncells, max_dt, first_dt, keep_step_pattern) :
+        cycle_process(p, feed; ncells, max_dt, first_dt, keep_step_pattern)
     built = time()
 
     # The model is deterministic: the seed is recorded in the provenance and nothing draws from it.
     run = start_run("css_cycle", config_path; departures)
     write_load_timing(run, SCRIPT_START, LOADED, built)
     log = log_settings === nothing ? nothing : start_convergence_log(run, log_settings, "cycle")
-    newton_route(run, process, p, settings; log)
+    newton_route(run, process, p, settings; log, feed)
     log === nothing || finish_convergence_log(run, log)
     write_identity(run, kept, CSS_RESULT_FILES)
     finish_run(run)

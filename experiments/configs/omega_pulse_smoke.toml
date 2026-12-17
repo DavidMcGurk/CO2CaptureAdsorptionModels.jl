@@ -1,0 +1,95 @@
+# Smoke configuration of experiments/omega_pulse.jl (tests OM5-OM7, OM9 of
+# docs/plans/mpc-official-runs.md, Sec. 3.6): a pulse on t_ads at a feed node off the design
+# feed, three cycles at N = 10 from the Newton steady state at the node, the first one a
+# warm-up cycle (K = 2). The grid, [decision_bounds], [timing], [recording] and
+# [measurements] are those of experiments/configs/mpc_training_smoke.toml around the base
+# case of Table 4 (t_ads = 15 s, P_I = 0.2 bar); the node, the pulse and the Newton settings
+# are smoke inputs chosen to run in seconds, not design values. Not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+max_dt = 1.0                # s
+first_dt = 0.05             # s; 0.05 × max_dt (X1 plan, question 2)
+min_dt = 0.015625           # s; 2^-6, the plant tests' shortest first or last step
+nonlinear_tolerance = 1e-6  # T*, Mocca's default (Mocca 27b7e6d, src/operation/simulator.jl:4)
+simulator = "fresh"         # MPC plan Sec. 2.3, question 3: a fresh simulator per call for the plant
+
+[run]
+cycles = 3
+warmup_cycles = 1
+states_cycles_per_file = 2  # so that the smoke run writes a full and a last, shorter state file
+
+[initial]
+route = "newton"
+
+# The Newton start (D010) at Mocca's defaults as experiments/configs/css_cycle_smoke.toml,
+# with one confirmation cycle per set and the plant's T*: a smoke input.
+[css]
+method = "newton"
+tol = 1e-9                  # cycle change (Mocca.cycle_change), 1
+handover = 3                # plain cycles before Newton's method
+krylov = "auto"
+coarse_cells = 40           # more than N = 10: no coarse grid
+max_cycles = 500
+warm_start = false
+confirm_cycles = 1
+confirm_nonlinear_tolerance = 1e-6
+fallback_max_cycles = 3
+nonlinear_tolerance = 1e-6
+keep_step_pattern = false
+
+# Bounds on the decision (s, Pa).
+[decision_bounds]
+t_ads_min = 10.0
+t_ads_max = 20.0
+P_I_min = 15000.0
+P_I_max = 30000.0
+
+# The re-planning timing, whose decision points are recording points (MPC plan Sec. 2.4),
+# s; on the step grid of max_dt = 1 s.
+[timing]
+start = 2.0
+coarse = 4.0
+fine = 2.0
+window = 3.0
+t_solve = 2.0
+min_gap = 0.015625
+
+[recording]
+adsorption_times = [7.0]    # s
+
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]   # m
+P_positions = [0.0, 1.0]                    # m
+wall = true
+sampling_interval = 2.0                     # s; 1 s is not on the step grid of max_dt = 1 s
+
+# The node, held for ever (smoke inputs inside the launch's feed range, D020).
+[feed]
+kind = "constant"
+
+[feed_node]
+y_feed = 0.13
+flow_factor = 0.8
+
+[excitation]
+policy = "nominal"
+
+# A pulse of +2 s on t_ads in cycle 1 (k = 1), the cycles at T*.
+[omega]
+kind = "pulse"
+lever = "t_ads"
+delta = 2.0                 # s
+nonlinear_tolerance = 1e-6
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]
