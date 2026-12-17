@@ -1,6 +1,6 @@
 #!/bin/bash
 # Scenario tests for fast-checks.sh, with a stand-in for julia. They run in temporary
-# directories and take about a minute. Run them after any change to the hook:
+# directories and take about a minute and a half. Run them after any change to the hook:
 #
 #   bash .claude/hooks/test-fast-checks.sh [hook script] [shell that runs the hook]
 
@@ -13,16 +13,25 @@ mkdir -p "$CTL"
 pass=0
 fail=0
 
+# A fast-tier group named in the arguments (test_args = ["group=<name>"]) has its own
+# mode file, mode-<name>, if there is one, and its own pid files.
 cat >"$FAKE" <<'EOF'
 #!/bin/bash
-echo x >>"$FAKE_CTL/calls"
-case "$(cat "$FAKE_CTL/mode")" in
-  pass) echo "Testing Pkg tests passed"; exit 0 ;;
-  fail) cat "$FAKE_CTL/output"; exit 1 ;;
+group=$(printf '%s\n' "$*" | sed -n 's/.*group=\([A-Za-z0-9_]*\).*/\1/p')
+echo "x ${group:-whole}" >>"$FAKE_CTL/calls"
+echo "${OPENBLAS_NUM_THREADS:-unset}" >"$FAKE_CTL/blas-${group:-whole}"
+mode=$(cat "$FAKE_CTL/mode-$group" 2>/dev/null || cat "$FAKE_CTL/mode")
+case "$mode" in
+  pass) sleep "${FAKE_GROUP_SLEEP:-0}"; echo "Testing Pkg tests passed${group:+ (group $group)}"; exit 0 ;;
+  fail)
+    cat "$FAKE_CTL/output"
+    if [ -n "$group" ]; then echo "group $group failed"; fi
+    exit 1
+    ;;
   hang)
     sleep "${FAKE_HANG:-300}" &
-    echo $! >"$FAKE_CTL/child-pid"
-    echo $$ >"$FAKE_CTL/parent-pid"
+    echo $! >"$FAKE_CTL/child-pid${group:+-$group}"
+    echo $$ >"$FAKE_CTL/parent-pid${group:+-$group}"
     echo "Precompiling..."
     wait
     ;;
@@ -39,6 +48,7 @@ new_project() {
   printf 'pdf-bytes' >"$P/docs/papers/Estupiñan Perez et al. - 2019 – paper.pdf"
   printf 'out' >"$P/results/run_old/output.csv"
   : >"$CTL/calls"
+  rm -f "$CTL"/mode-* "$CTL"/blas-* "$CTL"/*-pid-*
   echo pass >"$CTL/mode"
   sleep 1.1
 }
@@ -50,9 +60,14 @@ skeleton() {
   echo 'f(x) = x' >"$P/src/X.jl"
 }
 
+# test/groups.jl with three fast-tier groups, as the hook reads it.
+groups_file() {
+  printf 'const FAST_GROUPS = [\n    "core" => [\n        "a.jl",\n    ],\n    "plant" => [\n        "b.jl",\n    ],\n    "exp" => [\n        "c.jl",\n    ],\n]\n' >"$P/test/groups.jl"
+}
+
 hook() {
   ( cd / && env -i PATH="/usr/bin:/bin" HOME="$WORK/home" CLAUDE_PROJECT_DIR="$P" FAKE_CTL="$CTL" FAKE_HANG="${FAKE_HANG:-300}" \
-      FAST_CHECKS_JULIA="${JULIA-$FAKE}" ${EXTRA_ENV:-} \
+      FAKE_GROUP_SLEEP="${FAKE_GROUP_SLEEP:-0}" FAST_CHECKS_JULIA="${JULIA-$FAKE}" ${EXTRA_ENV:-} \
       "$SH" "$P/.claude/hooks/fast-checks.sh" "$1" </dev/null >"$WORK/out" 2>"$WORK/err" )
   rc=$?
 }
@@ -243,6 +258,71 @@ sleep 1.5
 rc=-; : >"$WORK/out"; : >"$WORK/err"
 check "O julia stopped when the hook is interrupted" gone "$CTL/parent-pid"
 check "O child stopped too" gone "$CTL/child-pid"
+
+# P: the fast tier in groups (test/groups.jl), one process each
+new_project P1; skeleton; groups_file
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"
+hook gate
+check "P1 rc 0" rc_is 0; check "P1 silent" silent; check "P1 one call per group" calls_are 3
+check "P1 each group called by name" bash -c "sort '$CTL/calls' | tr '\n' ' ' | grep -qx 'x core x exp x plant '"
+check "P1 one BLAS thread per group" bash -c "cat '$CTL'/blas-core '$CTL'/blas-plant '$CTL'/blas-exp | tr '\n' ' ' | grep -qx '1 1 1 '"
+check "P1 log holds every group in order" bash -c "grep '^=== fast-tier group' '$P/.claude/.cache/fast-checks.log' | tr '\n' ' ' | grep -qx '=== fast-tier group core === fast-tier group plant === fast-tier group exp '"
+check "P1 log holds each group's output" grep -qF "Testing Pkg tests passed (group plant)" "$P/.claude/.cache/fast-checks.log"
+hook gate; check "P1 cached rc 0" rc_is 0; check "P1 cached, no new call" calls_are 3
+
+new_project P2; skeleton; groups_file
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"
+echo fail >"$CTL/mode-plant"; printf 'Test Failed at test/b.jl:3\n   Evaluated: 3 == 1\n' >"$CTL/output"
+hook gate
+check "P2 rc 2" rc_is 2
+check "P2 names the failing group" err_has "for the failing groups: plant"
+check "P2 shows the failing group's output" err_has "Evaluated: 3 == 1"
+check "P2 shows only the failing group" err_lacks "tests passed (group core)"
+check "P2 log path named" err_has ".claude/.cache/fast-checks.log"
+check "P2 stdout not empty" out_nonempty
+check "P2 every group ran" calls_are 3
+
+new_project P3; skeleton; groups_file
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"
+start=$(date +%s); FAKE_GROUP_SLEEP=3 hook gate; elapsed=$(($(date +%s) - start))
+check "P3 three groups at once (took ${elapsed}s)" test "$elapsed" -le 7
+check "P3 rc 0" rc_is 0
+echo 'f(x) = 3x' >"$P/src/X.jl"
+start=$(date +%s); FAKE_GROUP_SLEEP=3 EXTRA_ENV="FAST_CHECKS_CONCURRENCY=1" hook gate; elapsed=$(($(date +%s) - start))
+check "P3 one at a time with concurrency 1 (took ${elapsed}s)" test "$elapsed" -ge 9
+check "P3 rc 0 at concurrency 1" rc_is 0
+echo 'f(x) = 4x' >"$P/src/X.jl"
+start=$(date +%s); FAKE_GROUP_SLEEP=3 EXTRA_ENV="FAST_CHECKS_CONCURRENCY=x" hook gate; elapsed=$(($(date +%s) - start))
+check "P3 invalid concurrency falls back to 3 (took ${elapsed}s)" test "$elapsed" -le 7
+
+new_project P4; skeleton; groups_file
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"
+echo hang >"$CTL/mode"
+start=$(date +%s); EXTRA_ENV="FAST_CHECKS_TIMEOUT=3" hook gate; elapsed=$(($(date +%s) - start))
+check "P4 rc 2" rc_is 2
+check "P4 text" err_has "did not finish within 3 s"
+check "P4 names the groups still running" err_has "groups still running (core plant exp)"
+check "P4 stopped within 10 s (took ${elapsed}s)" test "$elapsed" -le 10
+sleep 0.5
+for g in core plant exp; do
+  check "P4 $g julia process gone" gone "$CTL/parent-pid-$g"
+  check "P4 $g child process gone" gone "$CTL/child-pid-$g"
+done
+
+new_project P5; skeleton; groups_file
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"; echo hang >"$CTL/mode"
+( cd / && env -i PATH="/usr/bin:/bin" HOME="$WORK/home" CLAUDE_PROJECT_DIR="$P" FAKE_CTL="$CTL" FAKE_HANG="${FAKE_HANG:-300}" FAST_CHECKS_JULIA="$FAKE" \
+    "$SH" "$P/.claude/hooks/fast-checks.sh" gate </dev/null >/dev/null 2>&1 ) &
+hookjob=$!
+sleep 2.5
+pkill -TERM -f "$P/.claude/hooks/fast-checks.sh gate"
+wait "$hookjob" 2>/dev/null
+sleep 1.5
+rc=-; : >"$WORK/out"; : >"$WORK/err"
+for g in core plant exp; do
+  check "P5 $g stopped when the hook is interrupted" gone "$CTL/parent-pid-$g"
+  check "P5 $g child stopped too" gone "$CTL/child-pid-$g"
+done
 
 echo "shell: $("$SH" --version | head -1)"
 echo "passed: $pass  failed: $fail"

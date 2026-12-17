@@ -8,7 +8,7 @@ Approved 2026-12-16, in three PRs. The fast tier took 1210 s on CI and 918 s loc
 |---|---|---|
 | A (#81) | NR6 to the validation tier (a Newton solve to cyclic steady state; `.claude/rules/tests.md`, Tiers), its duplicate probe removed (5 solves instead of 7); the report-script sandboxes included once per process (`shared_sandbox`). | Merged 2026-12-16. |
 | B | Helpers moved out of test files that hold test sets, into helper-only files; the fast-tier files in groups (`test/groups.jl`), run in group order in one process; a fast check of the groups (`test/groups_check.jl`); IR8 reuses smoke.jl's runs (moved here from A, which found it unsafe to do quickly). | This PR. No timing change intended apart from IR8 (about 17 s). |
-| C | The group runner: `runtests.jl` runs one group per process when asked; CI runs one job per group; the Stop hook runs the groups at a set concurrency and reports one combined count. | Next. |
+| C | The group runner: `runtests.jl` runs one group per process when asked (`group=<name>`); CI runs one job per group, with a gate job keeping the required check "Julia fast tier"; the Stop hook runs the groups at a set concurrency (`FAST_CHECKS_CONCURRENCY`, 3); `tools/fast_tier_counts.jl` adds the groups' counts. | This PR. Measured at its head (Sec. 5). |
 
 ## 2. Why helpers had to move (B)
 
@@ -38,3 +38,18 @@ C measures the groups' wall times, including each process's start-up, and rebala
 - The Stop hook's scenario test (`.claude/hooks/test-fast-checks.sh`) assumes one Julia call per gate and one process group to kill on timeout.
 - `runtests.jl` accepts only no argument, `"validation"` or `"all"`; `.claude/rules/tests.md` documents that dispatch. A group argument needs the rule's wording changed by the user.
 - Before the hook switches to groups, C runs the whole tier both ways, one process and in groups; the check counts must match exactly.
+
+## 5. Measured (PR C, 2026-12-17, on the Mac)
+
+The same tree in one process and in three group processes started at once, each with one BLAS thread. The check and test-set counts are the same both ways, as the switch to groups requires.
+
+| Run | Checks | Top-level test sets | Wall time |
+|---|---|---|---|
+| One process (`Pkg.test()`) | 38628 | 539 | 780 s |
+| Group core | 22377 | 270 | 340 s |
+| Group haghpanah2013 | 12651 | 225 | 351 s |
+| Group experiments | 3600 | 44 | 300 s |
+| Three groups at once | 38628 | 539 | 351 s |
+
+In the grouped run one check failed (Runic's formatting of a new test file); it was fixed before the one-process run, which passed every check.
+

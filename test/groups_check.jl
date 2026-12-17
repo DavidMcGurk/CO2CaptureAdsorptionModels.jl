@@ -145,3 +145,27 @@ end
     write(joinpath(dir, "reference_x.jl"), "include(\"a.jl\")\n")
     @test occursin("reference_x.jl includes a.jl", only_problem(groups, Tuple[], String[]))
 end
+
+"""
+    ci_groups(workflow::AbstractString) -> Vector{String}
+
+The groups of the fast-tier matrix (`group: [...]`) in the CI workflow file `workflow`.
+"""
+function ci_groups(workflow::AbstractString)
+    for line in eachline(workflow)
+        m = match(r"^\s*group:\s*\[(.*)\]\s*$", line)
+        m === nothing || return String.(strip.(split(m.captures[1], ",")))
+    end
+    return String[]
+end
+
+@testset "Fast-tier groups: CI runs one job per group, every group of test/groups.jl [test-speed plan, PR C]" begin
+    workflow = joinpath(@__DIR__, "..", ".github", "workflows", "tests.yml")
+    @test ci_groups(workflow) == first.(FAST_GROUPS)
+    # A matrix without a group, or with one test/groups.jl does not have, is found.
+    path = joinpath(mktempdir(), "tests.yml")
+    write(path, "    matrix:\n        group: [core, experiments]\n")
+    @test ci_groups(path) != first.(FAST_GROUPS)
+    write(path, "    matrix:\n        group: [core, haghpanah2013, experiments, extra]\n")
+    @test ci_groups(path) != first.(FAST_GROUPS)
+end

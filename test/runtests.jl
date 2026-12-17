@@ -1,7 +1,8 @@
 # Test tiers, selected by ARGS (see .claude/rules/tests.md):
-#   no argument    fast tier
+#   no argument    fast tier, every group of test/groups.jl in one process
+#   "group=<name>" one group of the fast tier (the Stop hook and CI run one per process)
 #   "validation"   validation tier (test/validation/)
-#   "all"          both
+#   "all"          both tiers
 using CO2CaptureAdsorptionModels
 using Test
 
@@ -28,20 +29,29 @@ function julia_source_files(root::AbstractString)
     return files
 end
 
-const TIER = if isempty(ARGS)
-    "fast"
+const GROUP_NAMES = first.(FAST_GROUPS)
+
+const TIER, GROUPS = if isempty(ARGS)
+    "fast", FAST_GROUPS
 elseif length(ARGS) == 1 && only(ARGS) in ("validation", "all")
-    only(ARGS)
+    only(ARGS), FAST_GROUPS
+elseif length(ARGS) == 1 && startswith(only(ARGS), "group=") && only(ARGS)[7:end] in GROUP_NAMES
+    "fast", filter(group -> first(group) == only(ARGS)[7:end], FAST_GROUPS)
 else
-    error("test_args must be empty, [\"validation\"] or [\"all\"], got $(repr(ARGS))")
+    error(
+        "test_args must be empty, [\"validation\"], [\"all\"] or [\"group=<name>\"] with a group of " *
+            "test/groups.jl ($(join(GROUP_NAMES, ", "))), got $(repr(ARGS))",
+    )
 end
 
 if TIER in ("fast", "all")
     # verbose: the summary lists every nested testset with its time, also when all pass,
     # so CI logs show where the time goes.
-    @testset "Fast tier" verbose = true begin
-        # The groups of test/groups.jl in order, each file in its group's order.
-        for (_, files) in FAST_GROUPS, file in files
+    # One group is named in the test set, so that the summaries of the groups' processes
+    # can be told apart and added up (tools/fast_tier_counts.jl).
+    @testset "Fast tier$(length(GROUPS) == 1 ? ": " * first(only(GROUPS)) : "")" verbose = true begin
+        # The groups in order, each file in its group's order.
+        for (_, files) in GROUPS, file in files
             include(file)
         end
     end

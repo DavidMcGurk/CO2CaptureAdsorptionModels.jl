@@ -48,6 +48,8 @@ const FAST_GROUPS = [
         "iso_purity_configs.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
+        # The combined count of the groups' logs (tools/fast_tier_counts.jl).
+        "fast_tier_counts.jl",
     ],
     # The haghpanah2013 case and the plant interface, on the shared N = 10 fixtures of
     # haghpanah2013/fixtures.jl and plant/fixtures.jl, and the smoke runs of smoke.jl with
