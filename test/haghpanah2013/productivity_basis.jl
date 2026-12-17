@@ -11,7 +11,7 @@ using Test
 using TOML
 
 # smoke_run, smoke_run_checks, smoke_repository_files (tests S1-S2) and smoke_session_config.
-@isdefined(smoke_run) || include("smoke.jl")
+@isdefined(smoke_run) || include("smoke_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 const CCAM = CO2CaptureAdsorptionModels

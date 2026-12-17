@@ -8,7 +8,7 @@ using Mocca: Mocca
 
 isdefined(@__MODULE__, :haghpanah2013_fixtures) || include("fixtures.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
-@isdefined(metrics_synthetic_record) || include("metrics.jl")
+@isdefined(metrics_synthetic_record) || include("metrics_helpers.jl")
 
 const CCAM_FACES = CO2CaptureAdsorptionModels
 

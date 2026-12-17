@@ -24,7 +24,7 @@
 using CO2CaptureAdsorptionModels
 using TOML
 
-@isdefined(launcher_repository) || include("launcher.jl")
+@isdefined(launcher_repository) || include("launcher_helpers.jl")
 
 """
     script_sandbox(path::AbstractString...) -> Module

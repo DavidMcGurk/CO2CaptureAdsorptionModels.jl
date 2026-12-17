@@ -20,7 +20,7 @@ using Dates
 using LinearAlgebra: BLAS
 using TOML
 
-@isdefined(test_repository) || include("runs.jl")
+@isdefined(test_repository) || include("runs_helpers.jl")
 
 const CCAM_RUNS = CO2CaptureAdsorptionModels
 

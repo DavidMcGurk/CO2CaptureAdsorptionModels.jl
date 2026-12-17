@@ -16,7 +16,7 @@ using CO2CaptureAdsorptionModels
 using Test
 using TOML
 
-@isdefined(smoke_run) || include("haghpanah2013/smoke.jl")
+@isdefined(smoke_run) || include("haghpanah2013/smoke_helpers.jl")
 @isdefined(call_sandbox) || include("sandbox.jl")
 
 if !@isdefined(TD15_ROOT)

@@ -9,7 +9,7 @@ using CO2CaptureAdsorptionModels
 using Mocca: Mocca
 using TOML: TOML
 
-@isdefined(eb24_rows) || include("x1_refinement_report.jl")
+@isdefined(eb24_rows) || include("x1_refinement_report_helpers.jl")
 
 const PG4_FACTOR = 0.875   # the test's t_ads factor, exact in binary
 

@@ -10,7 +10,7 @@ using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 
 @isdefined(plant_fixtures) || include("fixtures.jl")
-@isdefined(metrics_compression_energy) || include("../haghpanah2013/metrics.jl")
+@isdefined(metrics_compression_energy) || include("../haghpanah2013/metrics_helpers.jl")
 
 """
     ledger_synthetic_segment(rng::StableRNG, step::Symbol, n::Integer, t_start::Real, feed::FeedInput, p::Haghpanah2013Parameters) -> SegmentRecord

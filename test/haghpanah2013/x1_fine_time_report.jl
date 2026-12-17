@@ -15,7 +15,7 @@ using CO2CaptureAdsorptionModels
 using Mocca: Mocca
 using TOML: TOML
 
-@isdefined(eb24_tau) || include("x1_refinement_report.jl")
+@isdefined(eb24_tau) || include("x1_refinement_report_helpers.jl")
 
 const EB38_K = 0.01             # 1/s², the second-order time term that caps both time studies at order 1
 const EB38_X = 1.0e-3           # the synthetic cross term of corner NCF, its non-additive part
