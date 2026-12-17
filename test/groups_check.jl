@@ -169,3 +169,28 @@ end
     write(path, "    matrix:\n        group: [core, haghpanah2013, experiments, extra]\n")
     @test ci_groups(path) != first.(FAST_GROUPS)
 end
+
+"""
+    ci_validation_files(workflow::AbstractString) -> Vector{String}
+
+The files of the validation-tier matrix (`file: [...]`, names without `.jl`) in the CI
+workflow file `workflow`.
+"""
+function ci_validation_files(workflow::AbstractString)
+    for line in eachline(workflow)
+        m = match(r"^\s*file:\s*\[(.*)\]\s*$", line)
+        m === nothing || return String.(strip.(split(m.captures[1], ",")))
+    end
+    return String[]
+end
+
+@testset "Validation tier: CI runs one job per file, every file of test/validation/ [test-speed plan, validation split]" begin
+    workflow = joinpath(@__DIR__, "..", ".github", "workflows", "tests.yml")
+    files = sort!([first(splitext(f)) for f in readdir(joinpath(@__DIR__, "validation")) if endswith(f, ".jl")])
+    @test !isempty(files)
+    @test sort(ci_validation_files(workflow)) == files
+    # A matrix that leaves out a file is found.
+    path = joinpath(mktempdir(), "tests.yml")
+    write(path, "    matrix:\n        file: [$(join(files[2:end], ", "))]\n")
+    @test sort(ci_validation_files(path)) != files
+end

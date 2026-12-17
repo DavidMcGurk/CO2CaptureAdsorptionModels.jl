@@ -2,6 +2,7 @@
 #   no argument    fast tier, every group of test/groups.jl in one process
 #   "group=<name>" one group of the fast tier (the Stop hook and CI run one per process)
 #   "validation"   validation tier (test/validation/)
+#   "validation=<file>"  one file of test/validation/, named without .jl (CI runs one per job)
 #   "all"          both tiers
 using CO2CaptureAdsorptionModels
 using Test
@@ -31,16 +32,22 @@ end
 
 const GROUP_NAMES = first.(FAST_GROUPS)
 
-const TIER, GROUPS = if isempty(ARGS)
-    "fast", FAST_GROUPS
+const VALIDATION_DIR = joinpath(@__DIR__, "validation")
+const VALIDATION_FILES = isdir(VALIDATION_DIR) ? sort!(filter(endswith(".jl"), readdir(VALIDATION_DIR))) : String[]
+
+const TIER, GROUPS, VALIDATION = if isempty(ARGS)
+    "fast", FAST_GROUPS, VALIDATION_FILES
 elseif length(ARGS) == 1 && only(ARGS) in ("validation", "all")
-    only(ARGS), FAST_GROUPS
+    only(ARGS), FAST_GROUPS, VALIDATION_FILES
 elseif length(ARGS) == 1 && startswith(only(ARGS), "group=") && only(ARGS)[7:end] in GROUP_NAMES
-    "fast", filter(group -> first(group) == only(ARGS)[7:end], FAST_GROUPS)
+    "fast", filter(group -> first(group) == only(ARGS)[7:end], FAST_GROUPS), VALIDATION_FILES
+elseif length(ARGS) == 1 && startswith(only(ARGS), "validation=") && only(ARGS)[12:end] * ".jl" in VALIDATION_FILES
+    "validation", FAST_GROUPS, [only(ARGS)[12:end] * ".jl"]
 else
     error(
-        "test_args must be empty, [\"validation\"], [\"all\"] or [\"group=<name>\"] with a group of " *
-            "test/groups.jl ($(join(GROUP_NAMES, ", "))), got $(repr(ARGS))",
+        "test_args must be empty, [\"validation\"], [\"all\"], [\"group=<name>\"] with a group of " *
+            "test/groups.jl ($(join(GROUP_NAMES, ", "))) or [\"validation=<file>\"] with a file of " *
+            "test/validation/ without .jl ($(join(first.(splitext.(VALIDATION_FILES)), ", "))), got $(repr(ARGS))",
     )
 end
 
@@ -58,10 +65,9 @@ if TIER in ("fast", "all")
 end
 
 if TIER in ("validation", "all")
-    @testset "Validation tier" verbose = true begin
-        dir = joinpath(@__DIR__, "validation")
-        files = isdir(dir) ? sort!(filter(endswith(".jl"), readdir(dir; join = true))) : String[]
-        isempty(files) && @warn "No validation tests: test/validation/ holds no .jl files."
-        foreach(include, files)
+    # One file is named in the test set, as one group is in the fast tier's.
+    @testset "Validation tier$(VALIDATION == VALIDATION_FILES ? "" : ": " * first(splitext(only(VALIDATION))))" verbose = true begin
+        isempty(VALIDATION) && @warn "No validation tests: test/validation/ holds no .jl files."
+        foreach(file -> include(joinpath(VALIDATION_DIR, file)), VALIDATION)
     end
 end

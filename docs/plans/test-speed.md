@@ -9,6 +9,7 @@ Approved 2026-12-16, in three PRs. The fast tier took 1210 s on CI and 918 s loc
 | A (#81) | NR6 to the validation tier (a Newton solve to cyclic steady state; `.claude/rules/tests.md`, Tiers), its duplicate probe removed (5 solves instead of 7); the report-script sandboxes included once per process (`shared_sandbox`). | Merged 2026-12-16. |
 | B | Helpers moved out of test files that hold test sets, into helper-only files; the fast-tier files in groups (`test/groups.jl`), run in group order in one process; a fast check of the groups (`test/groups_check.jl`); IR8 reuses smoke.jl's runs (moved here from A, which found it unsafe to do quickly). | This PR. No timing change intended apart from IR8 (about 17 s). |
 | C | The group runner: `runtests.jl` runs one group per process when asked (`group=<name>`); CI runs one job per group, with a gate job keeping the required check "Julia fast tier"; the Stop hook runs the groups at a set concurrency (`FAST_CHECKS_CONCURRENCY`, 3); `tools/fast_tier_counts.jl` adds the groups' counts. | This PR. Measured at its head (Sec. 5). |
+| D | The validation tier on CI one job per file of `test/validation/` (`runtests.jl validation=<file>`), with a gate job keeping the required check "Julia validation tier"; `groups_check.jl` checks that the matrix lists every file. Asked 2026-12-17: after C, the validation job (one process, about 14 min on CI) was the longest; its time was almost all NR6, PF19 and PF18, which share no state. | This PR. |
 
 ## 2. Why helpers had to move (B)
 
