@@ -64,10 +64,16 @@ jobs:
           echo "fast-tier groups: $RESULT"
           test "$RESULT" = success
 
-  validation:
-    name: Julia validation tier
+  # The validation tier runs one job per file of test/validation/, in parallel;
+  # test/groups_check.jl checks that the matrix lists every file.
+  validation-file:
+    name: Julia validation tier, ${{ matrix.file }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [haghpanah2013_energy_penalty_v8, haghpanah2013_isotherm_v1, launcher, nominal_retune, thread_invariance]
     env:
       # As in fast-group.
       JULIA_CPU_TARGET: "generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1);x86-64-v4,-rdrnd,base(1)"
@@ -78,8 +84,24 @@ jobs:
 
       - uses: ./.github/actions/julia-setup
 
-      - name: Tests (validation tier)
-        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ["validation"])'
+      # The file name comes from the matrix above, not from any event input.
+      - name: Tests (validation tier, ${{ matrix.file }})
+        run: julia --project -e 'using Pkg; Pkg.test(; test_args = ["validation=${{ matrix.file }}"])'
+
+  # The check "Julia validation tier" that the main branch's ruleset requires: it passes
+  # only if every file of the validation tier passed.
+  validation:
+    name: Julia validation tier
+    runs-on: ubuntu-latest
+    needs: validation-file
+    if: always()
+    steps:
+      - name: Every file of the validation tier passed
+        env:
+          RESULT: ${{ needs.validation-file.result }}
+        run: |
+          echo "validation-tier files: $RESULT"
+          test "$RESULT" = success
 
   stop-hook:
     name: Stop-hook scenario tests
