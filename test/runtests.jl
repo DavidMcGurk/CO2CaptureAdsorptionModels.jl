@@ -78,6 +78,9 @@ if TIER in ("fast", "all")
         include("haghpanah2013/experiment_config.jl")
         include("haghpanah2013/smoke.jl")
         include("haghpanah2013/nominal_retune.jl")
+        include("haghpanah2013/feed_node.jl")
+        # The iso-purity cell of items 7a and 5 (B) (IP1, IP2, IP7, M1, IS1; official-runs plan Secs. 2.4, 3.7).
+        include("haghpanah2013/iso_purity_cell.jl")
         # X1, the raw report (EB33, EB25); EB25 reuses the smoke runs of smoke.jl.
         include("haghpanah2013/x1_report.jl")
         include("haghpanah2013/x1_refinement_report.jl")
@@ -107,6 +110,7 @@ if TIER in ("fast", "all")
         # models and runs once and reuses the haghpanah2013 fixtures and restart helpers.
         include("plant/state.jl")
         include("plant/segments.jl")
+        include("plant/node_feed.jl")
         include("plant/ledger.jl")
         include("plant/inventory.jl")
         # The plant interface, stage 2 without simulation: the decision protocol (PI22),
@@ -129,6 +133,12 @@ if TIER in ("fast", "all")
         include("mpc_feed_relation.jl")
         # The launch's nominal point from the kept retune (NP1-NP5, no simulation).
         include("mpc_nominal_point.jl")
+        # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
+        # floor runs on the interface (OM5-OM7, OM9) and their configs and manifests (OM8).
+        include("omega_pulse.jl")
+        include("omega_configs.jl")
+        # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
+        include("iso_purity_configs.jl")
     end
 end
 

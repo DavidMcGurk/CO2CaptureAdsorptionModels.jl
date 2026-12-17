@@ -46,7 +46,7 @@ Read from Mocca 27b7e6d (`~/.julia/packages/Mocca/9V8b5`):
 - Steps carry no composition. The feed and extract devices take the role composition `fs.feed.composition` unless `add_device!` is given `boundary = (composition = …,)`, which is then not a default boundary and is not refreshed (`builder.jl`, `_role_boundary`; `process.jl`, `_refresh_default_boundaries!`). Pressurise and Adsorb take the feed device's network boundary.
 - With `haghpanah2013_gas` (constant μ and $`D_m`$, Table 3), the feed composition enters neither viscosity, $`D_m`$ nor LDF (`gas_viscosity`, `mass_transfer`). The light product is Mocca's light-product composition whatever the feed.
 
-**Route.** `cycle_process(p; …, feed = nothing)` gains one keyword, `feed::Union{Nothing, FeedInput}`. With `nothing` (every existing caller), the code path is unchanged. The boundary reaches `add_device!` inside `haghpanah2013_flowsheet`, which takes devices as `(name, role, port)` tuples and is shared with `breakthrough_process`; it gains an optional per-device boundary, absent for every existing caller, so the breakthrough path is touched too and is named in FO1. With a node feed ($`y_{feed}`$, $`v_{feed}`$):
+**Route.** `cycle_process(p; …, feed = nothing)` gains one keyword, `feed::Union{Nothing, FeedInput}`. With `nothing` (every existing caller), the code path is unchanged. *Amended 2026-12-16:* the node build is a second method, `cycle_process(p, feed::FeedInput; …)` in `src/plant/node_feed.jl`, because `FeedInput` is defined after the builders; `cycle_process(p; …)` keeps its body, with the cycle and devices factored into `four_step_cycle` and `CYCLE_DEVICES`. $`D_L`$ is passed as one value for every cell, not per cell, so that Newton's coarse-grid copy, which re-applies `parameters` on half the cells, is still built (Mocca 27b7e6d, `_coarse_copy`; checked by FO2, FO3). The boundary reaches `add_device!` inside `haghpanah2013_flowsheet`, which takes devices as `(name, role, port)` tuples and is shared with `breakthrough_process`; it gains an optional per-device boundary, absent for every existing caller, so the breakthrough path is touched too and is named in FO1. With a node feed ($`y_{feed}`$, $`v_{feed}`$):
 - the flowsheet's `Mocca.Feed` stays at the design composition, so the extract device's default boundary and its backflow keep the design composition (as D012);
 - the feed device gets `boundary = (composition = [y_feed, 1 − y_feed],)`, so pressurisation and adsorption take the node composition (as D012);
 - Adsorb `velocity` is the node $`v_{feed}`$;
@@ -133,7 +133,7 @@ Per node that is 1 + 8 + 8 + 3 = 20 runs. Plus 6c (below), which repeats the sam
 - 6c, model check. The same estimators (i) at N = 30 at every item 6 node and (ii) on `mild1` and `severe1` at the nominal node. Each compared (node, model) repeats the 20-run set above, including its own T*/1e-8 floor runs, and C1 is applied to it with its own $`\varphi_r`$ and $`\varphi_N`$. "Consistent" if $`|\omega_{check} - \omega_n| \le u_n`$ at every compared node. Otherwise reported; the official ω is not changed by the check.
 - Output `omega.toml` (constant or coefficients, with the run IDs), its format agreed with the MPC session by 18 Dec.
 
-**Code and tests.** In PR 1: `experiments/omega_pulse.jl` (reference, pulse, held, floor kinds; interface driver), `tools/omega_configs.jl` with a design file, smoke configs. In PR 2: `experiments/omega_report.jl` with pure estimator functions.
+**Code and tests.** In PR 1: `experiments/omega_pulse.jl` (reference, pulse, held, floor kinds; interface driver), `tools/omega_configs.jl` with a design file, smoke configs. In PR 2: `experiments/omega_report.jl` with pure estimator functions. *Amended 2026-12-16:* a floor member is a reference or pulse config whose `[omega] nonlinear_tolerance` (1e-8, cycles 1 to K) differs from the T* of `[numerics]`, not a separate kind; the tool names it `*_floor_*`. The cycle rows are `mpc_training.jl`'s (`write_cycle`), and `omega_cycles.csv` adds per cycle the CO2 stream totals, the bed CO2 at the start and end of the cycle, $`O_k`$ and $`B_k`$ for the report. C2b's measurement sampling interval is 2 s, since the launch's 1 s is not on the step grid at `max_dt` = 1 s; measurements do not change the state. The tests are OM5–OM9 (OM8 the config tool, OM9 the end-to-end smoke and refusals).
 
 | Test | Expected | Source |
 |---|---|---|
@@ -163,7 +163,7 @@ Per node that is 1 + 8 + 8 + 3 = 20 runs. Plus 6c (below), which repeats the sam
 - M5. The share of cells on a box bound is reported.
 - M6. Monotonicity (Sec. 2.4): a $`P_I`$ line whose recorded Pu decreases, or whose Re increases, with $`t_{ads}`$ between any two recorded evaluations by more than the Re resolution is flagged; its cell's $`u_{ss}`$ is not adopted without review.
 
-**Code and tests** (PR 1, except where marked): `experiments/iso_purity_cell.jl`, its config tool and smoke config. In PR 2: `experiments/iso_purity_report.jl` (writes `map.csv`) and `map_lookup` (interpolation).
+**Code and tests** (PR 1, except where marked): `experiments/iso_purity_cell.jl`, its config tool and smoke config. In PR 2: `experiments/iso_purity_report.jl` (writes `map.csv`) and `map_lookup` (interpolation). *Amended 2026-12-16:* M1 in the cell: an evaluation that did not converge, or whose fallback reached its cap, is recorded and stops further bisection in that member, each target then recorded `stopped_M1`; the member still finishes. The N = 30 diagnostic pair of Sec. 2.2 runs through `css_cycle.jl`, which gains an optional `[feed_node]` (absent: unchanged, FO1), at the lowest 7a flow factor and the design $`y_{feed}`$, so that the pair differs only in $`D_L`$; the plant pair goes with item 5 on the Mac. Item 5 (B) bisects the 0.90 target only. The config tool reads `results/` once into the tracked snapshot `tools/iso_purity_inputs.toml` (with the SHA-256 of each file) and generates from tracked files only. *Amended 2026-12-16:* IP3 moves to PR 2 with the report, since the tie rule chooses between the $`P_I`$ levels of a node, which are separate members; PR 1's cells record what it needs.
 
 | Test | Expected | Source |
 |---|---|---|
@@ -196,7 +196,7 @@ All tests are written first and shown to fail once against a wrong expected valu
 | C2a | Sat 19 | 7a: one member per (node, $`P_I`$), both purity targets in one chain (Sec. 2.4); N = 30 diagnostic pair | basis: the N = 30 solve timings of `css_cycle_20261210T183138.939Z_b98f7a2` |
 | C2b | Sat 19 | 6c (i): 20 runs per item 6 node at N = 30, with their own floor runs | basis: the N = 30 interface cost per cycle measured as C1's is, at N = 30 |
 
-Each manifest has its own `[job]` walltime from its own basis. The sizes are not worked out in this plan: each config tool writes its projection (`walltime_s` and a core-hour total) into the manifest it generates in PR 1, and that file is the cited figure; the submission yes or no quotes it from there.
+Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-16:* C1 and C2b are generated now from the rehearsal's basis, labelled provisional, and regenerated from their measurement members (`projection.toml` names the configs); C2b's basis is its own N = 30 measurement member, as C1's. C2a's walltime scales the basis solve by the longest cycle in the box over the basis cycle. The sizes are not worked out in this plan: each config tool writes its projection (`walltime_s` and a core-hour total) into the manifest it generates in PR 1, and that file is the cited figure; the submission yes or no quotes it from there.
 
 - **Priority.** The launch has priority, since it gates GP training. C1 is submitted before C2a, and C2a before C2b. If C2a has not started by Mon 21 noon, it runs on the Mac 21–23 Dec instead, beside the harness's r7 slot; that is a yes or no.
 - **Before submission.** Check Myriad's maintenance and closure notices for 19 Dec – 4 Jan. If a window falls in it, members are sized to end before it.
@@ -374,3 +374,49 @@ Each manifest has its own `[job]` walltime from its own basis. The sizes are not
 - Item 5 (D) is W19's nominal subset.
 - Item 3 needs PR A, PR B, W21b's kept run, and phase B's CP1–CP4 and CP6.
 - The January config tool reads `omega.toml` (constant or coefficients) and `map.csv` (with `map_lookup`). The January Monte Carlo design plan does not set ω.
+
+## 10. Output formats for the MPC session (agreed with the MPC session 2026-12-16)
+
+Written once per report run by the reports of PR 2 into their run directories. The January config tool snapshots each into a tracked copy recording the source run ID and the source file's SHA-256, as `tools/mpc_nominal_point.toml` does. Units SI; numbers in full precision; nothing in either file is typed by hand.
+
+**`omega.toml`** (`experiments/omega_report.jl`):
+
+```toml
+report_run = "<run ID of the report>"
+form = "constant"              # or "linear" (rule 6b)
+omega = 0.0                    # 1; the official value when form = "constant", else absent
+source_batches = ["…"]         # array check directories of C1 and C2b read by the report
+
+[linear]                       # only when form = "linear": omega(d) = a0 + a_y y_feed + a_f flow_factor
+a0 = 0.0
+a_y = 0.0
+a_f = 0.0
+y_feed_range = [0.0, 0.0]      # the node box of 6b; d is clamped to it before evaluation
+flow_factor_range = [0.0, 0.0]
+
+[rule_6b]
+rmse_loo_constant = 0.0
+rmse_loo_linear = 0.0
+median_u_n = 0.0
+usable_nodes = 0               # fewer than five: form = "constant", labelled
+label = ""                     # e.g. "fewer than five usable nodes"
+
+[check_6c]
+consistent = true              # |omega_check − omega_n| ≤ u_n at every compared node; reported only
+
+[[nodes]]                      # one per item 6 node
+label = "…"
+y_feed = 0.0
+flow_factor = 0.0
+omega_n = 0.0                  # absent if the node has no usable case
+u_n = 0.0
+usable_cases = 0
+excluded_cases = 0
+```
+
+**`map.csv`** (`experiments/iso_purity_report.jl`), one row per 7a node, ordered by `y_feed` then `flow_factor`; header comment lines, each starting with `#`, name the report run and the C2a batch (read with `CSV.File(…; comment = "#")`):
+- `node`, `y_feed` (1), `flow_factor` (1);
+- for each purity target `t1` (0.90) and `t2` (0.90 plus item 5 (A)'s bias, question 4 (b); the column set the baseline rung reads): `Pu_target_<t>` (1), `t_ads_<t>_s`, `P_I_<t>_Pa`, `Re_<t>`, `Pu_<t>` (1), `Re_resolution_<t>` (1, M2), and the flags `unreachable_<t>` (no feasible point: the highest-Pu point is given), `on_bound_<t>` (M5), `jump_<t>` (M3) and `non_monotone_<t>` (M6), each `true` or `false`;
+- `t2_pending` (`true` or `false`): if the `t2` target was "pending" at generation (Sec. 5), it is `true` and every `t2` column is empty, so that each column keeps one type.
+
+`map_lookup(map, y_feed, flow_factor; target = "t2")` (PR 2) returns `(; t_ads, P_I, clamped)`: $`t_{ads}`$ (s) and $`P_I`$ (Pa) by bilinear interpolation over the rectangular node grid, each coordinate clamped to the grid outside it (Sec. 3.7), and `clamped`, `true` if either coordinate was clamped (the harness records it per decision). For a pending target it throws an `ArgumentError`. A flagged node's values are interpolated as they are; the flags are for the review of Sec. 3.7 M3, M6.

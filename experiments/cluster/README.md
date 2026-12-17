@@ -51,6 +51,32 @@ Nothing here is submitted by Claude.
    ```
    Afterwards `git -C ~/ccam status --porcelain` must print nothing and `Manifest.toml` must be unchanged. Repeat this step whenever the clone moves to a commit with another `Manifest.toml`.
 
+### More than one commit at once: one clone per commit
+
+`~/ccam` is the MPC training clone, moved only by the session that runs the training arrays. A batch that must run from another commit while tasks of `~/ccam` are pending or running gets its own clone, `~/ccam-<short sha>`, at a clean commit on `origin/main` (agreed between the sessions on 2026-12-16, `docs/plans/mpc-official-runs.md` Sec. 9):
+
+```sh
+git clone https://github.com/DavidMcGurk/CO2CaptureAdsorptionModels.jl.git ~/ccam-<short sha>
+git -C ~/ccam-<short sha> checkout --detach <commit on origin/main>
+```
+
+- Each clone is instantiated and precompiled by its own one-core job, as in step 4 with `~/ccam-<short sha>` in place of `~/ccam` and `--job-name=ccam_precompile_<short sha>`, and the same checks afterwards.
+- All clones share the default depot `~/.julia`. A precompile job therefore never runs while tasks of another clone are starting (pending, or in their first minutes): wait until `squeue --me` shows none starting.
+- Each clone move or precompile is its own yes or no to the user.
+- In the commands below, `~/ccam` stands for the clone of the batch's commit. `slurm_array.jl` takes the repository from the manifest's path, so a job script generated from `~/ccam-<short sha>/experiments/configs/cluster/<manifest>.toml` runs from that clone. Use the same results root, `~/ccam-results`, for every clone.
+- A clone is removed (`rm -rf ~/ccam-<short sha>`, after the user's yes) once its batches are checked and copied back and none of its tasks is pending.
+
+### Sized manifests
+
+A manifest whose `[job]` is sized by a report (for example `launch_manifest.toml` in the run directory of `experiments/mpc_training_report.jl`) is not submitted from the run directory: each task refuses a manifest git does not track. It is copied unchanged into `experiments/configs/cluster/<set stem>_sized.toml`, its SHA-256 is checked against the report's file, and it is committed and merged with a PR that names the report's run ID, before it is submitted (`docs/plans/mpc-interface-and-training-data.md`, Sec. 2.13):
+
+```sh
+cp <main checkout>/results/<report run>/launch_manifest.toml experiments/configs/cluster/<set stem>_sized.toml
+shasum -a 256 <main checkout>/results/<report run>/launch_manifest.toml experiments/configs/cluster/<set stem>_sized.toml
+```
+
+The two hashes must be equal. A manifest written by a config tool with its own sizing (for example the arrays of `docs/plans/mpc-official-runs.md`) is committed with its configs and needs no copy.
+
 ## Submitting a batch
 
 The manifest and every member script and config must be committed; the clone must be at that commit and clean (each task refuses a dirty tree, as the launcher does). Do not edit, test or build in `~/ccam` while tasks run.
