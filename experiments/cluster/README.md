@@ -63,7 +63,7 @@ git -C ~/ccam-<short sha> checkout --detach <commit on origin/main>
 - Each clone is instantiated and precompiled by its own one-core job, as in step 4 with `~/ccam-<short sha>` in place of `~/ccam` and `--job-name=ccam_precompile_<short sha>`, and the same checks afterwards.
 - All clones share the default depot `~/.julia`. A precompile job therefore never runs while tasks of another clone are starting (pending, or in their first minutes): wait until `squeue --me` shows none starting.
 - Each clone move or precompile is its own yes or no to the user.
-- In the commands below, `~/ccam` stands for the clone of the batch's commit. `slurm_array.jl` takes the repository from the manifest's path, so a job script generated from `~/ccam-<short sha>/experiments/configs/cluster/<manifest>.toml` runs from that clone. Use the same results root, `~/ccam-results`, for every clone.
+- In the commands below, `~/ccam` stands for the clone of the batch's commit. `slurm_array.jl` runs the tasks from the clone named by `--project`, and the manifest must lie inside that clone; so `--project=$HOME/ccam-<short sha>` and the manifest path `~/ccam-<short sha>/experiments/configs/cluster/<manifest>.toml` must name the same clone. Use the same results root, `~/ccam-results`, for every clone.
 - A clone is removed (`rm -rf ~/ccam-<short sha>`, after the user's yes) once its batches are checked and copied back and none of its tasks is pending.
 
 ### Sized manifests
@@ -103,6 +103,8 @@ cd ~/ccam && RESULTS_ROOT=~/ccam-results julia --project experiments/array_check
 
 It writes `array_check_<manifest stem>_<stamp>_<commit>/` to the results root, with `batch.toml` (per member: run directory, commit, clean tree, `on_origin_main`, `end_time`; `failed` and `problems` as the launcher's batch check defines them) and `resubmit.txt`, the array indices of the members with a problem. It exits with code 1 if the batch failed. Exit codes and memory are not in it; `sacct` has them.
 
+A task that `squeue` shows as `PENDING` with reason `launch_failed_requeued_held` never started and wrote nothing (`sacct` shows `Restarts=1` and no node). It is not a failure for the retry manifest: release it with `scontrol release <job>_<task>` after the user's yes, and run `array_check.jl` once it has finished.
+
 ### Resubmitting failed members
 
 If any member has a problem, the check's run directory also holds a retry manifest, `<stem>_retry<n>.toml` (named in `batch.toml` as `retry_manifest`): the same `seed` and `[job]`, and exactly the members to resubmit, in order, so that its array index k runs the k-th of them. `n` is one more than the largest retry number already beside the manifest; a retry of a retry continues the sequence (`<stem>_retry2`, not `<stem>_retry1_retry1`). Its own stem gives it its own batch name, so a retried member never becomes a second run directory of the original batch. Replicate numbers restart from 1 in the retry's batch. Do not resubmit the original manifest with `--array=…`.
@@ -111,7 +113,7 @@ On the Mac (or wherever commits are made), then on Myriad:
 
 ```sh
 # Mac: copy the retry manifest beside the original, commit, merge to origin/main
-scp myriad-ng.rc.ucl.ac.uk:ccam-results/<check directory>/<stem>_retry<n>.toml experiments/configs/cluster/
+scp <UCL user>@myriad-ng.rc.ucl.ac.uk:ccam-results/<check directory>/<stem>_retry<n>.toml experiments/configs/cluster/
 git add experiments/configs/cluster/<stem>_retry<n>.toml && git commit -m "Retry manifest for <stem>"
 # Myriad: move the clone to that commit, generate and submit as for any batch
 git -C ~/ccam fetch && git -C ~/ccam checkout --detach <commit on origin/main>
@@ -125,10 +127,10 @@ Check the retry with `array_check.jl` on the retry manifest. The original batch'
 
 ## Copying back
 
-From the Mac, with a copy that only adds (no file in `results/` is overwritten or deleted):
+From the Mac, with a copy that only adds (no file in `results/` is overwritten or deleted). Without a user, `myriad-ng.rc.ucl.ac.uk` is sent the Mac's username, which Myriad refuses: name the UCL user, as here and in the retry `scp` above, or use an ssh alias with `User` set. Off campus the direct route times out, so the alias also needs `ProxyJump ssh-gateway.ucl.ac.uk`.
 
 ```sh
-rsync -a --ignore-existing myriad-ng.rc.ucl.ac.uk:ccam-results/ <main checkout>/results/
+rsync -a --ignore-existing <UCL user>@myriad-ng.rc.ucl.ac.uk:ccam-results/ <main checkout>/results/
 launchctl kickstart -k gui/$(id -u)/local.ccam.results-backup
 tail ~/Library/Logs/ccam-results-backup.log
 ```
