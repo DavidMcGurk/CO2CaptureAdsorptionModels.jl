@@ -1,0 +1,49 @@
+# Smoke config of experiments/iso_purity_cell.jl (test IS1): the Table 6 row at 0.07 bar on
+# a small grid and a large step, at a feed node and a changed P_I, on a three-point t_ads
+# grid. The first target is reached at the lower end and the second nowhere in the box, so
+# the cell evaluates the two ends only, and records both outcomes. Not a result.
+#
+#     julia --project experiments/iso_purity_cell.jl experiments/configs/iso_purity_cell_smoke.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+
+[feed_node]
+y_feed = 0.13       # 1
+flow_factor = 0.8   # 1, times the row's v_feed
+
+[numerics]
+ncells = 10
+max_dt = 1.0       # s
+first_dt = 0.05    # s; 0.05 × max_dt
+keep_step_pattern = false
+nonlinear_tolerance = 1e-8
+
+[css]
+method = "newton"
+tol = 1e-9
+handover = 3
+krylov = "auto"
+coarse_cells = 40
+max_cycles = 500
+warm_start = false
+confirm_cycles = 1
+confirm_nonlinear_tolerance = 1e-8
+fallback_max_cycles = 3
+
+[cell]
+target_purity = 0.01          # 1; met at the lower end
+second_target_purity = 0.999  # 1; met nowhere in the box
+t_ads_low = 30.0              # s
+t_ads_high = 90.0             # s
+dt_resolution = 30.0          # s
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]
+operating.P_I = 0.9
