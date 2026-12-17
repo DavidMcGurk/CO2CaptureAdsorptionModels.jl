@@ -1,6 +1,6 @@
 # Plant interface, part 2: the energy conserved by the plant-to-controller mapping, and the measurement definitions
 
-Status: draft for verification, 2026-12-16. Part 2 of the derivation asked for by question 1 of `docs/plans/mpc-interface-and-training-data.md`; part 1 is `docs/derivations/plant-interface.md` (verified 2026-12-10). Question 22 of that plan was answered (ii) on 2026-12-16: the mapping conserves the bed energy defined in Sec. 2 below.
+Status: verified, 2026-12-17. Part 2 of the derivation asked for by question 1 of `docs/plans/mpc-interface-and-training-data.md`; part 1 is `docs/derivations/plant-interface.md` (verified 2026-12-10). Question 22 of that plan was answered (ii) on 2026-12-16: the mapping conserves the bed energy defined in Sec. 2 below.
 
 This document defines what the plant-to-controller state mapping (plan Sec. 2.8, A3) conserves, derives the mapped state in closed form, and writes down the measurement signals (plan Sec. 2.7, A6) as the training data records them. No verified spec item defines any of them. They are built from verified items of `docs/specs/haghpanah2013.md`, from part 1, from logged deviations, and from statements about Mocca at 27b7e6d and Jutul 0.5.2 read from their installed source. Those statements are not spec items: they are listed as assumptions PB1–PB11 in Sec. 5, each with the file and lines it was read from and the test that checks it, or a statement that no test checks it yet. No numerical result is given here.
 
