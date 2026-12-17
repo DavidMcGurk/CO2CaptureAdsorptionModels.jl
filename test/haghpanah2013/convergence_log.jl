@@ -28,7 +28,7 @@ using Mocca: Mocca
 using TOML
 
 @isdefined(haghpanah2013_fixtures) || include("fixtures.jl")
-@isdefined(smoke_run) || include("smoke.jl")
+@isdefined(smoke_run) || include("smoke_helpers.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 
 const RESIDUAL_ROW_FIELDS = (:iteration, :solved, :unit, :equation, :criterion, :component, :residual, :tolerance)
@@ -376,9 +376,34 @@ ir_cycles(directory::AbstractString) = parse.(Int, smoke_csv_column(joinpath(dir
 # without [convergence_log].
 const IR_RUNS = Dict{Tuple{String, Union{String, Nothing}}, String}()
 
+# The key in SMOKE_RUNS of smoke.jl's run of each script of IR_SCRIPTS: the same script
+# from the same committed smoke config through `smoke_session_config`, without
+# [convergence_log].
+const IR_SMOKE_RUN_KEYS = Dict("cycle.jl" => "cycle", "breakthrough.jl" => "breakthrough", "css_cycle.jl" => "css_cycle")
+
+"""
+    ir_unlogged_run(script::AbstractString, config_file::AbstractString) -> String
+
+The run directory of `script` from the committed smoke config `config_file` without
+`[convergence_log]`: smoke.jl's run of it if smoke.jl's test sets made it earlier in this
+process (SMOKE_RUNS), checked again with `smoke_run_checks`; otherwise `ir_run`'s new run.
+"""
+function ir_unlogged_run(script::AbstractString, config_file::AbstractString)
+    key = IR_SMOKE_RUN_KEYS[script]
+    haskey(SMOKE_RUNS, key) || return ir_run(script, config_file, nothing)
+    directory, config = SMOKE_RUNS[key], SMOKE_SESSION_CONFIGS[key]
+    # The run is of the same config as `ir_run` would make: the committed smoke config,
+    # copied by `smoke_session_config`.
+    committed = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", config_file)
+    @test basename(config) == config_file
+    @test TOML.parsefile(config) == TOML.parsefile(smoke_session_config(committed))
+    smoke_run_checks(directory, dirname(directory), config)
+    return directory
+end
+
 @testset "IR8: without [convergence_log] no residual file is written [plan W2]" begin
     for (script, config_file, _) in IR_SCRIPTS
-        directory = ir_run(script, config_file, nothing)
+        directory = ir_unlogged_run(script, config_file)
         IR_RUNS[(script, nothing)] = directory
         @test !any(file -> isfile(joinpath(directory, file)), (IR_LOG_FILES..., "identity.csv"))
     end

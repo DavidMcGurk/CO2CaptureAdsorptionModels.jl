@@ -1,0 +1,136 @@
+# The fast tier's test files in groups. runtests.jl runs the groups in this order, each file
+# in its listed order. Every file under test/ that holds test sets (outside test/validation/
+# and test/reference/) is in exactly one group, and no test file includes another file that
+# holds test sets: its helpers are in a *_helpers.jl file (or sandbox.jl, a fixtures.jl),
+# which holds none. test/groups_check.jl checks both, and the orders of FAST_GROUP_ORDER.
+
+const FAST_GROUPS = [
+    # Package quality, provenance, the launcher and the configs: no Mocca fixture.
+    "core" => [
+        # Aqua, JET and Runic. JET analyses the package with the process's method table,
+        # so quality.jl runs before any file that adds methods to package functions
+        # (plant/driver.jl) or includes an experiment script that adds Base methods.
+        "quality.jl",
+        "style.jl",
+        "project.jl",
+        "mocca.jl",
+        "runs.jl",
+        # A2b: parallel-safe run directories, provenance, appended outputs (PF1, PF2, PF4),
+        # the launcher (PF13-PF15) and the throughput report (PF16).
+        "runs_parallel.jl",
+        # The launcher's member timeout (TD14 of the MPC plan, W13) is tested there too.
+        "launcher.jl",
+        # W14 of the MPC plan: the Slurm job array, its member script, provenance and
+        # end-of-batch check (TD12, TD13); uses the throwaway repositories of launcher_helpers.jl.
+        "cluster_array.jl",
+        "throughput_report.jl",
+        "reference_loader.jl",
+        # X1 refinement analysis (W7): src/refinement.jl on synthetic sequences and Celik Table 1.
+        "refinement.jl",
+        # X1: the generated run and batch configs (EB22).
+        "x1_configs.jl",
+        "plant_convergence_configs.jl",
+        # W22: the frozen-path check of tools/frozen_path_check.jl; uses the throwaway
+        # repositories of runs_helpers.jl.
+        "frozen_path_check.jl",
+        "haghpanah2013/experiment_config.jl",
+        # The Mocca reference run (plan docs/plans/mocca-reference-run.md, MR1-MR3).
+        "haghpanah2013/mocca_reference.jl",
+        # The training configs of the pilot (W12; TD1, TD8, no simulation).
+        "mpc_training_configs.jl",
+        # The feed load relation of the launch design (question 20; FR1-FR8, no simulation).
+        "mpc_feed_relation.jl",
+        # The launch's nominal point from the kept retune (NP1-NP5, no simulation).
+        "mpc_nominal_point.jl",
+        # Item 6 of the official runs: the configs and manifests of C1 and C2b (OM8).
+        "omega_configs.jl",
+        # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
+        "iso_purity_configs.jl",
+        # This file's groups and the helper-only rule.
+        "groups_check.jl",
+    ],
+    # The haghpanah2013 case and the plant interface, on the shared N = 10 fixtures of
+    # haghpanah2013/fixtures.jl and plant/fixtures.jl, and the smoke runs of smoke.jl with
+    # the files that reuse them.
+    "haghpanah2013" => [
+        "haghpanah2013/parameters.jl",
+        "haghpanah2013/isotherm.jl",
+        "haghpanah2013/transport.jl",
+        "haghpanah2013/builders.jl",
+        "haghpanah2013/metrics.jl",
+        "haghpanah2013/fixtures_invariants.jl",
+        # X1 merge B, the paper's bed-end face values and amounts (EB14-EB19, EB26, EB27).
+        "haghpanah2013/faces.jl",
+        "haghpanah2013/extractors.jl",
+        # X1, the observables of the error budget (EB9-EB13, EB30).
+        "haghpanah2013/x1_observables.jl",
+        # The smoke runs, kept in SMOKE_RUNS for the files below that reuse them.
+        "haghpanah2013/smoke.jl",
+        "haghpanah2013/nominal_retune.jl",
+        "haghpanah2013/feed_node.jl",
+        # X1, the raw report (EB33, EB25); EB25 copies the smoke runs of smoke.jl.
+        "haghpanah2013/x1_report.jl",
+        "haghpanah2013/x1_refinement_report.jl",
+        # X1, the combined error with a fine time set (EB36, EB38-EB44; D018); reuses the EB24 helpers.
+        "haghpanah2013/x1_fine_time_report.jl",
+        "haghpanah2013/plant_convergence_report.jl",
+        # The Ward and Pini comparison (WC1-WC3): productivity at the Table 6 rows against ward2022 V1.
+        "haghpanah2013/ward2022_comparison.jl",
+        # A2b: restart equivalence and the cycle window (PF7, PF8), and the breakthrough in
+        # chunks (PF9, which reuses the S1 and chunked smoke runs).
+        "haghpanah2013/restart.jl",
+        "haghpanah2013/chunks.jl",
+        # The iterative-convergence record (IR1-IR9); IR8 reuses the smoke runs of smoke.jl.
+        "haghpanah2013/convergence_log.jl",
+        # X2d, the productivity basis (M5).
+        "haghpanah2013/productivity_basis.jl",
+        # X2b, the steady-state exit velocity and the Darcy group (H3).
+        "haghpanah2013/exit_velocity.jl",
+        # X2c, the stoichiometric time of the breakthrough and the capacity basis (H1, E1).
+        "haghpanah2013/front_time.jl",
+        # The plant interface, stage 1 (PI1-PI21, PI39, PI40). plant/fixtures.jl builds the N = 10
+        # models and runs once and reuses the haghpanah2013 fixtures and restart helpers.
+        "plant/state.jl",
+        "plant/segments.jl",
+        "plant/node_feed.jl",
+        "plant/ledger.jl",
+        "plant/inventory.jl",
+        # The plant interface, stage 2 without simulation: the decision protocol (PI22),
+        # measurements (PI25), feed trajectories (TD9) and the excitation policy (TD6, TD7).
+        "plant/timing.jl",
+        "plant/measurement.jl",
+        "plant/feed.jl",
+        "plant/excitation.jl",
+        # The plant interface, stage 2, the cycle driver (PI12, PI13 (b), PI23) on the N = 10
+        # fixture models.
+        "plant/driver.jl",
+    ],
+    # Experiments whose smoke runs reuse none of smoke.jl's.
+    "experiments" => [
+        # The iso-purity cell of items 7a and 5 (B) (IP1, IP2, IP7, M1, IS1; official-runs plan Secs. 2.4, 3.7).
+        "haghpanah2013/iso_purity_cell.jl",
+        # A2b: profiling and the cost probe (PF10-PF12).
+        "haghpanah2013/profiling.jl",
+        # The training-data generator (W11): its smoke runs and state files (TD2-TD5, TD10,
+        # TD11, TD17, TD18).
+        "mpc_training.jl",
+        # The pilot report (W15; TD15), whose smoke run reuses the nominal run of mpc_training.jl.
+        "mpc_training_report.jl",
+        # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
+        # floor runs on the interface (OM5-OM7, OM9).
+        "omega_pulse.jl",
+    ],
+]
+
+# (earlier, later, reason): both files in the same group, `earlier` listed first.
+const FAST_GROUP_ORDER = [
+    ("haghpanah2013/smoke.jl", "haghpanah2013/x1_report.jl", "EB25 copies SMOKE_RUNS, filled by smoke.jl's test sets"),
+    ("haghpanah2013/smoke.jl", "haghpanah2013/chunks.jl", "PF9 reads SMOKE_RUNS, filled by smoke.jl's test sets"),
+    ("haghpanah2013/smoke.jl", "haghpanah2013/convergence_log.jl", "IR8 reuses SMOKE_RUNS when smoke.jl has run"),
+    ("mpc_training.jl", "mpc_training_report.jl", "TD15 reuses mpc_training.jl's runs when they exist"),
+]
+
+# Files that are the first of their group, so that nothing has run before them in the
+# group's process: quality.jl, whose JET check sees the process's method table (see the
+# comment in "core"). The "core" group runs first when the groups share one process.
+const FAST_GROUP_FIRST = ["quality.jl"]
