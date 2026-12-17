@@ -196,22 +196,22 @@ function write_profiles(
 end
 
 """
-    record_cycle(run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer, phase::AbstractString, index::Integer, cycle::Integer, state0::AbstractDict, timed::NamedTuple, report_steps::Integer; profiles::Bool, outputs::NamedTuple = NEWTON_OUTPUTS) -> NamedTuple
+    record_cycle(run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer, phase::AbstractString, index::Integer, cycle::Integer, state0::AbstractDict, timed::NamedTuple, report_steps::Integer; profiles::Bool, outputs::NamedTuple = NEWTON_OUTPUTS, feed::Union{Nothing, FeedInput} = nothing) -> NamedTuple
 
 Write the rows of one plain cycle, simulated from `state0` and timed by `@timed` as
 `timed` (its value a `SimulationSteps`) on `report_steps` report steps, into the files of
 `outputs`: its performance row (`cycle_performance`) as cycle `cycle`; its profiles if
 `profiles`; its timing row; and its css row of `phase`, number `index`, with the cycle
-change from `state0` to the restart of its last state. Return `(; state_end, change)`,
-that restart state and the change (1).
+change from `state0` to the restart of its last state. A node `feed` is passed to
+`cycle_performance`. Return `(; state_end, change)`, that restart state and the change (1).
 """
 function record_cycle(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
         phase::AbstractString, index::Integer, cycle::Integer, state0::AbstractDict, timed::NamedTuple,
-        report_steps::Integer; profiles::Bool, outputs::NamedTuple = NEWTON_OUTPUTS,
+        report_steps::Integer; profiles::Bool, outputs::NamedTuple = NEWTON_OUTPUTS, feed::Union{Nothing, FeedInput} = nothing,
     )
     result = timed.value
-    performance = cycle_performance(result, process, p, ncells)
+    performance = cycle_performance(result, process, p, ncells; feed)
     append_output(run, outputs.performance, csv_rows(AbstractVector[[cycle], ([value] for value in performance)...]))
     state_end = Mocca.restart_state(process.model, result.states[end])
     change = Mocca.cycle_change(process.model, state0, state_end)
@@ -223,7 +223,7 @@ function record_cycle(
 end
 
 """
-    newton_route(run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, settings::NamedTuple; solver_options::NamedTuple = NamedTuple(), log::Union{Nothing, NamedTuple} = nothing, outputs::NamedTuple = NEWTON_OUTPUTS) -> NamedTuple
+    newton_route(run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, settings::NamedTuple; solver_options::NamedTuple = NamedTuple(), log::Union{Nothing, NamedTuple} = nothing, outputs::NamedTuple = NEWTON_OUTPUTS, feed::Union{Nothing, FeedInput} = nothing) -> NamedTuple
 
 The Newton route of X1 (plan Sec. 2.7) for `process`, built from `p` with the settings
 `settings` (`ncells`, `nonlinear_tolerance` and `css`, as `css_cycle_settings` gives
@@ -260,13 +260,15 @@ W2, question 3 (a′)); window `:full` adds the confirmation cycles on the sched
 the fallback cycles, and `Mocca.cyclic_steady_state` itself as cycle 0: one sink for all
 of its internal simulations (hand-over cycles, Newton's cycle map, and its coarse-grid
 copies), so cycle 0's ministeps are numbered and timed cumulatively across them and its
-summary rows pool both grids. Return `(; result, frozen, fallback)`: Mocca's
+summary rows pool both grids. A `process` built at a feed node, `cycle_process(p, feed; …)`,
+is passed that `feed`, which every performance and bed-end row then reads (plan Sec. 2.2;
+D023). Return `(; result, frozen, fallback)`: Mocca's
 `ProcessResult`, whether the steps were frozen, and the fallback's outcome.
 """
 function newton_route(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters,
         settings::NamedTuple; solver_options::NamedTuple = NamedTuple(), log::Union{Nothing, NamedTuple} = nothing,
-        outputs::NamedTuple = NEWTON_OUTPUTS,
+        outputs::NamedTuple = NEWTON_OUTPUTS, feed::Union{Nothing, FeedInput} = nothing,
     )
     (; ncells, nonlinear_tolerance, css) = settings
     # Each call gets its own sink; without a log the options are passed as they are.
@@ -294,7 +296,7 @@ function newton_route(
     result = timed.value
     ministeps = length(result.timesteps)
     frozen = frozen_steps(result.timesteps, dt)
-    performance = cycle_performance(result, process, p, ncells)
+    performance = cycle_performance(result, process, p, ncells; feed)
     append_output(run, outputs.performance, csv_rows(AbstractVector[[0], ([value] for value in performance)...]))
     history = (css_row("history", (; index, cycle_change)) for (index, cycle_change) in enumerate(result.history))
     append_output(run, outputs.css, join(history))
@@ -311,7 +313,7 @@ function newton_route(
             nonlinear_tolerance = css.confirm_nonlinear_tolerance, solver_options = options,
         )
         state = record_cycle(
-            run, process, p, ncells, "confirm_newton_steps", k, k, state, cycle, ministeps; profiles = true, outputs,
+            run, process, p, ncells, "confirm_newton_steps", k, k, state, cycle, ministeps; profiles = true, outputs, feed,
         ).state_end
         log === nothing || append_convergence_log(run, log, k, sink; iterations = true)
     end
@@ -324,7 +326,7 @@ function newton_route(
             process; state0 = state, nonlinear_tolerance = css.confirm_nonlinear_tolerance, options...,
         )
         state = record_cycle(
-            run, process, p, ncells, "confirm_scheduled", k, C + k, state, cycle, report_steps; profiles = true, outputs,
+            run, process, p, ncells, "confirm_scheduled", k, C + k, state, cycle, report_steps; profiles = true, outputs, feed,
         ).state_end
         full && append_convergence_log(run, log, C + k, sink; iterations = true)
         final = (; cycle = C + k, steps = cycle.value)
@@ -338,7 +340,7 @@ function newton_route(
             options = logged(full)
             cycle = @timed Mocca.simulate(process; state0 = state, nonlinear_tolerance, options...)
             recorded = record_cycle(
-                run, process, p, ncells, "fallback", k, 2C + k, state, cycle, report_steps; profiles = false, outputs,
+                run, process, p, ncells, "fallback", k, 2C + k, state, cycle, report_steps; profiles = false, outputs, feed,
             )
             full && append_convergence_log(run, log, 2C + k, sink; iterations = true)
             state, final = recorded.state_end, (; cycle = 2C + k, steps = cycle.value)
@@ -349,7 +351,7 @@ function newton_route(
         end
         write_profiles(run, final.cycle, final.steps, p, ncells; outputs)
     end
-    append_output(run, outputs.bed_end_flows, bed_end_rows(final.cycle, final.steps, process, p))
+    append_output(run, outputs.bed_end_flows, bed_end_rows(final.cycle, final.steps, process, p; feed))
     steady = (;
         cycle = 0, cycle_change = last(result.history), ministeps, report_steps, result.converged,
         result.iterations, frozen, fallback,

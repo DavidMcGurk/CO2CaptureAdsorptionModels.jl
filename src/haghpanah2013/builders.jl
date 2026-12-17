@@ -111,18 +111,26 @@ function haghpanah2013_column(c::ColumnParameters)
 end
 
 """
-    haghpanah2013_flowsheet(p::Haghpanah2013Parameters, gas::Mocca.Gas, isotherm::Mocca.AbstractIsotherm, ncells::Integer, thermal::Mocca.AbstractThermalModel, devices::Tuple{Vararg{Tuple{Symbol, Symbol, Symbol}}}) -> Mocca.Flowsheet
+    haghpanah2013_flowsheet(p::Haghpanah2013Parameters, gas::Mocca.Gas, isotherm::Mocca.AbstractIsotherm, ncells::Integer, thermal::Mocca.AbstractThermalModel, devices::Tuple{Vararg{Tuple{Symbol, Symbol, Symbol}}}; boundaries::AbstractDict{Symbol} = Dict{Symbol, NamedTuple}()) -> Mocca.Flowsheet
 
 A flowsheet of one bed of `ncells` cells with the `thermal` model, fed with `gas` of CO2
 mole fraction y_feed at T_feed (K) and P_H (Pa), and the `devices` given as
 `(name, role, port)`. The axial dispersion is that of Eq. (42) at the adsorption step's
-interstitial velocity (Mocca's `dispersion_velocity = :adsorption`).
+interstitial velocity (Mocca's `dispersion_velocity = :adsorption`). A device named in
+`boundaries` gets that entry as Mocca's `boundary` (a NamedTuple of any of `pressure`
+(Pa), `temperature` (K), `composition` (1)), which is then not one of Mocca's default
+boundaries; every other device gets the default boundary of its role.
 Ref: [haghpanah2013, Table 3; Eq. (42); Sec. 7.1]
 """
 function haghpanah2013_flowsheet(
         p::Haghpanah2013Parameters, gas::Mocca.Gas, isotherm::Mocca.AbstractIsotherm, ncells::Integer,
-        thermal::Mocca.AbstractThermalModel, devices::Tuple{Vararg{Tuple{Symbol, Symbol, Symbol}}},
+        thermal::Mocca.AbstractThermalModel, devices::Tuple{Vararg{Tuple{Symbol, Symbol, Symbol}}};
+        boundaries::AbstractDict{Symbol} = Dict{Symbol, NamedTuple}(),
     )
+    for name in keys(boundaries)
+        any(device -> first(device) == name, devices) ||
+            throw(ArgumentError("a boundary is given for $name, which is not a device of the flowsheet"))
+    end
     check_component_order(gas)
     require_positive(:ncells, ncells, "")
     o = p.operating
@@ -132,7 +140,7 @@ function haghpanah2013_flowsheet(
     fs = Mocca.Flowsheet(gas, feed)
     Mocca.add_bed!(fs, BED, haghpanah2013_adsorbent(p; isotherm), haghpanah2013_column(p.column); ncells, thermal)
     for (name, role, port) in devices
-        Mocca.add_device!(fs, name, role; at = (BED, port))
+        Mocca.add_device!(fs, name, role; at = (BED, port), boundary = get(boundaries, name, nothing))
     end
     return fs
 end
@@ -204,6 +212,33 @@ function breakthrough_process(
 end
 
 """
+The devices of the four-step cycle as `(name, role, port)`: the feed and the extract at
+the bottom of the bed (Z = 0), the light product at the top (Z = 1).
+"""
+const CYCLE_DEVICES = ((FEED_DEVICE, :feed, :bottom), (PRODUCT_DEVICE, :product, :top), (EXTRACT_DEVICE, :extract, :bottom))
+
+"""
+    four_step_cycle(o::OperatingParameters, v_ads::Real) -> Mocca.Cycle
+
+The four steps of the cycle with the durations t_press, t_ads, t_bd and t_evac (s) of
+`o`: feed pressurisation at Z = 0 to P_H with Z = 1 closed, adsorption at the
+interstitial feed velocity `v_ads` (m s⁻¹) with Z = 1 held at P_H, forward blowdown at
+Z = 1 to P_I with Z = 0 closed, and reverse evacuation at Z = 0 to P_L with Z = 1 closed
+(pressures in Pa).
+Ref: [haghpanah2013, Secs. 7.6-7.9; Table 4; U5]
+"""
+function four_step_cycle(o::OperatingParameters, v_ads::Real)
+    return Mocca.Cycle(
+        [
+            Mocca.Pressurise(o.t_press; to = o.P_H, device = FEED_DEVICE),
+            Mocca.Adsorb(o.t_ads; velocity = v_ads, pressure = o.P_H, feed_device = FEED_DEVICE, outlet = PRODUCT_DEVICE),
+            Mocca.Blowdown(o.t_bd; to = o.P_I, through = :top, device = PRODUCT_DEVICE),
+            Mocca.Evacuate(o.t_evac; to = o.P_L, through = :bottom, device = EXTRACT_DEVICE),
+        ],
+    )
+end
+
+"""
     cycle_process(p::Haghpanah2013Parameters; ncells::Integer, max_dt::Real, first_dt::Real = min(0.05, max_dt), keep_step_pattern::Bool = false, isotherm::Mocca.AbstractIsotherm = haghpanah2013_isotherm(p), gas::Mocca.Gas = haghpanah2013_gas(p)) -> Mocca.Process
 
 The four-step VSA cycle as a Mocca process on `ncells` cells, with the column wall:
@@ -229,16 +264,8 @@ function cycle_process(
     )
     timestepping = haghpanah2013_timestepping(max_dt, first_dt, keep_step_pattern)
     o, e = p.operating, p.energy
-    devices = ((FEED_DEVICE, :feed, :bottom), (PRODUCT_DEVICE, :product, :top), (EXTRACT_DEVICE, :extract, :bottom))
-    fs = haghpanah2013_flowsheet(p, gas, isotherm, ncells, Mocca.WithWall(), devices)
-    cycle = Mocca.Cycle(
-        [
-            Mocca.Pressurise(o.t_press; to = o.P_H, device = FEED_DEVICE),
-            Mocca.Adsorb(o.t_ads; velocity = o.v_feed, pressure = o.P_H, feed_device = FEED_DEVICE, outlet = PRODUCT_DEVICE),
-            Mocca.Blowdown(o.t_bd; to = o.P_I, through = :top, device = PRODUCT_DEVICE),
-            Mocca.Evacuate(o.t_evac; to = o.P_L, through = :bottom, device = EXTRACT_DEVICE),
-        ],
-    )
+    fs = haghpanah2013_flowsheet(p, gas, isotherm, ncells, Mocca.WithWall(), CYCLE_DEVICES)
+    cycle = four_step_cycle(o, o.v_feed)
     return Mocca.Process(
         fs, cycle; timestepping, ramp_rate = o.λ,
         ambient_pressure = e.P_atm, pump_efficiency = e.η, heat_capacity_ratio = e.γ,
