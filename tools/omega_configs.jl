@@ -269,7 +269,9 @@ The basis of one member from the measurement member's run directory `run` in the
 `root`, whose config.toml must be `text` byte for byte and whose provenance must be
 finished: `mac_member_s` (s), its load and build times (`load_timing.toml`) plus the wall
 times of its Newton start (`css_timing.csv`) and its cycles (`timing.csv`), and `peak`, its
-`maxrss_bytes`. `ArgumentError` naming the run otherwise. Plan Sec. 4.
+`maxrss_bytes`; and the times read, `script_start`, `loaded` and `built` (s), which
+projection.toml records with the rest so that the basis can be rebuilt without results/.
+`ArgumentError` naming the run otherwise. Plan Sec. 4.
 """
 function measured_basis(root::AbstractString, run::AbstractString, text::AbstractString)
     directory = joinpath(root, run)
@@ -282,7 +284,10 @@ function measured_basis(root::AbstractString, run::AbstractString, text::Abstrac
     walls = (file::AbstractString) -> sum(parse(Float64, row["wall_s"]) for row in read_csv(joinpath(directory, file)))
     load_s, build_s = load["loaded"] - load["script_start"], load["built"] - load["loaded"]
     newton_s, cycles_s = walls("css_timing.csv"), walls("timing.csv")
-    return (; load_s, build_s, newton_s, cycles_s, mac_member_s = load_s + build_s + newton_s + cycles_s, peak = provenance["maxrss_bytes"])
+    return (;
+        load_s, build_s, newton_s, cycles_s, mac_member_s = load_s + build_s + newton_s + cycles_s, peak = provenance["maxrss_bytes"],
+        script_start = load["script_start"], loaded = load["loaded"], built = load["built"],
+    )
 end
 
 """
@@ -317,6 +322,7 @@ function array_projection(
             record, Dict{String, Any}(
                 "basis" => "measured", "basis_source" => source, "load_s" => measured.load_s, "build_s" => measured.build_s,
                 "newton_s" => measured.newton_s, "cycles_s" => measured.cycles_s, "peak_source" => "maxrss_bytes of the measurement run (Mac)",
+                "script_start" => measured.script_start, "loaded" => measured.loaded, "built" => measured.built,
             )
         )
     end

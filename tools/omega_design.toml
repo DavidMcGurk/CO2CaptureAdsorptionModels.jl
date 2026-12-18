@@ -54,5 +54,5 @@ ratio_report = "mpc_training_report_20261214T162539.532Z_ce3abf5"
 # measured start and per-cycle cost in ratio_report's runs.csv. Once the member has run, put
 # its run directory name here and regenerate.
 [measurement]
-c1 = ""
-c2b = ""
+c1 = "omega_pulse_20261218T113949.880Z_07f8a5f"
+c2b = "omega_pulse_20261218T130957.918Z_07f8a5f"

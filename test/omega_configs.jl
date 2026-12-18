@@ -116,6 +116,9 @@ function oc_design(change::Function)
 end
 
 const OC_LAUNCH = TOML.parsefile(joinpath(OC_REPOSITORY, TOML.parsefile(OC_DESIGN)["launch"]))
+# The design with no measurement run named: the provisional basis, for the tests on
+# synthetic results roots (the committed design names the Mac measurement runs).
+const OC_PROVISIONAL = oc_design(parsed::AbstractDict -> (parsed["measurement"] = Dict{String, Any}("c1" => "", "c2b" => "")))
 const OC_REPORT = TOML.parsefile(OC_DESIGN)["cluster"]["ratio_report"]
 
 """
@@ -148,11 +151,25 @@ end
 """
     oc_committed_root() -> String
 
-A results root whose runs.csv holds the source rows the committed projection.toml records.
+A results root whose runs.csv holds the source rows the committed projection.toml records,
+and, for each array whose basis is a measurement run, that run rebuilt from the values
+projection.toml records: its config (the committed measurement config), its load times, one
+row each of its Newton and cycle wall times, and its peak memory.
 """
 function oc_committed_root()
     projection = TOML.parsefile(joinpath(OC_COMMITTED, "projection.toml"))
-    return oc_root([Dict{String, String}(row) for row in projection["ratio"]["source_rows"]]; report = projection["ratio"]["report"])
+    root = oc_root([Dict{String, String}(row) for row in projection["ratio"]["source_rows"]]; report = projection["ratio"]["report"])
+    for array in ("c1", "c2b")
+        p = projection[array]
+        p["basis"] == "measured" || continue
+        directory = mkpath(joinpath(root, p["basis_source"]))
+        cp(joinpath(OC_COMMITTED, relpath(p["measurement_config"], "experiments/configs/omega")), joinpath(directory, "config.toml"))
+        open(io -> TOML.print(io, Dict("maxrss_bytes" => p["peak_maxrss_bytes"], "end_time" => "recorded")), joinpath(directory, "provenance.toml"), "w")
+        open(io -> TOML.print(io, Dict("script_start" => p["script_start"], "loaded" => p["loaded"], "built" => p["built"])), joinpath(directory, "load_timing.toml"), "w")
+        write(joinpath(directory, "css_timing.csv"), "index,wall_s\n0,$(repr(p["newton_s"]))\n")
+        write(joinpath(directory, "timing.csv"), "cycle,wall_s\n1,$(repr(p["cycles_s"]))\n")
+    end
+    return root
 end
 
 """
@@ -168,7 +185,7 @@ end
 
 @testset "OM8 (a): the item 6 nodes are the six table loads and the anti-diagonal pairs at the off-relation loads, computed from the design files [plan Sec. 7, question 2 (a); D020]" begin
     output = joinpath(mktempdir(), "omega")
-    oc_generate(output, oc_root(oc_synthetic_rows(); report = OC_REPORT))
+    oc_generate(output, oc_root(oc_synthetic_rows(); report = OC_REPORT); design = OC_PROVISIONAL)
     nodes = TOML.parsefile(joinpath(output, "nodes.toml"))["nodes"]
     expected = oc_expected_nodes()
     @test length(nodes) == length(expected) == 12
@@ -188,7 +205,7 @@ end
 
 @testset "OM8 (b): per node and model 20 runs (1 reference, 8 pulse, 8 held, 3 floor) at the excitation amplitudes; C1 on the plant then mild1 and severe1 last, C2b at N = 30 [plan Secs. 3.6, 4; question 3 (a)]" begin
     output = joinpath(mktempdir(), "omega")
-    oc_generate(output, oc_root(oc_synthetic_rows(); report = OC_REPORT))
+    oc_generate(output, oc_root(oc_synthetic_rows(); report = OC_REPORT); design = OC_PROVISIONAL)
     design = TOML.parsefile(OC_DESIGN)
     omega_script = shared_sandbox(joinpath(OC_REPOSITORY, "experiments", "omega_pulse.jl"))
     amplitudes = Dict("t_ads" => OC_LAUNCH["excitation"]["amplitude_t_ads"], "P_I" => OC_LAUNCH["excitation"]["amplitude_P_I"])
@@ -267,7 +284,7 @@ end
         )
         @testset "$case" begin
             output = joinpath(mktempdir(), "omega")
-            oc_generate(output, oc_root(rows; report = OC_REPORT))
+            oc_generate(output, oc_root(rows; report = OC_REPORT); design = OC_PROVISIONAL)
             projection = TOML.parsefile(joinpath(output, "projection.toml"))
             @test projection["ratio"]["ratio"] == ratio
             for (array, manifest) in (("c1", "omega_c1.toml"), ("c2b", "omega_c2b.toml"))
@@ -293,7 +310,7 @@ end
     design = TOML.parsefile(OC_DESIGN)
     root = oc_root(oc_synthetic_rows(); report = OC_REPORT)
     provisional = joinpath(mktempdir(), "omega")
-    oc_generate(provisional, root)
+    oc_generate(provisional, root; design = OC_PROVISIONAL)
     measurement = TOML.parsefile(joinpath(provisional, "projection.toml"))["c1"]["measurement_config"]
     run_id = "omega_pulse_20261218T180000.000Z_0000000"
     directory = mkpath(joinpath(root, run_id))
@@ -303,7 +320,7 @@ end
     open(io -> TOML.print(io, Dict("script_start" => 0.0, "loaded" => 8.0, "built" => 24.0)), joinpath(directory, "load_timing.toml"), "w")
     write(joinpath(directory, "css_timing.csv"), "index,wall_s\n0,256.0\n1,32.0\n")
     write(joinpath(directory, "timing.csv"), "cycle,wall_s\n1,4.0\n2,6.0\n3,2.0\n")
-    design_path = oc_design(parsed::AbstractDict -> (parsed["measurement"]["c1"] = run_id))
+    design_path = oc_design(parsed::AbstractDict -> (parsed["measurement"] = Dict{String, Any}("c1" => run_id, "c2b" => "")))
     output = joinpath(mktempdir(), "omega")
     oc_generate(output, root; design = design_path)
     p = TOML.parsefile(joinpath(output, "projection.toml"))
@@ -323,5 +340,5 @@ end
     # A run of another config, or no such run, is refused.
     write(joinpath(directory, "config.toml"), read(joinpath(directory, "config.toml"), String) * "\n")
     @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = design_path)
-    @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = oc_design(parsed::AbstractDict -> (parsed["measurement"]["c1"] = "no_such_run")))
+    @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = oc_design(parsed::AbstractDict -> (parsed["measurement"] = Dict{String, Any}("c1" => "no_such_run", "c2b" => ""))))
 end
