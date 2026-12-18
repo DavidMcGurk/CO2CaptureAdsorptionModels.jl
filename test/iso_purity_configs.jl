@@ -183,7 +183,7 @@ end
     end
 end
 
-@testset "IP4 (d): the snapshot reads question 4 (b)'s target and the walltime basis from the named runs, pending without item 5 (A); the manifest's size follows from it [official-runs plan Secs. 3.5 (A), 4, 5, question 4 (b)]" begin
+@testset "IP4 (d): the snapshot reads question 4 (b)'s target, the walltime basis and the measured member from the named runs, pending without them; the manifest's size follows from it [official-runs plan Secs. 3.5 (A), 4 (amended 2026-12-18), 5, question 4 (b)]" begin
     input = TOML.parsefile(IC_INPUT)
     snapshot = (root::AbstractString) -> call_sandbox(IC_TOOL, :snapshot_inputs, IC_INPUT, root)
     synthetic = ic_results(input)
@@ -215,7 +215,32 @@ end
     mac = 10.0 + 30.5 + evaluations * (o.t_press + point.t_box[2] + o.t_bd + o.t_evac) / s["timing"]["basis_cycle_s"] * 12.0
     @test size.evaluations == evaluations
     @test size.walltime_s == ceil(Int, mac * 3.0 * input["cluster"]["safety_factor"])
-    @test size.memory_bytes == 2^20 * ceil(Int, 1500000000 * 1.1 / 0.75 / 2^20)
+    # Memory (amended 2026-12-18): the basis peak times the peak ratio over P7, at least the
+    # default request; 1.5e9 B × 1.1 / 0.75 is below 4 GiB, so the default applies.
+    @test size.memory_bytes == max(input["cluster"]["default_memory_bytes"], 2^20 * ceil(Int, 1500000000 * 1.1 / 0.75 / 2^20))
+    @test size.memory_bytes == input["cluster"]["default_memory_bytes"] && !size.measured
+    @test s["measurement"]["status"] == "pending" && s["measurement"]["member"] == input["measurement"]["member"]
+    # A named measurement run is read: its peak is the basis, 5e9 B × 1.1 / 0.75 above the default.
+    measured_root = ic_results(input).root
+    directory = ic_run(measured_root, "iso_purity_cell_20261218T200000.000Z_0000000")
+    ic_toml(joinpath(directory, "provenance.toml"), Dict{String, Any}("dirty" => false, "end_time" => "t1", "maxrss_bytes" => 5_000_000_000))
+    ic_write(joinpath(directory, "config.toml"), "# the member's config\n")
+    measured_input = joinpath(mktempdir(), "design.toml")
+    open(io -> TOML.print(io, merge(input, Dict{String, Any}("measurement" => merge(input["measurement"], Dict{String, Any}("run" => basename(directory)))))), measured_input, "w")
+    m = call_sandbox(IC_TOOL, :snapshot_inputs, measured_input, measured_root)
+    @test m["measurement"]["status"] == "read" && m["measurement"]["maxrss_bytes"] == 5_000_000_000
+    sized = call_sandbox(IC_TOOL, :projection, input, m, point, 10, 2)
+    @test sized.measured && sized.memory_bytes == 2^20 * ceil(Int, 5_000_000_000 * 1.1 / 0.75 / 2^20)
+    @test sized.walltime_s == size.walltime_s
+    # A named run that is not finished is refused.
+    ic_run(measured_root, basename(directory); finished = false)
+    @test_throws ArgumentError call_sandbox(IC_TOOL, :snapshot_inputs, measured_input, measured_root)
+    # The configs step refuses a measurement run whose config is not the member's as generated.
+    bad_inputs = joinpath(mktempdir(), "inputs.toml")
+    open(io -> TOML.print(io, merge(TOML.parsefile(joinpath(IC_REPOSITORY, input["inputs"])), Dict{String, Any}("measurement" => m["measurement"]))), bad_inputs, "w")
+    bad_input = joinpath(mktempdir(), "design.toml")
+    open(io -> TOML.print(io, merge(input, Dict{String, Any}("inputs" => bad_inputs))), bad_input, "w")
+    @test_throws ArgumentError ic_generate(bad_input)
     @test size.core_hours_walltime == 10 * size.walltime_s / 3600
     # The committed manifest passes the array-manifest checks and lists every C2a config once.
     array = Module(gensym(:array_manifest))

@@ -289,7 +289,7 @@ end
     @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), mktempdir())
 end
 
-@testset "OM8 (e): with a measurement member's run ID, its array's basis is that run: Mac member time and peak read from its files; a run of another config is refused [plan Sec. 4]" begin
+@testset "OM8 (e): with a measurement member's run ID, its array's basis is that run: Mac member time and peak read from its files, the peak scaled by the cluster/Mac peak ratio; a run of another config is refused [plan Sec. 4, amended 2026-12-18]" begin
     design = TOML.parsefile(OC_DESIGN)
     root = oc_root(oc_synthetic_rows(); report = OC_REPORT)
     provisional = joinpath(mktempdir(), "omega")
@@ -311,7 +311,9 @@ end
     @test p["c1"]["basis"] == "measured" && p["c1"]["basis_source"] == run_id
     @test p["c1"]["mac_member_s"] == mac_member
     @test p["c1"]["walltime_s"] == ceil(Int, design["cluster"]["safety_factor"] * 3.0 * mac_member)
-    @test p["c1"]["memory_bytes"] == OC_MIB * ceil(Int, peak / (design["cluster"]["memory_fraction"] * OC_MIB))
+    # The Mac peak times the largest cluster/Mac peak ratio of the rows, stem a's 2 GiB over 1 GiB.
+    @test p["c1"]["peak_scale"] == 2.0 && p["ratio"]["peak_ratio"] == 2.0
+    @test p["c1"]["memory_bytes"] == OC_MIB * ceil(Int, peak * 2 / (design["cluster"]["memory_fraction"] * OC_MIB))
     @test TOML.parsefile(joinpath(output, "cluster", "omega_c1.toml"))["job"]["walltime_s"] == p["c1"]["walltime_s"]
     @test !occursin("PROVISIONAL", read(joinpath(output, "cluster", "omega_c1.toml"), String))
     @test p["c2b"]["basis"] == "provisional"

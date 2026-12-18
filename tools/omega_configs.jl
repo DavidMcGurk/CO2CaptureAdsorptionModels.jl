@@ -236,16 +236,18 @@ end
 From the runs.csv of the pilot report `report` in the results `root` (its complete rows,
 `RUNS_COLUMNS` only, kept as text in `source_rows`): `ratio`, the largest per-member
 cluster/Mac ratio of `newton_s` and of `cycle_wall_mean_s` over the stems with a complete
-row on both machines and both values (with its `stem` and `quantity`); and the provisional
-basis of one member, the largest Mac `startup_s` and `cycle_wall_mean_s` (s) and the largest
-cluster `maxrss_bytes`. Plan Sec. 4.
+row on both machines and both values (with its `stem` and `quantity`); `peak_ratio`, the
+largest per-member cluster/Mac ratio of `maxrss_bytes` over the stems with a complete row on
+both machines; and the provisional basis of one member, the largest Mac `startup_s` and
+`cycle_wall_mean_s` (s) and the largest cluster `maxrss_bytes`. Plan Sec. 4.
 """
 function ratio_basis(root::AbstractString, report::AbstractString)
     rows = [Dict(c => get(row, c, "") for c in RUNS_COLUMNS) for row in read_csv(joinpath(root, report, "runs.csv")) if row["complete"] == "true"]
     on = (machine::AbstractString) -> [row for row in rows if row["machine"] == machine]
-    ratio, stem, quantity = 0.0, "", ""
+    ratio, stem, quantity, peak_ratio = 0.0, "", "", 0.0
     for mac in on("mac"), cluster in on("cluster")
         mac["stem"] == cluster["stem"] || continue
+        peak_ratio = max(peak_ratio, parse(Float64, cluster["maxrss_bytes"]) / parse(Float64, mac["maxrss_bytes"]))
         for q in ("newton_s", "cycle_wall_mean_s")
             (isempty(mac[q]) || isempty(cluster[q])) && continue
             r = parse(Float64, cluster[q]) / parse(Float64, mac[q])
@@ -255,7 +257,7 @@ function ratio_basis(root::AbstractString, report::AbstractString)
     ratio > 0 || throw(ArgumentError("the runs.csv of $(repr(report)) has no stem with complete Mac and cluster rows"))
     value = (machine::AbstractString, q::AbstractString) -> maximum(parse(Float64, row[q]) for row in on(machine))
     return (;
-        report, source_rows = rows, ratio, stem, quantity, mac_startup_s = value("mac", "startup_s"),
+        report, source_rows = rows, ratio, stem, quantity, peak_ratio, mac_startup_s = value("mac", "startup_s"),
         mac_cycle_s = value("mac", "cycle_wall_mean_s"), peak = round(Int, value("cluster", "maxrss_bytes")),
     )
 end
@@ -290,8 +292,10 @@ The projection of one array of `members` members of `cycles` cycles each (plan S
 the Mac time of one member, `measured.mac_member_s` (s) or, provisionally, the rehearsal's
 Mac start-up plus `cycles` × its per-cycle cost; `projected_member_s` = `ratio.ratio` × that;
 `walltime_s` = ceil(`safety_factor` × projected); `memory_bytes`, the basis peak over
-`memory_fraction` in whole MiB, at least `default_memory_bytes`; and the core-hours of the
-projected members and of their walltimes.
+`memory_fraction` in whole MiB, at least `default_memory_bytes`, with a measured (Mac) peak
+first scaled by the larger of 1 and `ratio.peak_ratio` (the provisional peak is a cluster
+peak already); and the core-hours of the projected members and of their walltimes. The
+memory rule is the one of `tools/iso_purity_configs.jl` (plan Sec. 4, amended 2026-12-18).
 """
 function array_projection(
         cluster::AbstractDict, ratio::NamedTuple, members::Integer, cycles::Integer, measured::Union{Nothing, NamedTuple},
@@ -300,7 +304,7 @@ function array_projection(
     record = Dict{String, Any}("members" => members, "cycles_per_member" => cycles)
     if measured === nothing
         mac_member = ratio.mac_startup_s + cycles * ratio.mac_cycle_s
-        peak = ratio.peak
+        peak, peak_scale = ratio.peak, 1.0
         merge!(
             record, Dict{String, Any}(
                 "basis" => "provisional", "basis_source" => ratio.report, "mac_startup_s" => ratio.mac_startup_s,
@@ -308,7 +312,7 @@ function array_projection(
             )
         )
     else
-        mac_member, peak = measured.mac_member_s, measured.peak
+        mac_member, peak, peak_scale = measured.mac_member_s, measured.peak, max(1.0, ratio.peak_ratio)
         merge!(
             record, Dict{String, Any}(
                 "basis" => "measured", "basis_source" => source, "load_s" => measured.load_s, "build_s" => measured.build_s,
@@ -318,12 +322,12 @@ function array_projection(
     end
     projected = ratio.ratio * mac_member
     walltime = ceil(Int, cluster["safety_factor"] * projected)
-    memory = max(cluster["default_memory_bytes"], MIB * ceil(Int, peak / (cluster["memory_fraction"] * MIB)))
+    memory = max(cluster["default_memory_bytes"], MIB * ceil(Int, peak * peak_scale / (cluster["memory_fraction"] * MIB)))
     return merge!(
         record, Dict{String, Any}(
             "mac_member_s" => mac_member, "projected_member_s" => projected, "safety_factor" => cluster["safety_factor"],
-            "walltime_s" => walltime, "peak_maxrss_bytes" => peak, "memory_fraction" => cluster["memory_fraction"],
-            "memory_bytes" => memory, "p7_at_default" => peak <= cluster["memory_fraction"] * cluster["default_memory_bytes"],
+            "walltime_s" => walltime, "peak_maxrss_bytes" => peak, "peak_scale" => peak_scale, "memory_fraction" => cluster["memory_fraction"],
+            "memory_bytes" => memory, "p7_at_default" => peak * peak_scale <= cluster["memory_fraction"] * cluster["default_memory_bytes"],
             "core_hours_projected" => members * projected / 3600, "core_hours_walltime" => members * walltime / 3600,
         )
     )
@@ -422,7 +426,7 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
     projection = Dict{String, Any}(
         "ratio" => Dict{String, Any}(
             "report" => ratio.report, "ratio" => ratio.ratio, "stem" => ratio.stem, "quantity" => ratio.quantity,
-            "source_rows" => [Dict{String, Any}(r) for r in ratio.source_rows],
+            "peak_ratio" => ratio.peak_ratio, "source_rows" => [Dict{String, Any}(r) for r in ratio.source_rows],
         ),
     )
     manifests = Dict{String, String}()

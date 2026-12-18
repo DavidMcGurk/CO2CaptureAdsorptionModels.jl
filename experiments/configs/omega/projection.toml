@@ -16,6 +16,7 @@ memory_bytes = 4294967296
 memory_fraction = 0.75
 p7_at_default = true
 peak_maxrss_bytes = 3055079424
+peak_scale = 1.0
 peak_source = "largest cluster maxrss_bytes of the report's complete runs"
 projected_member_s = 3269.5029578696895
 safety_factor = 2.0
@@ -37,12 +38,14 @@ memory_bytes = 4294967296
 memory_fraction = 0.75
 p7_at_default = true
 peak_maxrss_bytes = 3055079424
+peak_scale = 1.0
 peak_source = "largest cluster maxrss_bytes of the report's complete runs"
 projected_member_s = 3269.5029578696895
 safety_factor = 2.0
 walltime_s = 6540
 
 [ratio]
+peak_ratio = 1.0416696959359324
 quantity = "cycle_wall_mean_s"
 ratio = 2.8585981939591316
 report = "mpc_training_report_20261214T162539.532Z_ce3abf5"

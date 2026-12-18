@@ -34,9 +34,21 @@ plant_run = "css_cycle_20261215T153222.330Z_33efce4"
 timing_run = "css_cycle_20261210T183138.939Z_b98f7a2"
 report_run = "mpc_training_report_20261214T162539.532Z_ce3abf5"
 
-# Sec. 4: the stated operational safety factor on the projected walltime (not a result criterion).
+# Sec. 4: the stated operational safety factor on the projected walltime (not a result
+# criterion), and the default request below which no task's memory is set (as
+# tools/omega_design.toml; amended 2026-12-18).
 [cluster]
 safety_factor = 2.0
+default_memory_bytes = 4294967296   # 4 GiB
+
+# Sec. 4 (decision of 2026-12-18): the memory basis of C2a is one full member run on the Mac,
+# not a single Newton solve. member: the cell measured, at the highest-load corner of the node
+# grid (largest y_feed and flow factor) and the middle P_I level. run: its run directory once it
+# has run; the snapshot then reads its peak. While empty, the basis is the timing run's single
+# solve, labelled provisional in the manifest.
+[measurement]
+member = "cell_y8_f8_p5"
+run = ""
 
 # Item 5 (B), (C) and the plant pair on the Mac: runs at once.
 [batch]
