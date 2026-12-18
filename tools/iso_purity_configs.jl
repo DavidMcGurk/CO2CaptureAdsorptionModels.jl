@@ -173,9 +173,11 @@ The snapshot of the runs of the input file at `input_path` under the results roo
 `results` (see the file header): `[bias]` (question 4 (b)), `[timing]` (the Mac basis of
 one N = 30 Newton route: load and build time, compile time and solve time without
 compilation, in s, the peak memory in bytes and the basis cycle's duration in s) and
-`[ratio]` (`machine_ratios` and P7's `memory_fraction` of the report's config). The bias
-is `"pending"` if either run is absent or unfinished; the timing and report runs are
-required.
+`[ratio]` (`machine_ratios` and P7's `memory_fraction` of the report's config) and
+`[measurement]` (the measured C2a member and, once its run is named, that run's peak memory
+in bytes and the SHA-256 of its config; otherwise `"pending"`). The bias is `"pending"` if
+either run is absent or unfinished; the timing and report runs, and a named measurement
+run, are required.
 """
 function snapshot_inputs(input_path::AbstractString, results::AbstractString)
     input = TOML.parsefile(input_path)
@@ -228,7 +230,21 @@ function snapshot_inputs(input_path::AbstractString, results::AbstractString)
         "memory_fraction" => TOML.parsefile(report_config_path)["criteria"]["memory_fraction"],
         "runs_csv_sha256" => file_sha256(runs_path), "config_sha256" => file_sha256(report_config_path),
     )
-    return Dict{String, Any}("bias" => bias, "timing" => timing, "ratio" => ratio)
+    measurement = Dict{String, Any}("member" => input["measurement"]["member"])
+    run = input["measurement"]["run"]
+    if isempty(run)
+        measurement["status"] = "pending"
+    else
+        finished_clean(results, run) || throw(ArgumentError("the measurement run $run is not a finished clean run under $results"))
+        config_path = run_file(results, run, "config.toml")
+        merge!(
+            measurement, Dict{String, Any}(
+                "status" => "read", "run" => run, "maxrss_bytes" => TOML.parsefile(run_file(results, run, "provenance.toml"))["maxrss_bytes"],
+                "config_sha256" => file_sha256(config_path),
+            ),
+        )
+    end
+    return Dict{String, Any}("bias" => bias, "timing" => timing, "ratio" => ratio, "measurement" => measurement)
 end
 
 """
@@ -378,8 +394,10 @@ of one member, load and build plus compilation once, plus the evaluation bound
 (`chain_evaluation_bound` of the grid for `targets` targets) times the basis solve time
 scaled by the longest cycle in the box over the basis cycle; times the largest
 cluster/Mac time ratio and the input's safety factor, rounded up to whole s, as
-`walltime_s`. Memory: the basis peak times the larger of 1 and the cluster/Mac peak
-ratio, over P7's memory fraction, rounded up to whole MiB. Core-hours of the `members`
+`walltime_s`. Memory: the peak of the measured member if the snapshot has read it, else the
+basis solve's, times the larger of 1 and the cluster/Mac peak ratio, over P7's memory
+fraction, rounded up to whole MiB, and at least the input's `default_memory_bytes` (the rule
+of `tools/omega_configs.jl`; plan Sec. 4, amended 2026-12-18). Core-hours of the `members`
 one-core tasks at the projected time and at the walltime.
 """
 function projection(input::AbstractDict, inputs::AbstractDict, point::NamedTuple, members::Integer, targets::Integer)
@@ -392,9 +410,14 @@ function projection(input::AbstractDict, inputs::AbstractDict, point::NamedTuple
     cluster_s = mac_s * ratio["time_ratio"]
     safety = input["cluster"]["safety_factor"]
     walltime_s = ceil(Int, cluster_s * safety)
-    memory_bytes = MIB_BYTES * ceil(Int, timing["maxrss_bytes"] * max(1.0, ratio["maxrss_ratio"]) / ratio["memory_fraction"] / MIB_BYTES)
+    measured = inputs["measurement"]["status"] == "read"
+    peak = measured ? inputs["measurement"]["maxrss_bytes"] : timing["maxrss_bytes"]
+    memory_bytes = max(
+        input["cluster"]["default_memory_bytes"],
+        MIB_BYTES * ceil(Int, peak * max(1.0, ratio["maxrss_ratio"]) / ratio["memory_fraction"] / MIB_BYTES),
+    )
     return (;
-        evaluations, scale, mac_s, cluster_s, safety, walltime_s, memory_bytes,
+        evaluations, scale, mac_s, cluster_s, safety, walltime_s, peak, measured, memory_bytes,
         core_hours_projected = members * cluster_s / 3600, core_hours_walltime = members * walltime_s / 3600,
     )
 end
@@ -503,6 +526,14 @@ function generate(input_path::AbstractString)
         "# Item 5 (B), (C) and the plant's diagnostic pair on the Mac. Run from the repository root:\n" *
         "#     julia --project experiments/launch.jl $config_dir/item5/batch.toml\n" * sprint(io -> TOML.print(io, batch; sorted = true))
 
+    # The measured member's run must be of the config generated here.
+    measurement = inputs["measurement"]
+    haskey(files, "c2a/$(measurement["member"]).toml") ||
+        throw(ArgumentError("[measurement] member $(repr(measurement["member"])) is not a C2a cell"))
+    if measurement["status"] == "read" && bytes2hex(sha256(files["c2a/$(measurement["member"]).toml"])) != measurement["config_sha256"]
+        throw(ArgumentError("the measurement run $(measurement["run"]) is not a run of $(measurement["member"]) as generated"))
+    end
+
     # The C2a manifest with its projected size.
     targets = second == "pending" ? 1 : 2
     size = projection(input, inputs, point, length(cluster_members), targets)
@@ -522,7 +553,10 @@ function generate(input_path::AbstractString)
         "  evaluations per member at most $(size.evaluations) ($targets target(s), $(point.steps) grid steps, chain_evaluation_bound);",
         "  Mac per member $(size.mac_s) s; times the cluster/Mac ratio $(ratio["time_ratio"]) ($(ratio["time_ratio_quantity"]) of $(ratio["time_ratio_stem"]),",
         "  runs.csv of $(ratio["run"])) = $(size.cluster_s) s; times the operational safety factor $(size.safety) = walltime_s $(size.walltime_s).",
-        "  Memory: peak $(timing["maxrss_bytes"]) bytes times max(1, cluster/Mac peak ratio $(ratio["maxrss_ratio"])) over P7's $(ratio["memory_fraction"]), whole MiB.",
+        size.measured ?
+            "  Memory: peak $(size.peak) bytes of the measured member $(inputs["measurement"]["member"]), run $(inputs["measurement"]["run"])," :
+            "  Memory, PROVISIONAL until the measured member $(inputs["measurement"]["member"]) has run on the Mac: peak $(size.peak) bytes of the basis solve,",
+        "  times max(1, cluster/Mac peak ratio $(ratio["maxrss_ratio"])) over P7's $(ratio["memory_fraction"]), whole MiB, at least $(input["cluster"]["default_memory_bytes"]) bytes.",
         "  Fallback cycles of question 14 (b) are not in the basis (it was not frozen).",
         "  Core-hours: $(size.core_hours_projected) projected, $(size.core_hours_walltime) at the walltime.",
     ]

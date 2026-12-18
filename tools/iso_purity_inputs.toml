@@ -15,6 +15,10 @@ second_target_purity = 0.8998687904665859
 status = "read"
 target_purity = 0.9
 
+[measurement]
+member = "cell_y8_f8_p5"
+status = "pending"
+
 [ratio]
 config_sha256 = "b0f1bff484e600413e3421d01a12f54936e3a9a1544570d922d1fb55f11938f7"
 maxrss_ratio = 1.0416696959359324
