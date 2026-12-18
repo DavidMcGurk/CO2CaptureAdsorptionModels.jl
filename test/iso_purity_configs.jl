@@ -184,8 +184,13 @@ end
 end
 
 @testset "IP4 (d): the snapshot reads question 4 (b)'s target, the walltime basis and the measured member from the named runs, pending without them; the manifest's size follows from it [official-runs plan Secs. 3.5 (A), 4 (amended 2026-12-18), 5, question 4 (b)]" begin
+    # The committed input names the Mac measurement run, which the synthetic roots below do
+    # not hold: the synthetic snapshots use a copy with no measurement run named.
     input = TOML.parsefile(IC_INPUT)
-    snapshot = (root::AbstractString) -> call_sandbox(IC_TOOL, :snapshot_inputs, IC_INPUT, root)
+    input["measurement"] = merge(input["measurement"], Dict{String, Any}("run" => ""))
+    pending_input = joinpath(mktempdir(), "design.toml")
+    open(io -> TOML.print(io, input), pending_input, "w")
+    snapshot = (root::AbstractString) -> call_sandbox(IC_TOOL, :snapshot_inputs, pending_input, root)
     synthetic = ic_results(input)
     s = snapshot(synthetic.root)
     # Closed form: the controller's cycle-0 purity and the plant's last row (frozen steps).

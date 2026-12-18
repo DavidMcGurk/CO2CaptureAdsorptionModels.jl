@@ -7,7 +7,7 @@
 #   evaluations per member at most 28 (2 target(s), 7000 grid steps, chain_evaluation_bound);
 #   Mac per member 1946.2837709751975 s; times the cluster/Mac ratio 2.8585981939591316 (cycle_wall_mean_s of mpc_train_pilot_training_r9,
 #   runs.csv of mpc_training_report_20261214T162539.532Z_ce3abf5) = 5563.643272641668 s; times the operational safety factor 2.0 = walltime_s 11128.
-#   Memory, PROVISIONAL until the measured member cell_y8_f8_p5 has run on the Mac: peak 2018623488 bytes of the basis solve,
+#   Memory: peak 3048275968 bytes of the measured member cell_y8_f8_p5, run iso_purity_cell_20261218T131200.230Z_07f8a5f,
 #   times max(1, cluster/Mac peak ratio 1.0416696959359324) over P7's 0.75, whole MiB, at least 4294967296 bytes.
 #   Fallback cycles of question 14 (b) are not in the basis (it was not frozen).
 #   Core-hours: 893.2738365519122 projected, 1786.6622222222222 at the walltime.

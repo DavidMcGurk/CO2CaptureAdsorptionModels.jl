@@ -16,8 +16,11 @@ status = "read"
 target_purity = 0.9
 
 [measurement]
+config_sha256 = "f3e68a23e797454d2d262fe36128a2d125b5da40b8b5baab6e30c9acca5c914d"
+maxrss_bytes = 3048275968
 member = "cell_y8_f8_p5"
-status = "pending"
+run = "iso_purity_cell_20261218T131200.230Z_07f8a5f"
+status = "read"
 
 [ratio]
 config_sha256 = "b0f1bff484e600413e3421d01a12f54936e3a9a1544570d922d1fb55f11938f7"

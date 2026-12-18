@@ -48,7 +48,7 @@ default_memory_bytes = 4294967296   # 4 GiB
 # solve, labelled provisional in the manifest.
 [measurement]
 member = "cell_y8_f8_p5"
-run = ""
+run = "iso_purity_cell_20261218T131200.230Z_07f8a5f"
 
 # Item 5 (B), (C) and the plant pair on the Mac: runs at once.
 [batch]
