@@ -48,6 +48,7 @@ include("plant/estimator.jl")
 include("plant/nomad.jl")
 include("plant/controller.jl")
 include("plant/state_io.jl")
+include("gp/data.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -111,5 +112,8 @@ export refinement_ratios, refinement_differences, apparent_order, extrapolated_v
 export extrapolated_relative_error, gci_fine, discretisation_error, classify_sequence, near_noise_floor
 export step_measure, step_measure_bounds, two_variable_error, pair_error, measured_pair_error, numerical_error_bar
 export iteration_error, iteration_error_small, one_third_check
+# PSE Gaussian processes: the data layer (docs/plans/pse-gaussian-processes.md, Sec. 11.1).
+export GPRunEntry, GPRunInfo, GPSample, read_run_list, gp_run_info, gp_samples, thin_samples, sample_keys_csv
+export validation_split, in_band, decision_states, run_orders, learning_curve_cycles
 
 end

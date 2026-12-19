@@ -1,6 +1,6 @@
 # PSE 2027: the four sparse Gaussian processes
 
-Status: approved by the user 2026-12-18; questions 1, 2 and 4-10 answered (Sec. 12), question 3 deferred; specs titsias2009, perdikaris2017 and kennedy2001 verified 2026-12-19 (Sec. 2). Test list 1 (Sec. 11.1) for approval; no code before each test list is approved. Every run longer than a few minutes is asked for separately, with its estimate. Line references are to `origin/main` at 142be39. Schedule and working state: `docs/plans/local/pse-gaussian-processes-state.md` (untracked).
+Status: approved by the user 2026-12-18; questions 1, 2 and 4-10 answered (Sec. 12), question 3 deferred; specs titsias2009, perdikaris2017 and kennedy2001 verified 2026-12-19 (Sec. 2). Test list 1 (Sec. 11.1) approved 2026-12-19; no code before each test list is approved. Every run longer than a few minutes is asked for separately, with its estimate. Line references are to `origin/main` at 142be39. Schedule and working state: `docs/plans/local/pse-gaussian-processes-state.md` (untracked).
 
 **Scope.** Fitting, accuracy, calibration, learning curves, single decisions and timing of the four sparse Gaussian processes (GPs) of the PSE 2027 paper (`docs/setup-todo.md`, MPC section, "PSE 2027"), on the training data of launch 651797. Not in scope: the closed-loop harness, the estimators and the Monte Carlo (MPC pipeline session); the controller-model predictions W19 and the stage 3 interface (`predict_cycle`, the mapping), which this work consumes; analytical physics features, derivative observations and PDE-exact kernels (setup-todo: later or discussed only).
 
@@ -99,7 +99,7 @@ Language and environment: Julia, this package's environment (question 1). A new 
 
 ## 11. Test list
 
-Test list 1 below is complete (data, samples, splits, dataset report) and is for approval. Test list 2 (sparse GP, models, metrics, evaluators, the rho criterion) follows before that code.
+Test list 1 below (data, samples, splits, dataset report) was approved by the user on 2026-12-19. Test list 2 (sparse GP, models, metrics, evaluators, the rho criterion) follows before that code.
 
 ### 11.1 Test list 1: data, samples, splits and the dataset report
 

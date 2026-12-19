@@ -1,0 +1,13 @@
+# Smoke config of experiments/gp_dataset_report.jl. Test GD12 (test/gp_data.jl) replaces
+# batch, run_list and runs_root with fixture paths under mktempdir().
+seed = 20261219
+
+[inputs]
+batch = "fixture/batch.toml"
+run_list = "fixture/run_list.toml"
+runs_root = "fixture/runs"
+bounds_from = "experiments/configs/mpc_training/launch/mpc_train_launch_training_r1.toml"
+band_from = "tools/mpc_training_design_launch.toml"
+
+[statistics]
+lags = [1]

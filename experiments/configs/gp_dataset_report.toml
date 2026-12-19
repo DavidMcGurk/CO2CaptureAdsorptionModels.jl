@@ -1,0 +1,16 @@
+# Dataset report of the PSE Gaussian processes on the training-data launch 651797
+# (docs/plans/pse-gaussian-processes.md, Sec. 3 and Sec. 11.1). Paths are relative to the
+# repository root.
+seed = 20261219   # required of every config; the report draws nothing at random
+
+[inputs]
+# The array check of the launch: its [[members]] name the 138 runs and their labels.
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+# Decision bounds and held-out band as the launch used them.
+bounds_from = "experiments/configs/mpc_training/launch/mpc_train_launch_training_r1.toml"
+band_from = "tools/mpc_training_design_launch.toml"
+
+[statistics]
+lags = [1, 2, 5, 10]   # cycles

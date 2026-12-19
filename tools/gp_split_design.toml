@@ -1,0 +1,10 @@
+# Design of the validation split of the PSE Gaussian processes
+# (docs/plans/pse-gaussian-processes.md, question 4 (a)): per plant and policy of the
+# training runs, the number of validation runs drawn. Read by tools/gp_split.jl, which
+# writes experiments/configs/gp/split.toml.
+seed = 20261219
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+default_count = 1   # validation runs per policy of each mismatched plant
+
+[counts]
+nominal = 5   # validation runs per policy of the nominal plant

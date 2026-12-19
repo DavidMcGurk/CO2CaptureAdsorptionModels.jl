@@ -48,6 +48,9 @@ const FAST_GROUPS = [
         "iso_purity_configs.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
+        # PSE Gaussian processes, test list 1: the data layer, the split tool and the
+        # dataset report's smoke run (GD1-GD12), on synthetic run directories.
+        "gp_data.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
         # The combined count of the groups' logs (tools/fast_tier_counts.jl).
