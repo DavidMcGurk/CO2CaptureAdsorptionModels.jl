@@ -288,6 +288,28 @@ const CYCLE_TIMING_COLUMNS = ["cycle", "wall_s", "maxrss_bytes"]
 inventory_values(inventory::NamedTuple) = Any[inventory.gas..., inventory.adsorbed...]
 
 """
+    chosen_candidate(search::SearchResult) -> Union{Nothing, CandidateRow}
+
+The candidate row of the search's decision, `nothing` if it chose none. NOMAD can
+evaluate one decision more than once in a search (r7, 2026-12-19: the same decision in
+blocks 1 and 3), so several successful rows may hold it; each is the same prediction, and
+the first is returned. Error, naming the decision, if no successful row holds it or two
+of them differ.
+"""
+function chosen_candidate(search::SearchResult)
+    search.decision === nothing && return nothing
+    (; t_ads, P_I) = search.decision
+    matches = filter(r -> r.ok && (r.t_ads, r.P_I) == (t_ads, P_I), search.rows)
+    isempty(matches) && error("no successful candidate row holds the chosen decision t_ads = $t_ads s, P_I = $P_I Pa")
+    prediction = (r::CandidateRow) -> (r.Pu, r.Re, r.beta, r.Re_omega)
+    all(r -> isequal(prediction(r), prediction(first(matches))), matches) || error(
+        "the candidate rows of the chosen decision t_ads = $t_ads s, P_I = $P_I Pa differ: " *
+            join(string.(prediction.(matches)), ", "),
+    )
+    return first(matches)
+end
+
+"""
     write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, wall_s::Real, pending::AbstractVector) -> Nothing
 
 Appends the rows of the cycle `record` to the run's tables: its cycle row; per decision
@@ -321,10 +343,7 @@ function write_closed_loop_cycle(
     decisions = filter(q -> q.label === :decision, record.points)
     for (j, plan_record) in enumerate(record.plans)
         search = j <= length(searches) ? searches[j] : nothing
-        chosen = nothing
-        if search !== nothing && search.decision !== nothing
-            chosen = only(filter(r -> r.ok && (r.t_ads, r.P_I) == (search.decision.t_ads, search.decision.P_I), search.rows))
-        end
+        chosen = search === nothing ? nothing : chosen_candidate(search)
         plan = plan_record.plan
         append_output(
             run, "decisions.csv",

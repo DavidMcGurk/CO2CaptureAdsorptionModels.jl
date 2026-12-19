@@ -150,6 +150,22 @@ end
     @test config["timing"]["start"] != 0
 end
 
+@testset "The chosen candidate's row when NOMAD evaluated the chosen decision more than once [closed-loop plan Sec. 2.4; r7 failure of 2026-12-19]" begin
+    sandbox = shared_sandbox(CL_SCRIPT)
+    row = (block::Int, t_ads::Float64, Pu::Float64) -> CandidateRow{Float64}(block, t_ads, 47600.0, true, Pu, 0.89, -0.004, 0.887, "")
+    failed = CandidateRow{Float64}(2, 112.69, 47600.0, false, NaN, NaN, NaN, NaN, "IncompleteSegment")
+    decision = CycleDecision{Float64}(112.69, 47600.0)
+    search = (rows::Vector) -> SearchResult{Float64}(decision, false, nothing, rows, 0, 1)
+    # As r7's cycle 1, point 7: one decision in blocks 1 and 3, the same prediction.
+    duplicated = search([row(1, 112.69, 0.8995), failed, row(2, 112.29, 0.9001), row(3, 112.69, 0.8995)])
+    @test call_sandbox(sandbox, :chosen_candidate, duplicated) === duplicated.rows[1]
+    single = search([row(1, 112.29, 0.9), row(2, 112.69, 0.8995)])
+    @test call_sandbox(sandbox, :chosen_candidate, single) === single.rows[2]
+    @test call_sandbox(sandbox, :chosen_candidate, SearchResult{Float64}(nothing, false, nothing, [row(1, 112.69, 0.8995)], 0, 1)) === nothing
+    @test_throws "differ" call_sandbox(sandbox, :chosen_candidate, search([row(1, 112.69, 0.8995), row(3, 112.69, 0.8996)]))
+    @test_throws "no successful candidate row" call_sandbox(sandbox, :chosen_candidate, search([failed, row(1, 112.29, 0.9)]))
+end
+
 @testset "CL16: the fixed nominal rung through the harness equals run_cycle with NominalPolicy, two cycles [closed-loop plan Sec. 2.4; determinism]" begin
     sandbox = shared_sandbox(CL_SCRIPT)
     config = TOML.parsefile(cl_config((parsed::AbstractDict) -> parsed["rung"]["kind"] = "nominal"))
