@@ -1,0 +1,28 @@
+# Smoke configuration of experiments/closed_loop_report.jl (test CL21 of the closed-loop
+# plan): the report over the smoke run of experiments/closed_loop.jl (two cycles of
+# re-planning with NoCorrection, the first a warm-up), which the test copies into a
+# temporary results root under the directory name below. One Mac run, no [inputs] and no
+# pairs or sizing runs, so CP1's exit codes, array check and backup, CP1 itself, CP4-CP7,
+# CP8's real-time check and CP9 are not evaluated. Not a result.
+seed = 1
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# As experiments/configs/closed_loop_report.toml.
+[criteria]
+b_fp_mol = 1.0e-12
+memory_fraction = 0.75
+cost_cycles = 250
+cost_rungs = ["replanning", "single"]
+cost_machine = "cluster"
+qos_walltime_s = 259200.0
+qos_fraction = 0.5
+delta_Pu = 0.0015
+
+[[runs]]
+id = "smoke"
+machine = "mac"
+directory = "closed_loop_report_smoke_run"

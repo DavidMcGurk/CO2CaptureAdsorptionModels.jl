@@ -11,6 +11,7 @@ module CO2CaptureAdsorptionModels
 using Dates: Dates, DateTime, UTC, now
 using LinearAlgebra: BLAS
 import Mocca
+using NOMAD_jll: NOMAD_jll
 using SHA: sha256
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -42,6 +43,10 @@ include("plant/measurement.jl")
 include("plant/feed.jl")
 include("plant/excitation.jl")
 include("plant/driver.jl")
+include("plant/predict.jl")
+include("plant/estimator.jl")
+include("plant/nomad.jl")
+include("plant/controller.jl")
 include("plant/state_io.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
@@ -84,6 +89,12 @@ export CycleNumerics, CycleModel, cycle_model, advance, advance_to, IncompleteSe
 export SegmentRecord, Ledger, ledger_moles, segment_ledger, combine, cycle_outcome
 export bed_inventory, mean_temperatures, balance_residual, balance_bound
 export DecisionTiming, single_decision_timing, no_decision_timing, check_timing, earliest_stop, next_decision_time
+export check_closed_loop_timing, check_causal
+export PredictedCycle, CyclePrediction, predict_cycle
+export NomadSettings, NomadEvaluation, NomadOutcome, nomad_search
+export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, search_decision, CandidateRefused
+export predicted_outcome, ClosedLoopPolicy, initial_closed_loop_state, end_cycle, decision_seed
+export Estimator, NoCorrection, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate
 export PlanRecord, admit_plan, latest_accepted, plan_in_force, merge_boundaries, resolve_stop
 export MeasurementSet, Measurement, MeasurementSeries, signal_names, measure, measurement_series
 export FeedTrajectory, constant_feed, table_feed, feed_at, hold_times, segment_feed, FeedDesign
@@ -92,7 +103,7 @@ export feed_trajectory, accepted_feed_trajectory
 export ExcitationPolicy, ExcitationBlock, ExcitationSchedule, EXCITATION_CLASSES, baseline_decision, class_counts
 export space_filling_count, excitation_schedule, excited_decision
 export CyclePolicy, NominalPolicy, PrecommittedPolicy, SingleDecision, initial_plan, plan
-export Observation, RecordedPoint, CycleRecord, run_cycle
+export Observation, InputPiece, RecordedPoint, CycleRecord, run_cycle
 export write_states, read_state
 
 # Refinement analysis of X1 (W7).

@@ -46,6 +46,8 @@ const FAST_GROUPS = [
         "omega_configs.jl",
         # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
         "iso_purity_configs.jl",
+        # The closed-loop pilot's generated configs (W28; CL20, no simulation).
+        "closed_loop_configs.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
         # The combined count of the groups' logs (tools/fast_tier_counts.jl).
@@ -106,6 +108,16 @@ const FAST_GROUPS = [
         # The plant interface, stage 2, the cycle driver (PI12, PI13 (b), PI23) on the N = 10
         # fixture models.
         "plant/driver.jl",
+        # The closed-loop harness (PR A): the closed-loop timing rule (CL1-CL3), the
+        # prediction (W17; PI30-PI32, PI41), the input pieces (W24; CL25), NoCorrection (W25;
+        # CL5, CL7-CL9, CL26), the NOMAD wrapper (W30; CL24) and the controller (W26; CL3,
+        # CL10-CL15, CL23), on the driver's fixture runs (plant/driver_helpers.jl).
+        "plant/closed_loop_timing.jl",
+        "plant/predict.jl",
+        "plant/inputs.jl",
+        "plant/estimator.jl",
+        "plant/nomad.jl",
+        "plant/controller.jl",
     ],
     # Experiments whose smoke runs reuse none of smoke.jl's.
     "experiments" => [
@@ -121,6 +133,11 @@ const FAST_GROUPS = [
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",
+        # The closed-loop script (W27; CL6, CL16-CL19), the decision timing (W21b; CL22) and
+        # the pilot report (W29; CL21), whose smoke run reuses closed_loop.jl's when it exists.
+        "closed_loop.jl",
+        "decision_timing.jl",
+        "closed_loop_report.jl",
     ],
 ]
 
@@ -130,6 +147,7 @@ const FAST_GROUP_ORDER = [
     ("haghpanah2013/smoke.jl", "haghpanah2013/chunks.jl", "PF9 reads SMOKE_RUNS, filled by smoke.jl's test sets"),
     ("haghpanah2013/smoke.jl", "haghpanah2013/convergence_log.jl", "IR8 reuses SMOKE_RUNS when smoke.jl has run"),
     ("mpc_training.jl", "mpc_training_report.jl", "TD15 reuses mpc_training.jl's runs when they exist"),
+    ("closed_loop.jl", "closed_loop_report.jl", "CL21 reuses closed_loop.jl's smoke run when it exists"),
 ]
 
 # Files that are the first of their group, so that nothing has run before them in the
