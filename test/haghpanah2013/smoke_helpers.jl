@@ -43,7 +43,7 @@ const SMOKE_CONFIGS = (
     "css_cost_probe_smoke.toml", "x2d_productivity_basis_smoke.toml", "x2b_exit_velocity_smoke.toml",
     "x2c_front_time_smoke.toml", "css_cycle_smoke.toml", "x1_report_smoke.toml", "mpc_training_smoke.toml",
     "mpc_training_mismatch_smoke.toml", "mpc_training_report_smoke.toml", "nominal_retune_smoke.toml", "ward2022_comparison_smoke.toml",
-    "omega_pulse_smoke.toml",
+    "omega_pulse_smoke.toml", "closed_loop_smoke.toml", "decision_timing_smoke.toml", "closed_loop_report_smoke.toml",
 )
 
 """

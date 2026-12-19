@@ -1,0 +1,108 @@
+# Design file of the closed-loop pilot (docs/plans/mpc-closed-loop-harness.md, Sec. 5, W28;
+# decisions of 2026-12-18). tools/closed_loop_configs.jl turns it into one run config of
+# experiments/closed_loop.jl per run, a run list, the launcher batch config (Mac runs) and
+# the cluster array manifest (cluster runs):
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design.toml experiments/configs/closed_loop/pilot
+#
+# The plant, feed, mismatch, numerics, Newton start, decision bounds, recording times and
+# measurements are those of one generated launch config (`base`), so that the pilot runs on
+# the training data's design (decision 1): its seed, departures and feed included. Times
+# in s, pressures in Pa, fractions dimensionless.
+set = "pilot"
+base = "experiments/configs/mpc_training/launch/mpc_train_launch_test_r23.toml"
+provisional = [
+    "run.warmup_cycles", "run.cycles", "timing.t_solve", "controller.omega", "controller.t_ads_scale",
+    "controller.P_I_scale", "controller.numerics", "controller.search", "batch.concurrency",
+    "batch.member_timeout", "cluster.memory_bytes", "cluster.walltime_s", "decision_timing.repeats",
+]
+
+# Sec. 5: 5 warm-up cycles after the Newton start, then 30.
+[run]
+cycles = 35
+warmup_cycles = 5
+states_cycles_per_file = 10
+
+# t_solve: from the launch design's [timing] t_solve (t_solve_launch) for phase A, or from
+# the snapshot of W21b's kept run (tools/decision_timing_snapshot.jl) for phase B
+# (decision 2). Under question 2 (a') fine = coarse = t_solve; start, window and min_gap
+# are the base config's.
+[timing]
+t_solve_from = "design"
+design = "tools/mpc_training_design_launch.toml"
+snapshot = "tools/closed_loop_t_solve.toml"
+
+# The physics-only controller (Sec. 2.3): Pu_min the study's target; omega PROVISIONAL
+# (mpc-bench-6); scales the bound half-widths of [decision_offsets] (t_ads offset −20/+50 s
+# gives 20 s on its smaller side; P_I ±20 kPa); one worker (Monte Carlo runs, [execution]
+# = (1, 1)).
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 20.0
+P_I_scale = 20000.0
+workers = 1
+
+# Parent question 23 (a), provisional: N = 30, max_dt 1 s, first_dt 0.05 s, T* 1e-6;
+# min_dt 2^-6 s as the plant tests'.
+[controller.numerics]
+ncells = 30
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# Decision 3: NOMAD's budget and sizes in the scaled variables (10 s and 10 kPa; 0.2 s and
+# 200 Pa), PROVISIONAL, measured by phase A.
+[controller.search]
+max_evaluations = 20
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+direction_type = "ORTHO N+1 QUAD"
+block_size = 4
+
+# W21b's kept run (Sec. 2.1): the configs' plant and controller with NoCorrection,
+# 2 decisions discarded for compilation, then 10 timed (PROVISIONAL count); one worker,
+# one thread ([execution] of the base); the budget a multiple of the block size.
+[decision_timing]
+discarded = 2
+repeats = 10
+
+# Launcher batch of the Mac runs (r7, Sec. 5: member_timeout 5 h, PROVISIONAL).
+[batch]
+concurrency = 1
+member_timeout = 18000.0
+prepare = true
+
+# Cluster jobs (decision 3, PROVISIONAL): 8 GiB, 12 h.
+[cluster]
+memory_bytes = 8589934592
+walltime_s = 43200
+
+# Phase A (no W16): r2, r5 and r6 on the cluster, r7 on the Mac; r2 and r6 identical but
+# for their stem (CP4), r7 as r6 on the Mac (CP7). Phase B (r1, r3, r4, r8-r10, full_state)
+# comes with PR B.
+[[runs]]
+name = "r2"
+rung = "replanning"
+estimator = "no_correction"
+machine = "cluster"
+
+[[runs]]
+name = "r5"
+rung = "nominal"
+estimator = "no_correction"
+machine = "cluster"
+
+[[runs]]
+name = "r6"
+rung = "replanning"
+estimator = "no_correction"
+machine = "cluster"
+
+[[runs]]
+name = "r7"
+rung = "replanning"
+estimator = "no_correction"
+machine = "mac"
