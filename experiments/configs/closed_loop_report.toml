@@ -1,0 +1,76 @@
+# Pilot report of the closed-loop runs (docs/plans/mpc-closed-loop-harness.md, Sec. 5,
+# W29): criteria CP1-CP9 of Sec. 5 from the pilot's run directories, phase A (r2, r5, r6
+# on the cluster, r7 on the Mac).
+# Run: julia --project experiments/closed_loop_report.jl experiments/configs/closed_loop_report.toml
+#
+# The run directory names in [[runs]] and the [inputs] are filled in once phase A has run
+# (cluster array from experiments/configs/closed_loop/pilot/, copied back into results/;
+# r7 by the launcher on the Mac); the report refuses a name that is not a directory of the
+# results root. Until then this file is a template and is not run. Phase B adds r1, r3, r4
+# and r8-r10.
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Inputs that the run directories do not hold; each is optional, and a criterion whose
+# input is absent is "not evaluated".
+# array_manifest: the pilot's array manifest (repository path); CP5 reads [job] memory_bytes.
+# array_check: the run directory of experiments/array_check.jl for that manifest (CP1).
+# sacct_export: `sacct -j <array job> -P --format=JobID,State,ExitCode > <file>` (CP1).
+# backup_log: the results backup's log, ~/Library/Logs/ccam-results-backup.log (CP1).
+# timed_budget_run: W21b's kept run directory; CP8's real-time check reads its config's
+#   [controller.search] max_evaluations.
+# Paths other than array_manifest are relative to the results root or absolute.
+[inputs]
+# array_manifest = "experiments/configs/closed_loop/pilot/cluster/FILL_IN.toml"
+# array_check = "FILL_IN_after_phase_A"
+# sacct_export = "FILL_IN_after_phase_A"
+# backup_log = "FILL_IN_after_phase_A"
+# timed_budget_run = "FILL_IN_after_W21b"
+
+[criteria]
+b_fp_mol = 1.0e-12                   # CP2: INV-6 with B_fp = 1e-12 mol
+memory_fraction = 0.75               # CP5: as P7
+cost_cycles = 250                    # CP6: the parent's run length, a stand-in
+cost_rungs = ["replanning", "single"]  # CP6: the rungs with an estimator, by [rung] kind
+cost_machine = "cluster"             # CP6: the QOS is the cluster's
+qos_walltime_s = 259200.0            # CP6: 72 h QOS limit
+qos_fraction = 0.5                   # CP6: at most half of it
+delta_Pu = 0.0015                    # CP8: question 7's band, PROVISIONAL
+
+# One entry per pilot run: its ID in the plan's Sec. 5, the machine, and its run
+# directory in the results root.
+[[runs]]
+id = "r2"
+machine = "cluster"
+directory = "FILL_IN_after_phase_A_r2"
+
+[[runs]]
+id = "r5"
+machine = "cluster"
+directory = "FILL_IN_after_phase_A_r5"
+
+[[runs]]
+id = "r6"
+machine = "cluster"
+directory = "FILL_IN_after_phase_A_r6"
+
+[[runs]]
+id = "r7"
+machine = "mac"
+directory = "FILL_IN_after_phase_A_r7"
+
+# CP4: r2 is r6 repeated as its own task.
+[determinism]
+runs = ["r2", "r6"]
+
+# CP7: the Mac run first, the cluster run second.
+[machines]
+runs = ["r7", "r6"]
+
+# CP9: the severe draw under seeds s1-s4 (phase B; not evaluated in phase A).
+[sizing]
+runs = ["r3", "r8", "r9", "r10"]

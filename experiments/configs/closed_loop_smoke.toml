@@ -1,0 +1,106 @@
+# Smoke configuration of experiments/closed_loop.jl (W27; tests CL16-CL19 of the closed-loop
+# plan): two cycles of re-planning with NoCorrection, the first a warm-up cycle, an N = 10
+# plant from the initial bed and an N = 5 controller from its own Newton steady state.
+# Every value is a smoke input chosen to run in seconds around the base case of Table 4
+# (t_ads = 15 s, P_I = 0.2 bar), not a design value of the pilot. Not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s; 2^-6
+nonlinear_tolerance = 1e-6  # Mocca's default
+simulator = "fresh"
+
+[run]
+cycles = 2
+warmup_cycles = 1
+states_cycles_per_file = 2  # both cycles in one state file, written at the last cycle
+
+[initial]
+route = "initial_bed"
+
+# Bounds on the decision (s, Pa).
+[decision_bounds]
+t_ads_min = 10.0
+t_ads_max = 20.0
+P_I_min = 15000.0
+P_I_max = 30000.0
+
+# Decisions back to back, fine = coarse = t_solve (closed-loop plan, question 2 (a')), s.
+[timing]
+start = 4.0
+coarse = 4.0
+fine = 4.0
+window = 3.0
+t_solve = 4.0
+min_gap = 0.015625
+
+[recording]
+adsorption_times = [7.0]
+
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]
+P_positions = [0.0, 1.0]
+wall = true
+sampling_interval = 2.0
+
+[feed]
+kind = "constant"
+
+[estimator]
+kind = "no_correction"
+
+[rung]
+kind = "replanning"
+
+# The physics-only controller (W26): purity target and omega dimensionless, scales in s
+# and Pa; one worker.
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 5.0
+P_I_scale = 5000.0
+workers = 1
+
+[controller.numerics]
+ncells = 5
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# The controller's Newton start (question 4 (a)); small caps for the smoke test.
+[controller.css]
+method = "newton"
+tol = 1e-9
+handover = 3
+krylov = "auto"
+coarse_cells = "none"
+max_cycles = 500
+warm_start = false
+confirm_cycles = 1
+confirm_nonlinear_tolerance = 1e-8
+fallback_max_cycles = 3
+nonlinear_tolerance = 1e-8
+keep_step_pattern = false
+
+# NOMAD (W30): budget, frame and mesh sizes in the scaled variables, block size.
+[controller.search]
+max_evaluations = 8
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.001, 0.001]
+direction_type = "ORTHO N+1 QUAD"
+block_size = 4
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

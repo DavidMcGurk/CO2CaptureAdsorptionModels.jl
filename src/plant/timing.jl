@@ -158,6 +158,49 @@ function check_timing(timing::DecisionTiming; max_dt::Real, first_dt::Real, min_
 end
 
 """
+    check_closed_loop_timing(timing::DecisionTiming) -> DecisionTiming
+
+`timing`, or an `ArgumentError` naming the interval and `t_solve` in s if re-planning
+(`:repeated`) has `fine < t_solve` or `coarse < t_solve`. With both at least `t_solve`,
+each decision point is at least `t_solve` after the one before, so at most one decision is
+in flight and the policy state and next decision time depend only on plans already in
+force. `:single` and `:none` are accepted. Closed-loop plan Sec. 2.1, question 1 (a).
+"""
+function check_closed_loop_timing(timing::DecisionTiming)
+    timing.points === :repeated || return timing
+    for (name, interval) in ((:fine, timing.fine), (:coarse, timing.coarse))
+        interval >= timing.t_solve || throw(
+            ArgumentError(
+                "closed-loop runs need $name >= t_solve, got $name = $(with_unit(interval, "s")) " *
+                    "and t_solve = $(with_unit(timing.t_solve, "s"))",
+            ),
+        )
+    end
+    return timing
+end
+
+"""
+    check_causal(timing::DecisionTiming, tau::Real, returned::AbstractVector{<:Real}) -> Nothing
+
+`nothing`, or an `ArgumentError` naming `tau_prev + t_solve` and `tau` (s) if the decision
+point `tau` (s) is earlier than `tau_prev + t_solve` for any earlier decision point
+`tau_prev` in `returned` (s) of the same cycle: the decision computed at `tau_prev` would
+still be running at `tau`. Closed-loop plan Sec. 2.1, question 1 (a).
+"""
+function check_causal(timing::DecisionTiming, tau::Real, returned::AbstractVector{<:Real})
+    for tau_prev in returned
+        ready = earliest_stop(timing, tau_prev)
+        ready <= tau || throw(
+            ArgumentError(
+                "decision point tau = $(with_unit(tau, "s")) is before tau_prev + t_solve = $(with_unit(ready, "s")) " *
+                    "of the decision at tau_prev = $(with_unit(tau_prev, "s"))",
+            ),
+        )
+    end
+    return nothing
+end
+
+"""
     earliest_stop(timing::DecisionTiming, tau::Real) -> Real
 
 The earliest stop (s) a plan computed at the decision time `tau` (s) can ask for,
