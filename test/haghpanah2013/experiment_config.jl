@@ -257,6 +257,28 @@ end
         false
     end
     @test mpc_loaded
+    # The closed-loop configs (W27 of the closed-loop plan) by their script's
+    # closed_loop_settings: an mpc_training config's plant tables plus [estimator], [rung]
+    # and [controller], so not readable by mpc_training_settings.
+    closed_loop = Module(gensym(:closed_loop))
+    closed_loop_loaded = try
+        Base.include(closed_loop, joinpath(root, "experiments", "closed_loop.jl"))
+        true
+    catch caught
+        caught isa SystemError || rethrow()
+        false
+    end
+    @test closed_loop_loaded
+    # The decision-timing configs (W21b): a closed-loop config plus [decision_timing].
+    decision_timing = Module(gensym(:decision_timing))
+    decision_timing_loaded = try
+        Base.include(decision_timing, joinpath(root, "experiments", "decision_timing.jl"))
+        true
+    catch caught
+        caught isa SystemError || rethrow()
+        false
+    end
+    @test decision_timing_loaded
     # The array manifests of the Slurm wrapper (W14 of the MPC plan; [job] and [[members]],
     # no [phases]) are checked by its own reader, read_array_manifest, which also expands
     # the members with the launcher's batch_plan.
@@ -267,6 +289,10 @@ end
     # throughput report below.
     mpc_report = Module(gensym(:mpc_training_report))
     Base.include(mpc_report, joinpath(root, "experiments", "mpc_training_report.jl"))
+    # The closed-loop pilot report configs (W29 of the closed-loop plan) by their script's
+    # report_settings, likewise in a synthetic results root with a directory for each run.
+    closed_loop_report = Module(gensym(:closed_loop_report))
+    Base.include(closed_loop_report, joinpath(root, "experiments", "closed_loop_report.jl"))
     # The iso-purity cell configs (official-runs plan Sec. 2.4; a [cell] table) by their
     # script's cell_settings.
     iso_purity = shared_sandbox(joinpath(root, "experiments", "iso_purity_cell.jl"))
@@ -294,6 +320,7 @@ end
     array_manifests = String[]
     run_lists = String[]
     mpc_report_configs = String[]
+    closed_loop_report_configs = String[]
     iso_purity_configs = String[]
     omega_configs = String[]
     omega_data = String[]
@@ -304,6 +331,24 @@ end
     end
     @testset "$(relpath(file, root))" for file in sort!(files)
         config = TOML.parsefile(file)
+        # The generated closed-loop pilot (W28, experiments/configs/closed_loop/): run configs by
+        # closed_loop_settings, the batch by the launcher, the manifest by its reader, the run
+        # list against the configs beside it.
+        if occursin(joinpath("configs", "closed_loop", ""), file)
+            if haskey(config, "phases")
+                @test launcher_loaded && !isempty(withenv(() -> call_sandbox(launcher, :batch_plan, config, root), TEST_GIT_ENV...))
+            elseif haskey(config, "job") && haskey(config, "members")
+                @test !isempty(withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...).members)
+            elseif basename(file) == "run_list.toml"
+                stems = sort!([splitext(f)[1] for f in readdir(dirname(file)) if startswith(f, "closed_loop_")])
+                @test sort!([entry["stem"] for entry in config["runs"]]) == stems
+            elseif startswith(basename(file), "decision_timing")
+                @test decision_timing_loaded && call_sandbox(decision_timing, :decision_timing_settings, config, root) isa NamedTuple
+            else
+                @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
+            end
+            continue
+        end
         # The generated MPC training configs (W12 of the MPC plan, experiments/configs/mpc_training/):
         # run configs by mpc_training_settings, the batch by the launcher, the manifest by its
         # reader, the run list against the configs beside it.
@@ -340,6 +385,13 @@ end
                 haskey(run, machine) && mkpath(joinpath(runs_root, run[machine]))
             end
             @test call_sandbox(mpc_report, :report_settings, config, runs_root, root) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "closed_loop_report")
+            push!(closed_loop_report_configs, relpath(file, root))
+            runs_root = mktempdir()
+            foreach(run -> mkpath(joinpath(runs_root, run["directory"])), config["runs"])
+            @test call_sandbox(closed_loop_report, :report_settings, config, runs_root, root) isa NamedTuple
             continue
         end
         if haskey(config, "phases")
@@ -387,6 +439,14 @@ end
         if startswith(basename(file), "x2c_front_time")
             push!(x2c_configs, relpath(file, root))
             @test x2c_loaded && call_sandbox(x2c, :x2c_settings, config, root) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "closed_loop")
+            @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "decision_timing")
+            @test decision_timing_loaded && call_sandbox(decision_timing, :decision_timing_settings, config, root) isa NamedTuple
             continue
         end
         if startswith(basename(file), "mpc_training")
@@ -549,6 +609,8 @@ end
             "mpc_training_report_smoke.toml",
         ],
     )
+    # W29 of the closed-loop plan: the pilot report config and its smoke config.
+    @test closed_loop_report_configs == joinpath.("experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_smoke.toml"])
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")
     rehearsal = joinpath("experiments", "configs", "mpc_training", "rehearsal")

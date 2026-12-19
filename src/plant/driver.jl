@@ -44,6 +44,48 @@ struct SingleDecision{V <: Real} <: CyclePolicy
 end
 
 """
+    InputPiece{V <: Real}
+
+One piece of the plant's inputs between two estimator calls, as the closed-loop
+estimators receive them: the `step`, its step-local start `t_start` and end `t_end` (s),
+the commanded `decision` over it (the plan in force) and the `feed` applied over it (the
+measured feed, noise-free; parent plan Sec. 2.7). Read from a segment record, which holds
+the same values. Closed-loop plan Sec. 2.2 (question 3 (a)).
+
+    InputPiece(step::Symbol, t_start::Real, t_end::Real, decision::CycleDecision, feed::FeedInput) -> InputPiece
+
+Promotes the times, decision and feed to one number type. `ArgumentError` for an unknown
+step, and from `check_segment` (s) unless `t_end > t_start >= 0`, both finite.
+"""
+struct InputPiece{V <: Real}
+    step::Symbol
+    t_start::V
+    t_end::V
+    decision::CycleDecision{V}
+    feed::FeedInput{V}
+    function InputPiece{V}(
+            step::Symbol, t_start::Real, t_end::Real, decision::CycleDecision, feed::FeedInput,
+        ) where {V <: Real}
+        step_index(step)
+        check_segment(t_start, t_end)
+        return new{V}(step, t_start, t_end, CycleDecision{V}(decision.t_ads, decision.P_I), FeedInput{V}(feed.y_feed, feed.v_feed))
+    end
+end
+
+function InputPiece(step::Symbol, t_start::Real, t_end::Real, decision::CycleDecision, feed::FeedInput)
+    V = promote_type(typeof(t_start), typeof(t_end), typeof(decision.t_ads), typeof(feed.y_feed))
+    return InputPiece{V}(step, t_start, t_end, decision, feed)
+end
+
+"""
+    input_piece(record::SegmentRecord) -> InputPiece
+
+The input piece of the segment `record`: its step, times, decision and applied feed.
+"""
+input_piece(record::SegmentRecord{V}) where {V <: Real} =
+    InputPiece{V}(record.step, record.t_start, record.t_end, record.decision, record.feed_input)
+
+"""
     Observation{V <: Real, P <: CyclePosition, M <: MeasurementSeries, L <: Ledger, S <: Union{Nothing, PlantState}}
 
 What a policy is shown at a decision point, the noise-free part of the formal statement's
@@ -52,7 +94,8 @@ the `position` the plant returned there (step `:ads`, elapsed τ in s); the plan
 `in_force` there (rule 3); `earliest_stop`, τ plus `t_solve` (s), the earliest `t_ads` a
 plan returned now can have (rule 2); `measurements`,
 the noise-free series sampled since the previous decision point of the cycle (since the
-start of the cycle at the first), one per step with samples, in step order; the
+start of the cycle at the first), one per step with samples, in step order; `inputs`,
+the `InputPiece`s of the segments over the same span, in order; the
 `ledger` of the cycle so far; and the plant `state` at τ if the run grants full state
 access, otherwise `nothing`. Plan Secs. 2.2, 2.4.
 """
@@ -63,6 +106,7 @@ struct Observation{V <: Real, P <: CyclePosition, M <: MeasurementSeries, L <: L
     in_force::CycleDecision{V}
     earliest_stop::V
     measurements::Vector{M}
+    inputs::Vector{InputPiece{V}}
     ledger::L
     state::S
 end
@@ -358,12 +402,15 @@ end
 convert_decision(V::Type{<:Real}, decision::CycleDecision) = CycleDecision{V}(decision.t_ads, decision.P_I)
 
 """
-    series_of(set::MeasurementSet, samples::AbstractVector{<:Sample}) -> Vector{<:MeasurementSeries}
+    series_of(set::MeasurementSet, samples::AbstractVector{<:Sample{V}}) where {V <: Real} -> Vector{<:MeasurementSeries}
 
 `measurement_series` of `set` for each step that has samples in `samples`, in step order.
 """
-function series_of(set::MeasurementSet, samples::AbstractVector{<:Sample})
+function series_of(set::MeasurementSet, samples::AbstractVector{<:Sample{V}}) where {V <: Real}
     steps = [step for step in CYCLE_STEPS if any(s -> s.step === step, samples)]
+    # No sample at all (decision points closer than the sampling interval, or an interval
+    # longer than every step): an empty list of the samples' series type, not Any[].
+    isempty(steps) && return MeasurementSeries{V}[]
     return map(steps) do step
         taken = filter(s -> s.step === step, samples)
         measurement_series(set, step, [s.t for s in taken], [s.state for s in taken], [s.feed for s in taken])
@@ -371,18 +418,21 @@ function series_of(set::MeasurementSet, samples::AbstractVector{<:Sample})
 end
 
 """
-    observe(run::CycleRun, point::Integer, in_force::CycleDecision, earliest::Real, since::Integer, state_access::Bool) -> Observation
+    observe(run::CycleRun, point::Integer, in_force::CycleDecision, earliest::Real, since::Integer, since_segment::Integer, state_access::Bool) -> Observation
 
 The `Observation` at the run's current position, the decision point number `point`, with
 the plan `in_force`, the earliest stop `earliest` (s), the series of the run's samples
-from number `since` on, the ledger so far and, if `state_access`, the plant state.
+from number `since` on, the input pieces of its segments from number `since_segment` on,
+the ledger so far and, if `state_access`, the plant state.
 """
 function observe(
-        run::CycleRun, point::Integer, in_force::CycleDecision, earliest::Real, since::Integer, state_access::Bool,
-    )
+        run::CycleRun{V}, point::Integer, in_force::CycleDecision{V}, earliest::Real, since::Integer,
+        since_segment::Integer, state_access::Bool,
+    ) where {V <: Real}
     measurements = series_of(run.set, run.samples[since:end])
+    inputs = InputPiece{V}[input_piece(record) for record in run.segments[since_segment:end]]
     state = state_access ? run.state : nothing
-    return Observation(run.position.cycle, Int(point), run.position, in_force, earliest, measurements, run.ledger, state)
+    return Observation(run.position.cycle, Int(point), run.position, in_force, earliest, measurements, inputs, run.ledger, state)
 end
 
 """
@@ -461,13 +511,16 @@ function run_cycle(
     end
     effect_times = () -> V[earliest_stop(timing, r.tau) for r in records if r.status === :accepted]
     tau = next_decision_time(timing, nothing, initial, bounds)
-    point, since = 0, 1
+    point, since, since_segment = 0, 1, 1
     while tau !== nothing
         run_segments!(run, tau, vcat(times, effect_times()), times, (t_start::Real, t_end::Real) -> in_force_before(t_end))
         record_point!(run, :decision)
         point += 1
-        observation = observe(run, point, convert_decision(V, in_force(tau)), V(earliest_stop(timing, tau)), since, state_access)
+        observation = observe(
+            run, point, convert_decision(V, in_force(tau)), V(earliest_stop(timing, tau)), since, since_segment, state_access,
+        )
         since = length(run.samples) + 1
+        since_segment = length(run.segments) + 1
         proposal, policy_state = plan(policy, policy_state, observation)
         admitted = admit_plan(timing, tau, proposal, o, bounds)
         push!(records, PlanRecord{V}(admitted.tau, admitted.plan, admitted.status, admitted.reason))

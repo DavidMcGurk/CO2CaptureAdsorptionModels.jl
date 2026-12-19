@@ -1,0 +1,334 @@
+# Closed-loop harness, W30: the block-evaluation wrapper of NOMAD 4.5.1's C interface
+# (`NOMAD_jll` 4.5.1+0, pinned in Manifest.toml; header
+# include/interfaces/CInterface/NomadStdCInterface.h of its artifact). NOMAD is used as a
+# package, not as a specified method (closed-loop plan step 1b, amended 2026-12-18). The
+# search runs in Float64 only, NOMAD's own number type: an exception to the rule of
+# number-type genericity (CL24).
+
+"""
+    NomadSettings
+
+The settings of one NOMAD search, all config values: `max_evaluations`, the evaluation
+budget (MAX_BB_EVAL; NOMAD may exceed it within the last block); `initial_frame_size`
+and `min_mesh_size`, one entry per variable in its scaled unit (INITIAL_FRAME_SIZE,
+MIN_MESH_SIZE; the minimum is set on the mesh, since NOMAD maps a stop on the mesh size to
+its status 1 and a stop on the frame size to none, GH MainStep.cpp getRunFlag); `direction_type`, the poll directions (DIRECTION_TYPE); `seed` (SEED,
+non-negative); `block_size`, the candidates per block (BB_MAX_BLOCK_SIZE; never derived
+from the worker count, since NOMAD applies opportunism per block).
+
+    NomadSettings(; max_evaluations::Integer, initial_frame_size::AbstractVector{<:Real}, min_mesh_size::AbstractVector{<:Real}, direction_type::AbstractString, seed::Integer, block_size::Integer) -> NomadSettings
+
+`ArgumentError` naming the value for a budget or block size below 1, a negative seed,
+frame sizes that are not positive and finite, or of different lengths.
+"""
+struct NomadSettings
+    max_evaluations::Int
+    initial_frame_size::Vector{Float64}
+    min_mesh_size::Vector{Float64}
+    direction_type::String
+    seed::Int
+    block_size::Int
+end
+
+function NomadSettings(;
+        max_evaluations::Integer, initial_frame_size::AbstractVector{<:Real}, min_mesh_size::AbstractVector{<:Real},
+        direction_type::AbstractString, seed::Integer, block_size::Integer,
+    )
+    max_evaluations >= 1 || throw(ArgumentError("max_evaluations must be at least 1, got $max_evaluations"))
+    block_size >= 1 || throw(ArgumentError("block_size must be at least 1, got $block_size"))
+    seed >= 0 || throw(ArgumentError("seed must be non-negative, got $seed"))
+    for (name, sizes) in (("initial_frame_size", initial_frame_size), ("min_mesh_size", min_mesh_size))
+        all(s -> isfinite(s) && s > 0, sizes) || throw(ArgumentError("$name must be positive and finite, got $sizes"))
+    end
+    length(initial_frame_size) == length(min_mesh_size) || throw(
+        ArgumentError("initial_frame_size has $(length(initial_frame_size)) entries, min_mesh_size $(length(min_mesh_size))"),
+    )
+    return NomadSettings(
+        max_evaluations, Float64.(initial_frame_size), Float64.(min_mesh_size), String(direction_type), seed, block_size,
+    )
+end
+
+"""
+    NomadEvaluation
+
+One evaluation NOMAD asked for: the point `x`, the `outputs` the evaluator returned
+(objective, then constraint), whether it succeeded (`ok`) and the number of the
+`block` it came in (from 1, in call order).
+"""
+struct NomadEvaluation
+    x::Vector{Float64}
+    outputs::Vector{Float64}
+    ok::Bool
+    block::Int
+end
+
+"""
+    NomadOutcome
+
+The result of `nomad_search`: NOMAD's return `status` (header NomadStdCInterface.h:81-93),
+the chosen point `x`, its `outputs` as the evaluator returned them (not NOMAD's copy,
+which the C interface rounds to six decimals), whether it is `feasible`, and every
+`evaluation` in block order.
+"""
+struct NomadOutcome
+    status::Int
+    x::Vector{Float64}
+    outputs::Vector{Float64}
+    feasible::Bool
+    evaluations::Vector{NomadEvaluation}
+end
+
+"""
+    NomadContext
+
+The state shared with the C callbacks during one search: the `evaluate` function, the
+evaluation `record`, the number of blocks so far and the first exception the evaluator
+threw (with its backtrace), after which no point is evaluated.
+"""
+mutable struct NomadContext
+    const evaluate::Any
+    const record::Vector{NomadEvaluation}
+    blocks::Int
+    failure::Any
+end
+
+"""
+    evaluate_block!(context::NomadContext, k::Integer, n::Integer, x::Ptr{Cdouble}, out::Ptr{Cdouble}, count_eval::Ptr{Bool}, eval_ok::Ptr{Bool}) -> Nothing
+
+Evaluates the `k` points of `n` inputs at `x` (point after point) with the context's
+evaluator and writes the 2 outputs of each point to `out`, its success to `eval_ok` and
+`true` to `count_eval`, each at the point's own position, so the result does not depend
+on the order in which the evaluator computed them. An exception is stored in the context
+and every point of this and later blocks is returned as failed; nothing is thrown into C.
+"""
+function evaluate_block!(
+        context::NomadContext, k::Integer, n::Integer, x::Ptr{Cdouble}, out::Ptr{Cdouble}, count_eval::Ptr{Bool},
+        eval_ok::Ptr{Bool},
+    )
+    context.blocks += 1
+    points = [unsafe_load(x, (i - 1) * n + j) for j in 1:n, i in 1:k]
+    outputs, ok = fill(NaN, 2, k), fill(false, k)
+    if context.failure === nothing
+        try
+            returned_outputs, returned_ok = context.evaluate(points)
+            size(returned_outputs) == (2, k) && length(returned_ok) == k ||
+                error("the evaluator returned outputs of size $(size(returned_outputs)) and $(length(returned_ok)) flags for $k points")
+            # Converted here, inside the guard, so that a value of another type never fails below, in NOMAD's C frames.
+            outputs, ok = convert(Matrix{Float64}, returned_outputs), convert(Vector{Bool}, returned_ok)
+        catch exception
+            context.failure = (exception, catch_backtrace())
+            outputs, ok = fill(NaN, 2, k), fill(false, k)
+        end
+    end
+    for i in 1:k
+        # A failed point passes NaN, which NOMAD cannot parse as an output; the record keeps the evaluator's values.
+        unsafe_store!(out, ok[i] ? outputs[1, i] : NaN, 2 * (i - 1) + 1)
+        unsafe_store!(out, ok[i] ? outputs[2, i] : NaN, 2 * (i - 1) + 2)
+        unsafe_store!(eval_ok, ok[i], i)
+        unsafe_store!(count_eval, true, i)
+        push!(context.record, NomadEvaluation(points[:, i], outputs[:, i], ok[i], context.blocks))
+    end
+    return nothing
+end
+
+"""
+    nomad_block(block_size::Cint, nb_inputs::Cint, x::Ptr{Cdouble}, nb_outputs::Cint, out::Ptr{Cdouble}, count_eval::Ptr{Bool}, eval_ok::Ptr{Bool}, data::Ptr{Cvoid}) -> Nothing
+
+NOMAD's `Callback_BB_block` (header NomadStdCInterface.h:36-37): `evaluate_block!` on the
+context `data` points to.
+"""
+function nomad_block(
+        block_size::Cint, nb_inputs::Cint, x::Ptr{Cdouble}, nb_outputs::Cint, out::Ptr{Cdouble}, count_eval::Ptr{Bool},
+        eval_ok::Ptr{Bool}, data::Ptr{Cvoid},
+    )
+    evaluate_block!(unsafe_pointer_to_objref(data)::NomadContext, block_size, nb_inputs, x, out, count_eval, eval_ok)
+    return nothing
+end
+
+"""
+    nomad_single(nb_inputs::Cint, x::Ptr{Cdouble}, nb_outputs::Cint, out::Ptr{Cdouble}, count_eval::Ptr{Bool}, data::Ptr{Cvoid}) -> Bool
+
+NOMAD's `Callback_BB_single` (header NomadStdCInterface.h:34-35), which the C interface
+requires beside the block callback: one point as a block of one; its success.
+"""
+function nomad_single(
+        nb_inputs::Cint, x::Ptr{Cdouble}, nb_outputs::Cint, out::Ptr{Cdouble}, count_eval::Ptr{Bool}, data::Ptr{Cvoid},
+    )
+    ok = Ref(false)
+    GC.@preserve ok begin
+        evaluate_block!(
+            unsafe_pointer_to_objref(data)::NomadContext, 1, nb_inputs, x, out, count_eval,
+            Base.unsafe_convert(Ptr{Bool}, ok),
+        )
+    end
+    return ok[]
+end
+
+"""
+    add_nomad_parameter!(problem::Ptr{Cvoid}, line::AbstractString) -> Ptr{Cvoid}
+
+`problem` with the parameter line `line` ("KEYWORD value") added; an error naming it if
+NOMAD refuses it.
+"""
+function add_nomad_parameter!(problem::Ptr{Cvoid}, line::AbstractString)
+    ccall((:addNomadParam, NOMAD_jll.libnomadCInterface), Bool, (Ptr{Cvoid}, Cstring), problem, line) ||
+        throw(ArgumentError("NOMAD refused the parameter \"$line\""))
+    return problem
+end
+
+"""
+    check_nomad_settings(settings::NomadSettings) -> NomadSettings
+
+`settings`, or the `ArgumentError` of `add_nomad_parameter!` naming the line NOMAD refuses
+(an unknown `direction_type`, for example), found by passing the settings to a throwaway
+NOMAD problem of the settings' dimension; nothing is solved. Lets a config be refused
+before any run directory is made.
+"""
+function check_nomad_settings(settings::NomadSettings)
+    single = @cfunction(nomad_single, Bool, (Cint, Ptr{Cdouble}, Cint, Ptr{Cdouble}, Ptr{Bool}, Ptr{Cvoid}))
+    n = length(settings.initial_frame_size)
+    problem = ccall(
+        (:createNomadProblem, NOMAD_jll.libnomadCInterface), Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Cint, Cint), single, C_NULL, n, 2,
+    )
+    problem == C_NULL && error("NOMAD could not create the problem")
+    try
+        for line in nomad_parameter_lines(settings)
+            add_nomad_parameter!(problem, line)
+        end
+        add_nomad_directions!(problem, settings.direction_type)
+    finally
+        ccall((:freeNomadProblem, NOMAD_jll.libnomadCInterface), Cvoid, (Ptr{Cvoid},), problem)
+    end
+    return settings
+end
+
+"""
+    nomad_parameter_lines(settings::NomadSettings) -> Vector{String}
+
+The parameter lines `nomad_search` passes: outputs `OBJ PB`, display off, one NOMAD thread,
+and the budget, block size and seed of `settings` (the poll directions go through
+`add_nomad_directions!`).
+"""
+function nomad_parameter_lines(settings::NomadSettings)
+    return [
+        "BB_OUTPUT_TYPE OBJ PB", "DISPLAY_DEGREE 0", "NB_THREADS_PARALLEL_EVAL 1",
+        "MAX_BB_EVAL $(settings.max_evaluations)", "BB_MAX_BLOCK_SIZE $(settings.block_size)",
+        "SEED $(settings.seed)",
+    ]
+end
+
+"""
+    add_nomad_directions!(problem::Ptr{Cvoid}, direction_type::AbstractString) -> Ptr{Cvoid}
+
+`problem` with DIRECTION_TYPE set through NOMAD's typed setter (`addNomadStringParam`,
+which converts the name and refuses an unknown one; the generic line setter only warns,
+CPP L272-282), or an `ArgumentError` naming it.
+"""
+function add_nomad_directions!(problem::Ptr{Cvoid}, direction_type::AbstractString)
+    accepted = ccall(
+        (:addNomadStringParam, NOMAD_jll.libnomadCInterface), Bool, (Ptr{Cvoid}, Cstring, Cstring),
+        problem, "DIRECTION_TYPE", direction_type,
+    )
+    accepted || throw(ArgumentError("NOMAD refused direction_type = $(repr(direction_type))"))
+    return problem
+end
+
+"""
+    add_nomad_array!(problem::Ptr{Cvoid}, keyword::AbstractString, values::Vector{Float64}) -> Ptr{Cvoid}
+
+`problem` with the per-variable parameter `keyword` set to `values`; an error naming it
+if NOMAD refuses it.
+"""
+function add_nomad_array!(problem::Ptr{Cvoid}, keyword::AbstractString, values::Vector{Float64})
+    accepted = ccall(
+        (:addNomadArrayOfDoubleParam, NOMAD_jll.libnomadCInterface), Bool, (Ptr{Cvoid}, Cstring, Ptr{Cdouble}),
+        problem, keyword, values,
+    )
+    accepted || error("NOMAD refused $keyword = $values")
+    return problem
+end
+
+"""
+    nomad_search(evaluate::Any, x0::AbstractVector{<:Real}, lower::AbstractVector{<:Real}, upper::AbstractVector{<:Real}, settings::NomadSettings) -> NomadOutcome
+
+One NOMAD search (MADS with the progressive barrier) from `x0` over the box [`lower`,
+`upper`], minimising the first output subject to the second being at most 0. `evaluate`
+takes a block of points (a matrix, one column per point, Float64) and returns the
+outputs (2 × points: objective, constraint) and a success flag per point; a failed point
+is never chosen. A fresh NOMAD problem and result per call; display off, one NOMAD
+thread, outputs `OBJ PB`, the settings as given. The chosen point is NOMAD's first
+solution: its best feasible point if one was found, else its least-violation point
+(CPP L700-756; in the infeasible case index 0 is a least-h point, ties in cache order,
+ART CacheBase.hpp:406-409). The violation is h = max(constraint, 0)² (H_NORM L2, ART
+runAttributes:41), feasible if h < H_MIN + 1e-13 (GH src/Eval/Eval.cpp L143; ART
+Util/defines.hpp:113). Outputs reach NOMAD rounded to six decimals (`std::to_string`, CPP
+L586), so the chosen point's outputs are read from the evaluation record. If no
+evaluation succeeded, `x` and the outputs are empty. NOMAD's cache and random-number
+generator are process-wide (ART RNG.hpp:218-223, CacheBase.hpp:113) and reset after each
+solve (GH MainStep.cpp L1063-1091), so one search must not overlap another. Sources: CPP =
+GH interfaces/CInterface/NomadStdCInterface.cpp and GH = github.com/bbopt/nomad at tag
+v.4.5.1; ART = the installed `NOMAD_jll` 4.5.1+0 artifact's include/. An
+exception from `evaluate` is rethrown after the solve; an error for a NOMAD status of
+-7 or -8 (wrong parameters, evaluation error). `ArgumentError`, before NOMAD is called,
+naming the values for inconsistent dimensions, a lower bound not below the upper one,
+or `x0` outside the box. Closed-loop plan Sec. 2.3, step 1b.
+"""
+function nomad_search(
+        evaluate::Any, x0::AbstractVector{<:Real}, lower::AbstractVector{<:Real}, upper::AbstractVector{<:Real},
+        settings::NomadSettings,
+    )
+    n = length(x0)
+    length(lower) == n && length(upper) == n && length(settings.initial_frame_size) == n || throw(
+        ArgumentError(
+            "x0 has $n entries, lower $(length(lower)), upper $(length(upper)), the frame sizes " *
+                "$(length(settings.initial_frame_size))",
+        ),
+    )
+    all(lower .< upper) || throw(ArgumentError("lower must be below upper in every entry, got $lower and $upper"))
+    all(lower .<= x0 .<= upper) || throw(
+        ArgumentError("x0 = $x0 lies outside " * join(("[$(lower[j]), $(upper[j])]" for j in 1:n), " x ")),
+    )
+    context = NomadContext(evaluate, NomadEvaluation[], 0, nothing)
+    single = @cfunction(nomad_single, Bool, (Cint, Ptr{Cdouble}, Cint, Ptr{Cdouble}, Ptr{Bool}, Ptr{Cvoid}))
+    block = @cfunction(
+        nomad_block, Cvoid, (Cint, Cint, Ptr{Cdouble}, Cint, Ptr{Cdouble}, Ptr{Bool}, Ptr{Bool}, Ptr{Cvoid})
+    )
+    problem = ccall((:createNomadProblem, NOMAD_jll.libnomadCInterface), Ptr{Cvoid}, (Ptr{Cvoid}, Ptr{Cvoid}, Cint, Cint), single, block, n, 2)
+    problem == C_NULL && error("NOMAD could not create the problem")
+    result = ccall((:createNomadResult, NOMAD_jll.libnomadCInterface), Ptr{Cvoid}, ())
+    status, chosen, feasible = 0, Float64[], false
+    try
+        for line in nomad_parameter_lines(settings)
+            add_nomad_parameter!(problem, line)
+        end
+        add_nomad_directions!(problem, settings.direction_type)
+        add_nomad_array!(problem, "LOWER_BOUND", Float64.(lower))
+        add_nomad_array!(problem, "UPPER_BOUND", Float64.(upper))
+        add_nomad_array!(problem, "INITIAL_FRAME_SIZE", settings.initial_frame_size)
+        add_nomad_array!(problem, "MIN_MESH_SIZE", settings.min_mesh_size)
+        start = Float64.(x0)
+        GC.@preserve context start begin
+            status = ccall(
+                (:solveNomadProblem, NOMAD_jll.libnomadCInterface), Cint, (Ptr{Cvoid}, Ptr{Cvoid}, Cint, Ptr{Cdouble}, Ptr{Cvoid}),
+                result, problem, 1, start, pointer_from_objref(context),
+            )
+        end
+        if ccall((:nbSolutionsNomadResult, NOMAD_jll.libnomadCInterface), Cint, (Ptr{Cvoid},), result) >= 1
+            chosen = zeros(n)
+            ccall((:loadInputSolutionsNomadResult, NOMAD_jll.libnomadCInterface), Bool, (Ptr{Cdouble}, Cint, Ptr{Cvoid}), chosen, 1, result)
+            feasible = ccall((:feasibleSolutionsFoundNomadResult, NOMAD_jll.libnomadCInterface), Bool, (Ptr{Cvoid},), result)
+        end
+    finally
+        ccall((:freeNomadResult, NOMAD_jll.libnomadCInterface), Cvoid, (Ptr{Cvoid},), result)
+        ccall((:freeNomadProblem, NOMAD_jll.libnomadCInterface), Cvoid, (Ptr{Cvoid},), problem)
+    end
+    if context.failure !== nothing
+        exception, _ = context.failure
+        throw(exception)
+    end
+    status in (-7, -8) && error("NOMAD returned status $status (header NomadStdCInterface.h:81-93)")
+    isempty(chosen) && return NomadOutcome(status, Float64[], Float64[], false, context.record)
+    k = findfirst(e -> e.ok && e.x == chosen, context.record)
+    k === nothing && error("NOMAD's solution $chosen is not among the successful evaluations")
+    return NomadOutcome(status, chosen, context.record[k].outputs, feasible, context.record)
+end
