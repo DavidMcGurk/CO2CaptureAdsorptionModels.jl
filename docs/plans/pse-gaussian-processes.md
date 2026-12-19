@@ -1,6 +1,6 @@
 # PSE 2027: the four sparse Gaussian processes
 
-Status: approved by the user 2026-12-18; questions 1, 2 and 4-10 answered (Sec. 12), question 3 deferred. No code is written until the test list (Sec. 11, in full with expected values, tolerances and sources) is approved. Every run longer than a few minutes is asked for separately, with its estimate. Line references are to `origin/main` at 142be39. Schedule and working state: `docs/plans/local/pse-gaussian-processes-state.md` (untracked).
+Status: approved by the user 2026-12-18; questions 1, 2 and 4-10 answered (Sec. 12), question 3 deferred; specs titsias2009, perdikaris2017 and kennedy2001 verified 2026-12-19 (Sec. 2). Test list 1 (Sec. 11.1) for approval; no code before each test list is approved. Every run longer than a few minutes is asked for separately, with its estimate. Line references are to `origin/main` at 142be39. Schedule and working state: `docs/plans/local/pse-gaussian-processes-state.md` (untracked).
 
 **Scope.** Fitting, accuracy, calibration, learning curves, single decisions and timing of the four sparse Gaussian processes (GPs) of the PSE 2027 paper (`docs/setup-todo.md`, MPC section, "PSE 2027"), on the training data of launch 651797. Not in scope: the closed-loop harness, the estimators and the Monte Carlo (MPC pipeline session); the controller-model predictions W19 and the stage 3 interface (`predict_cycle`, the mapping), which this work consumes; analytical physics features, derivative observations and PDE-exact kernels (setup-todo: later or discussed only).
 
@@ -26,6 +26,14 @@ One two-by-two on the same training samples. Notation: x the GP inputs at a samp
 Each model is fitted separately for each output: Pu, Re (R_1) and beta (setup-todo: separate outputs so the objective can change after training). Re_omega = Re + omega·beta is formed from the two predictions; only means enter the objective, so independent fits suffice (Sec. 12, item 7).
 
 **Sparse approximation.** Inducing-point GP with a Gaussian likelihood. Which approximation (Titsias 2009 collapsed bound, or the stochastic variational form of Hensman et al. 2013 with minibatches), the kernel family, how inducing points are initialised and the number of inducing points are fixed by the method spec (question 2) and by model selection on the validation runs (Sec. 3). Nothing is implemented from memory of these papers: every equation used enters through a verified spec item.
+
+**Settled by the verified specs (2026-12-19).** The user's resolutions in `docs/specs/` decide:
+- Physics mean (M3, M4): the zero-mean equations of titsias2009 are applied to y − m(X) and m(x) is added back to the predictive mean, with m(x) = rho·f_phys(x) + beta_2 (titsias2009 U1; kennedy2001 Eqs. (5)-(6), U2, U4); rho and beta_2 are optimised jointly with the kernel hyperparameters, noise variance and inducing inputs. Not a deviation.
+- rho: fitted for each output and recorded with the fit. If rho is poorly determined by a criterion written before fitting, rho = 1 is used instead, as a deviation logged then (kennedy2001 U4). The criterion is written with test list 2.
+- Physics as kernel input (M2, M4): each output's GP takes the physics prediction of the same output only, so the kernel input is (x, f_phys,l(x)), (d+1)-dimensional as in perdikaris2017 (U4 (ii)); kernel Eqs. (2.12)-(2.13) with one variance for the product term (U1).
+- Logged in `docs/deviations.md` with the M2 code: the low-fidelity output is evaluated exactly at test points too, so prediction has no Monte Carlo step (perdikaris2017 U4 (i)); a noise variance sigma^2 is estimated, against the paper's noiseless data (U3).
+- Noisy-output predictive: mean m^q_y(x_*), variance k^q_y(x_*, x_*) + sigma^2 (titsias2009 U2). Analytical-limit tests: F_V <= log p(y) for any X_m, and at X_m = X equality with Eq. (2) and Eq. (6) with (10) equal to Eq. (1) (titsias2009 U4 (c)).
+- Standardising inputs and outputs reparametrises the ARD weights and variances only; not a deviation (perdikaris2017 U5; kennedy2001 U5).
 
 **Within-cycle correlation.** Samples of one cycle share one outcome (training-data plan, Sec. 2.11, B3). Either thinning (one or a few samples per cycle) or a cycle-level noise term (question 5).
 
@@ -89,15 +97,39 @@ Language and environment: Julia, this package's environment (question 1). A new 
 - Deviations: any departure from those specs (for example a fixed noise floor, jitter, input warping) in `docs/deviations.md` with the code.
 - Tracked plan: this file. State: the local file.
 
-## 11. Test list (outline; the full list with expected values, tolerances and sources comes before code)
+## 11. Test list
 
-- Data: run-class mapping from `run_label` agrees with `run_list.toml` on all 138 (counts 104/34 read from the run list, not typed); sample selection drops exactly the warm-up and non-admissible rows on a constructed `points.csv`; no test run reaches any fit (a split invariant).
-- Sparse GP, analytical limits (source tier 2): with inducing points equal to the training inputs, the sparse posterior equals the exact posterior; with one input and a known kernel, the exact posterior mean and variance against closed form; the bound is at most the exact log marginal likelihood.
-- Models: M3 with a zero residual reproduces f_phys; M2 with the physics input's lengthscale large reduces to M1 (tier 2).
-- Metrics: coverage and NLPD on samples drawn from a known Gaussian with `StableRNG`, sample size and tolerance stated.
+Test list 1 below is complete (data, samples, splits, dataset report) and is for approval. Test list 2 (sparse GP, models, metrics, evaluators, the rho criterion) follows before that code.
+
+### 11.1 Test list 1: data, samples, splits and the dataset report
+
+Files: `test/gp_data.jl` (test sets), `test/gp_helpers.jl` (fixture writers, no test sets), both in one group of `test/groups.jl`. Fixtures are small synthetic run directories written under `mktempdir()` with the column names of `experiments/mpc_training.jl` (lines 70-164) and `src/plant/state_io.jl`; no test reads `results/` (it is not on CI). Every expected value below is fixed by the fixture's construction in the test, not by running the code. Source tiers are those of `.claude/rules/tests.md`.
+
+| ID | What it checks | Fixture and expected value | Source (tier) |
+|---|---|---|---|
+| GD1 | Run class, plant and policy from a run directory | 3 runs (nominal training feedback, mild1 test space_filling, severe2 training feedback) in a fixture `run_list.toml`; each run's `provenance.toml` `run_label` = `<stem>-r1`. Expected: the three (class, plant, policy) triples of the fixture's `[[runs]]` entries, matched by stem | training-data plan Sec. 2.11 (run classes); handoff Sec. 2 (construction) |
+| GD2 | Disagreements stop the load, naming the run | (a) `run_label` class `test` for a stem whose run-list class is `training`; (b) a stem not in the run list; (c) a stem twice in the run list; (d) a run directory whose `provenance.toml` lacks `end_time`; (e) an output file whose last line is incomplete (`read_output`). Expected: an error for each, whose message contains the run directory name and the offending value | plan Sec. 3 (a disagreement stops the load) (construction) |
+| GD3 | Sample selection | 5 cycles (cycles 1-2 warm-up), each with the 7 point labels and 2 decision points; `admissible` false on one decision point of cycle 4 and on every post-stop label. Expected: selected rows = exactly those with `admissible = true` and `warmup = false`: 3 cycles × 5 pre-stop rows − 1 = 14 rows, listed by (cycle, point) | plan Sec. 3; training-data plan B3, Sec. 8 default 8 (construction) |
+| GD4 | Join to outcomes and decision | Each selected row carries its cycle's `Pu`, `Re`, `beta`, `t_ads_committed_s`, `P_I_committed_Pa` from `cycles.csv`; the fixture gives each cycle distinct values (cycle k: Pu = 0.8 + 0.01k, ...). A point whose cycle is missing from `cycles.csv` is an error | plan Sec. 3 (construction) |
+| GD5 | Inputs at tau | `tau_s`, `y_feed`, `v_feed_m_s` of the selected row are the values written in the fixture's `points.csv`, never a later row's | plan Sec. 4 (feed held at tau) (construction) |
+| GD6 | Thinning to one sample per cycle | (a) every non-warm-up cycle with at least one admissible row contributes exactly one row, from that cycle; (b) a cycle with one admissible row contributes that row; (c) the same seed gives the identical choice, written to the fit's run directory as (run, cycle, point); (d) uniformity: 9000 cycles with 9 admissible rows each, `StableRNG(20261219)`: each index chosen 1000 times in expectation, standard deviation sqrt(9000·(1/9)·(8/9)) ≈ 29.8; every count within 1000 ± 4·29.8 (±119) | plan question 5 (construction; statistical with stated n) |
+| GD7 | Three per cycle (the check of question 5) | each cycle contributes min(3, k) distinct rows of its k admissible rows; same seed, same rows | plan question 5 (construction) |
+| GD8 | Validation split | Fixture run list with the launch's structure generated in the test: nominal 40 training + 10 test, 8 mismatched plants with 8 + 3, policies alternating. Expected: 26 validation runs: 10 nominal (5 feedback, 5 space_filling) and 2 per mismatched plant (one per policy); validation ∩ test = ∅; validation ∪ fitting = the 104 training runs; fitting ∩ validation = ∅; same seed gives the same split | plan question 4 (construction) |
+| GD9 | Committed split file | `tools/gp_split.jl` regenerates the committed `experiments/configs/gp/split.toml` byte for byte from its design file (as TD1 does for the training configs) | training-data plan TD1 pattern (regression of a committed artefact) |
+| GD10 | Single-decision states | Fixture of 6 test runs whose decision points carry y_feed values on both sides of the band, including 0.12, 0.129 and values between. Expected: (a) n_in rows with 0.12 < y_feed < 0.129 and n_out rows outside it, the boundaries 0.12 and 0.129 counted outside (open interval, training-data plan B4); (b) only rows with `label = decision`, `admissible`, not warm-up; (c) at most one row per cycle; (d) chosen cycles of one run at least the configured spacing apart; (e) per-run counts differ by at most 1 within a stratum, when the fixture allows it; (f) no training run; (g) same seed, same states, written as (run, cycle, point) | plan question 9 (construction) |
+| GD11 | Learning-curve subsets | Fixture: one mismatched plant with 8 training runs of 250 non-warm-up cycles. For n in (0, 25, 50, 100, 250, 500, 1000, 2000): the subset has n cycles; it is the first n cycles in time order of the runs taken in the seeded order (n = 250 is one whole run, n = 2000 all eight); subsets are nested; the 3 orders are distinct permutations; no test run | plan question 4 (b) (construction) |
+| GD12 | Dataset report smoke run | `experiments/gp_dataset_report.jl` with its smoke config on a fixture of 2 runs, `RESULTS_ROOT` under `mktempdir()`: exits normally; writes `counts.csv` whose per-run sample and cycle counts equal the fixture's (GD3 counts), and the provenance record | experiments rule (smoke run) (construction) |
+| GD13 | Each test fails against wrong code | Run once each against: admissible filter dropped; warm-up filter dropped; class taken from `decisions.csv` `class`; thinning without seed; band as a closed interval; split ignoring policy. Reported, not committed | tests rule |
+
+**Checks in the dataset report run, not tests** (the launch directories are not on CI). The report refuses to write unless: all 138 run IDs listed in its config are present and complete; every run maps by GD1 to the run list; the class counts equal those of the run list (read from it, not typed); no run's `run_label` disagrees. It then writes counts per run, plant, class and policy; decision and feed coverage against the bounds and the held-out band; outcome ranges; lag autocorrelation of outcomes per run and the perturbation's share of decision variance (reusing the code of `experiments/mpc_training_report.jl`, moved to `src/` only where shared, with its existing tests). Its run is asked for, with its estimate, before it starts.
+
+### 11.2 Outline of test list 2 (full list before that code)
+
+- Sparse GP, analytical limits (tier 2): F_V <= log p(y) for any X_m; at X_m = X, F_V = log p(y) and the sparse predictive equals the exact one (titsias2009 U4 (c)); one input with a known kernel, exact posterior against closed form.
+- Models: M3 with zero residual reproduces rho·f_phys + beta_2; M2's kernel structure (perdikaris2017 Eq. 2.12) with one product variance; evaluators return Pu = mu − psi·sigma.
+- Metrics: coverage and NLPD on samples from a known Gaussian, `StableRNG`, sample size and tolerance stated; the run bootstrap.
 - Type stability and generic number types on the prediction path (`@inferred`, ForwardDiff dual through predict).
-- Smoke runs of every experiment under `mktempdir()`.
-- Each test run once against deliberately wrong code.
+- Smoke runs of every experiment under `mktempdir()`; each test run once against deliberately wrong code.
 
 ## 12. Open questions
 
