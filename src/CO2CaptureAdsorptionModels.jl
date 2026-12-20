@@ -41,6 +41,7 @@ include("plant/inventory.jl")
 include("plant/timing.jl")
 include("plant/measurement.jl")
 include("plant/feed.jl")
+include("plant/uss_map.jl")
 include("plant/excitation.jl")
 include("plant/driver.jl")
 include("plant/predict.jl")
@@ -106,6 +107,8 @@ export space_filling_count, excitation_schedule, excited_decision
 export CyclePolicy, NominalPolicy, PrecommittedPolicy, SingleDecision, initial_plan, plan
 export Observation, InputPiece, RecordedPoint, CycleRecord, run_cycle
 export write_states, read_state
+# Item 7a of the official runs: the u_ss(d) map (docs/plans/mpc-official-runs.md, Secs. 3.7, 10).
+export UssMap, read_uss_map, map_lookup
 
 # Refinement analysis of X1 (W7).
 export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error

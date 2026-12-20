@@ -1,0 +1,19 @@
+# Smoke configuration of experiments/iso_purity_report.jl (IP8): the report over a synthetic
+# C2a array check that test/iso_purity_report_helpers.jl writes under a temporary results root
+# (3 x 3 nodes x 3 P_I levels and the two pair runs). Not a result.
+seed = 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+c2a_check = "iso_purity_report_smoke_check"
+nominal_point = "tools/mpc_nominal_point.toml"
+# The harness's scaled variables: the smoke scales, that config's [controller] t_ads_scale (s)
+# and P_I_scale (Pa).
+closed_loop_design = "experiments/configs/closed_loop_smoke.toml"
+
+[pair]
+override = "experiments/configs/iso_purity/c2a/pair_n30_override.toml"
+departures = "experiments/configs/iso_purity/c2a/pair_n30_departures.toml"
