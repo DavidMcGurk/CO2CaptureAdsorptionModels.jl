@@ -407,6 +407,24 @@ end
             push!(closed_loop_report_configs, relpath(file, root))
             runs_root = mktempdir()
             foreach(run -> mkpath(joinpath(runs_root, run["directory"])), config["runs"])
+            # The [inputs] that live in the results root or on one machine are fabricated as
+            # the runs are; an absolute path (the backup log) is pointed at a temporary file.
+            inputs = get(config, "inputs", Dict{String, Any}())
+            if haskey(inputs, "array_check")
+                mkpath(joinpath(runs_root, inputs["array_check"]))
+            end
+            if haskey(inputs, "timed_budget_run")
+                timed = mkpath(joinpath(runs_root, inputs["timed_budget_run"]))
+                write(joinpath(timed, "config.toml"), "[controller.search]\nmax_evaluations = 1\n")
+            end
+            for name in ("sacct_export", "backup_log")
+                haskey(inputs, name) || continue
+                if isabspath(inputs[name])
+                    inputs[name] = touch(joinpath(mktempdir(), basename(inputs[name])))
+                else
+                    touch(joinpath(mkpath(dirname(joinpath(runs_root, inputs[name]))), basename(inputs[name])))
+                end
+            end
             @test call_sandbox(closed_loop_report, :report_settings, config, runs_root, root) isa NamedTuple
             continue
         end
