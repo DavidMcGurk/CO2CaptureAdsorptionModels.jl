@@ -1,10 +1,10 @@
 # Derivation of ω: the later-cycle capture share of extra bed CO2
 
-Status: verified, 2026-12-17.
+Status: verified, 2026-12-17 (Secs. 1-16, except the additions of 2026-12-20); Sec. 17 draft, 2026-12-20. The additions of 2026-12-20 to Secs. 2, 15 and 16 belong to the Sec. 17 draft and are not verified: in Sec. 2 the symbol rows from $`W_h(k)`$ on and the note under the table; in Sec. 15 OA12 and the note under the table; in Sec. 16 items 12 to 14, and the sentence appended to item 6, a signed row changed after its verification (flagged there).
 
 This document derives the estimators of item 6 of `docs/plans/mpc-official-runs.md` (Sec. 3.6). They give the weight $`\omega`$ in $`Re_\omega = Re + \omega\beta`$, which by the decision of 2026-12-08 is derived, not tuned. Sec. 4 states what $`\omega`$ is meant to be, and Sec. 6 shows in what sense the one-cycle objective then accounts for the capture of the whole run. The rest derives the formulas of plan Sec. 3.6: the estimators, the noise floors, the admitted cases (C1), the uncertainties, the superposition bound (C2), the linearity comparison (C3), the balance check (C4), the per-node estimate, rule 6b and check 6c.
 
-Results are labelled OD-1 to OD-36, so that tests OM1–OM4 can cite "[omega derivation, OD-n]". The assumptions are listed as OA1–OA11 in Sec. 15, each with its source or reason and what checks it. No numerical result from any run is given here.
+Results are labelled OD-1 to OD-36, so that tests OM1–OM4 can cite "[omega derivation, OD-n]"; Sec. 17, the revision after the C1 and C2b runs, adds OD-37 to OD-47 and replaces some of the earlier results (Sec. 17.3). The assumptions are listed as OA1–OA12 in Sec. 15, each with its source or reason and what checks it. No numerical result from any run is given here.
 
 M = `~/.julia/packages/Mocca/9V8b5/src` (Mocca 27b7e6d).
 
@@ -46,6 +46,19 @@ Code names are proposed for `experiments/omega_report.jl` and its tests; the nam
 | $`\omega_n`$, $`u_{\omega,n}`$ | per-node estimate and its first-order error bound (OD-31, OD-32) | `omega_n`, `u_omega_n` | 1 |
 | $`u_{\omega,check}`$ | (OD-32) for the estimate $`\omega_{check}`$ of check 6c (Sec. 14) | `u_omega_check` | 1 |
 | $`E_{LOO}^{const}`$, $`E_{LOO}^{lin}`$ | leave-one-out errors of rule 6b (OD-34) | `E_loo_const`, `E_loo_lin` | 1 |
+| $`W_h(k)`$, $`W_p(k)`$ | held and pulse partial forms (OD-37) | `W_h`, `W_p` | 1 |
+| $`w_K`$ | official estimate per case (OD-38) | `w_K` | 1 |
+| $`\tau_c`$ | truncation measure (OD-39) | `tau_c` | 1 |
+| $`d_k`$ | held increment $`r_k^{held} - r_{k-1}^{held}`$ | `d_held` | mol |
+| $`\hat q_c`$, $`q_{max}`$ | slow-mode ratio and its limit (OD-40) | `q_hat_c`, `q_max` | 1 |
+| $`g_c`$ | measured two-run gap of the stream and inventory forms of $`\Delta N_1`$ (OD-41) | `g_c` | mol |
+| $`u_c'`$, $`u_n'`$ | per-case margin and its maximum over $`A_n'`$ (OD-42) | `u_c_prime`, `u_n` | 1 |
+| $`t_n`$, $`u_{\omega,n}'`$ | per-node truncation term and margin (OD-42) | `t_n`, `u_omega_n_prime` | 1 |
+| $`A_n'`$ | admitted cases of node $`n`$ (OD-43) | `admitted` | – |
+| $`D_c^K`$, $`U_c^K`$ | C2 difference and bound at $`K`$ (OD-44) | `D_K`, `U_K` | mol |
+| $`\Delta_c^{D}`$ | Option D's resolved truncation at $`K = 100`$ (OD-47) | `delta_D` | 1 |
+
+The rows from $`W_h(k)`$ on are those of Sec. 17 (draft). Under Sec. 17, $`k_{stop}`$, $`k_h`$, $`\hat q`$, $`G`$, $`\bar r_\infty`$, $`w_{pulse}`$, $`w_{sus}`$, $`A_n`$, $`D_c`$ and $`U_c`$ are no longer computed; $`w_K`$, $`A_n'`$, $`D_c^K`$ and $`U_c^K`$ take the places of the last four.
 
 ## 3. Per-cycle stream totals, Re and β
 
@@ -482,6 +495,9 @@ with $`u_{\omega,check}`$ (OD-32) for the check's own admitted cases, $`x_c`$, $
 | OA9 | The code is deterministic, and a cycle's computation depends only on the start state, the feed, the decisions up to that cycle and the run's fixed plant, numerical (nonlinear tolerance, time-step settings), timing and recording settings: runs that agree in all of these up to cycle $`k`$ give bitwise-identical cycles $`1, \dots, k`$. The floor runs differ from their T* runs in the nonlinear tolerance, which this allows cycles to depend on | Plan Sec. 3.6 | OM6 |
 | OA10 | The feed of pressurisation (`LinearValve`) and adsorption (`VolumetricFlow`) depends on the bed-side pressure; `build_segment_stage` scales the compiled rate by `feed.v_feed / o.v_feed` | M/devices/device.jl:179–190, 208–214; src/plant/stages.jl:506 | none; used only to keep the netting in every cycle |
 | OA11 | `Closed()` sets the target flow to zero; the recorded flow is a primary variable converged to the nonlinear tolerance against a scale at least the current flow, so it is zero only to solver tolerance | M/devices/device.jl:149–161, 166–169, 217–220 | none; $`O_k`$ is kept in the bounds |
+| OA12 | The truncation $`\lvert W_h(\infty) - W_h(K)\rvert`$ of $`w_K`$ (Sec. 17) is not much larger than $`\tau_c`$ (OD-39). Under one real geometric mode with $`q \le q_{max}`$ from $`K/2`$ on it is at most $`\tau_c`$; for a damped complex pair, or a slow mode under a faster one, it need not be, and the slow mode of the runs is a complex pair | Sec. 17.3: a measure in ω units of what question 3 (a) intends; decision of Open questions, 12 | in part (OD-40), which detects only a slow real mode that dominates the window; directly, for C2b, (OD-47) of Option D |
+
+OA12 and this note belong to the Sec. 17 draft. Under Sec. 17, OA6 to OA8 are not used, and the "used in" column of OA1 reads (OD-27), (OD-32), (OD-41) and (OD-44) in place of (OD-17) and (OD-30), which are dropped; Sec. 17.6 states how OA1 to OA5 and OA9 to OA11 enter.
 
 ## 16. Open questions
 
@@ -490,9 +506,188 @@ with $`u_{\omega,check}`$ (OD-32) for the check's own admitted cases, $`x_c`$, $
 3. **Pairs in $`\hat q`$ (OD-20), and $`\hat q`$ without pairs.** "Over $`2 \le k \le k_{stop}`$" can mean pairs $`(r_k, r_{k+1})`$ with both inside, $`k = 2, \dots, k_{stop} - 1`$, or with $`k = 2, \dots, k_{stop}`$, which uses $`r_{k_{stop}+1}`$, a value at the floor. With $`k_{stop} \le 2`$ the first reading has no pair and $`\hat q`$ is undefined. (a) Both inside; no pair gives $`G = 0`$, labelled "no tail estimate"; (b) the second reading. Recommendation: (a): it uses no value at the floor. **Decided 2026-12-16: (a).**
 4. **Usable node and the linear fit in 6b, (OD-33) to (OD-35).** The plan does not define a usable node, the fitting method of (ii), whether the fit has an intercept, the set the median $`u_n`$ is taken over, or what happens in a fold whose remaining nodes are collinear in $`(y_{feed}, f)`$. (a) A node is usable if $`A_n`$ is not empty; the fit is unweighted ordinary least squares, affine in $`(y_{feed}, f)`$; the median is over $`S`$; a fold whose remaining nodes do not determine the affine fit gives no linear prediction, and the constant is then chosen, labelled; (b) as (a), with the fit weighted by $`1/u_n^2`$. Recommendation: (a): $`u_n`$ is not a standard error, and it already enters the rule as its margin. **Decided 2026-12-16: (a).** The margin is now the median of $`u_{\omega,n}`$ (items 8 (b), 11).
 5. **Margin of C4 and beta2 (OD-5).** C4 tests $`|\beta_{stream} - \beta_{inventory}| \le B_k/n_{fed}`$ and invalidates a run that fails, while (OD-4) guarantees only $`(B_k + B_{fp} + |O_k|)/n_{fed}`$. (a) Test against $`(B_k + B_{fp} + |O_k|)/n_{fed}`$, with $`O_k`$ measured from the saved per-device amounts (this changes beta2 in `docs/plans/mpc-interface-and-training-data.md` as well); (b) keep $`B_k`$ alone as a deliberately strict check, stating that it assumes $`O_k = 0`$ and can fail by rounding. Recommendation: (a): a run should not be invalidated by a difference the derivation allows. **Decided 2026-12-16: (a).**
-6. **Truncation of $`\bar r_\infty`$ in $`u_c`$ and $`U_c`$.** $`u_c`$ (then OD-26; (OD-27) by decision 7 (b)) and $`U_c`$ (OD-30) carry the solver error of $`\bar r_\infty`$ only; the truncation $`T`$ (Sec. 9.3) is neglected by OA8. (a) As the plan: keep both formulas, with OA8 stated and checked jointly by C2; (b) assume the exact held values after $`k_h`$ within $`\varphi_r`$ of the limit, and carry $`2\varphi_r`$ for $`\bar r_\infty`$: $`3\varphi_r`$ in place of $`2\varphi_r`$ in both $`u_c`$ and $`U_c`$. Recommendation: (a): no result here bounds $`T`$ by $`\varphi_r`$, so (b) would add a term that looks like a bound and is not one. **Decided 2026-12-16: (a).**
+6. **Truncation of $`\bar r_\infty`$ in $`u_c`$ and $`U_c`$.** $`u_c`$ (then OD-26; (OD-27) by decision 7 (b)) and $`U_c`$ (OD-30) carry the solver error of $`\bar r_\infty`$ only; the truncation $`T`$ (Sec. 9.3) is neglected by OA8. (a) As the plan: keep both formulas, with OA8 stated and checked jointly by C2; (b) assume the exact held values after $`k_h`$ within $`\varphi_r`$ of the limit, and carry $`2\varphi_r`$ for $`\bar r_\infty`$: $`3\varphi_r`$ in place of $`2\varphi_r`$ in both $`u_c`$ and $`U_c`$. Recommendation: (a): no result here bounds $`T`$ by $`\varphi_r`$, so (b) would add a term that looks like a bound and is not one. **Decided 2026-12-16: (a).** Reversed 2026-12-20 for the revised design by item 13: the truncation measure $`\tau_c`$ enters the margins of 6b and 6c, labelled a measure, not a bound. *(Changed after verification: the previous sentence was added on 2026-12-20 with the Sec. 17 draft and is not verified.)*
 7. **$`u_c`$: first order or exact.** The plan's $`u_c`$ is the first-order form (OD-26); the exact worst case under OA1 and OA2 is (OD-27). (a) Keep (OD-26), labelled first order; (b) use (OD-27) as $`u_c`$. Recommendation: (b): it is a bound, needs no further data, and differs only by the factor $`|\Delta N_1|/(|\Delta N_1| - \varphi_N)`$. **Decided 2026-12-16: (b).**
 8. **Margin of $`\omega_n`$ in 6b and 6c.** $`u_n = \max_c u_c`$ (OD-29) is not a bound on the error of $`\omega_n`$ (Sec. 12.2), and the margin of 6c does not include the error of $`\omega_{check}`$. (a) Keep $`u_n`$ as the plan states, labelled a per-case summary; (b) use $`u_{\omega,n}`$ (OD-32) as the margin of $`\omega_n`$ in 6b, and $`u_{\omega,n} + u_{\omega,check}`$ in 6c. Recommendation: (b). **Decided 2026-12-16: (b).**
 9. **"Spread" in C3.** The plan does not define it. (a) The range, maximum minus minimum, of $`w_{sus,c}`$ over $`A_n`$ against the range of $`\omega_n`$ over $`S`$; (b) the sample standard deviation of each. Recommendation: (a): the sets are small, and the range makes no distributional assumption. **Decided 2026-12-16: (a).**
 10. **Tail term of $`U_c`$ with $`G = 0`$.** With $`G = 0`$, OA7 takes the exact tail beyond $`k_{stop}`$ to be zero, although each exact $`r_j`$ there may be up to $`2\varphi_r`$. (a) Keep $`U_c`$ as the plan states, with OA7 stated; (b) add $`\sum_{k_{stop} < j \le K} |r_j|`$ to $`U_c`$. Recommendation: (a): those values are at the floor by the definition of $`k_{stop}`$, and (b) would make $`U_c`$ grow with $`K`$. **Decided 2026-12-16: (a).**
 11. **The margin of rule 6b under 8 (b).** Rule 6b compares two scalars, $`E_{LOO}^{lin}`$ and $`E_{LOO}^{const}`$, while $`u_{\omega,n}`$ is per node. (a) The median of $`u_{\omega,n}`$ over $`S`$, as Open questions 4 (a) took the median of $`u_n`$; (b) the maximum over $`S`$. The margin is a rule, not a derived bound on the change of $`E_{LOO}^{const} - E_{LOO}^{lin}`$. Recommendation: (a). **Decided 2026-12-17: (a).**
+12. **The revised estimator after the C1 and C2b runs (Sec. 17).** The verified rules admit no case at any node (Sec. 17.1). (A) The held value at $`K`$, $`w_K`$ (OD-38), with the truncation measure $`\tau_c`$ (OD-39), the slow-mode check (OD-40), usability on the measured gap $`g_c`$ (OD-41) and C2 at $`K`$ (OD-44), on the present runs; (B) A plus a fitted tail beyond $`K`$; (C) the verified rules on reruns at $`K = 300`$ with a warm-up of 105 cycles; D, an add-on, is item 14. Recommendation: (A). **Decided 2026-12-20: (A),** with $`\tau_c`$ called a truncation measure and not a bound, since for a damped complex pair it does not bound the truncation (Sec. 17.3, OA12); $`B_{\Delta N}`$ kept as a check; C2 at $`K`$, stated in advance to report disagreement for most $`P_I`$ cases (Sec. 17.3).
+13. **Truncation in the margins of 6b and 6c.** (a) The margin of 6b is the median over $`S`$ of $`u_{\omega,n} + t_n`$ (OD-45), and that of 6c $`u_{\omega,n}' + u_{\omega,check}'`$ (OD-46); (b) the margins stay the solver parts, $`u_{\omega,n}`$ and $`u_{\omega,n} + u_{\omega,check}`$, with $`t_n`$ reported. (a) reverses item 6 (a); where a case's remainder is one real mode with ratio at most $`q_{max}`$, $`\tau_c`$ is at least that case's truncation (equal at $`q_{max}`$), so $`t_n`$ is at least the $`x_c^2`$-weighted mean of those truncations, and $`t_n`$ is the term that sets the margin's size, so (a) makes 6b choose the constant more readily. No recommendation was made. **Decided 2026-12-20: (a).** The user's reason: ω depends far more on the decision (lever and size, C3) than on the feed, so a feed-dependent ω on a small leave-one-out gain is not well supported, and the margin should err towards the simpler form.
+14. **Option D.** (a) Submit C2b again with a warm-up of 105 cycles and $`K = 300`$, off the critical path, to separate the controller model's settings of C2b (grid and time step) from its reference's drift in 6c (i) and to test $`\tau_c`$ directly (OD-47); (b) no further runs. Recommendation: (a), for C2b only, on the assumption that C1's milder drift makes a C1 rerun unnecessary. **Decided 2026-12-20: (a).**
+
+## 17. Revision after the C1 and C2b runs
+
+Status: draft, 2026-12-20. The design choices of this section were decided by the user on 2026-12-20 (Sec. 16, items 12 to 14); the formulas below are not yet verified. Like Secs. 1 to 16, this section gives no numerical result from any run.
+
+### 17.1 Why a revision
+
+The pre-check of arrays C1 and C2b (plan Sec. 3.6, amendment of 2026-12-19) found that the verified rules admit no case at any node. Three things cause it, and none of them concerns the accuracy of ω:
+- **The settling rules measure the wrong scale.** $`\varphi_r`$ (OD-16) is the largest solver difference of $`r_k`$ over $`1 \le k \le K`$; in the runs, that maximum falls at the cycles where the response is largest. The response has a slow physical mode, a damped oscillation whose period is long against $`K`$. It keeps $`|r_k|`$ and the held increments above $`\varphi_r`$ and $`2\varphi_r`$ well beyond $`K/2`$, and these values are resolved by the solver: they are physics, not noise. (OD-18) and (OD-23) therefore cannot be met at $`K = 100`$. Sec. 9.3 already says that the settling test bounds successive differences, not the distance to the limit.
+- **The usability margin is a worst-case bound.** $`B_{\Delta N}`$ (OD-10, OD-17) is INV-6's worst case for the difference of the stream and inventory forms of $`\Delta N_1`$. It is far above that difference as measured, and it excludes cases whose $`\Delta N_1`$ is far outside its solver floor. Sec. 7.2 says that it is not part of the error budget of $`\Delta N_1`$.
+- **The reference is not at CSS.** OA3 is not met, mildly in C1 and strongly in C2b, whose reference's bed CO2 still changes per cycle, after the 5 warm-up cycles, by an amount comparable to the smaller pulses' $`\Delta N_1`$.
+
+What ω needs is that the truncation of $`\sum_{k \ge 2} r_k`$ at $`K`$ is small on the scale of ω: the intent of plan Sec. 7 question 3 (a), that the response has died out and stays out. The floors were a proxy for that, and the proxy is far too strict. Sec. 17.3 replaces it with a measure in ω units (Option A), and Sec. 17.4 adds runs that test that measure (Option D).
+
+### 17.2 Options considered and decisions
+
+| | Estimator | Settling and admission | New runs | Decision (Sec. 16) |
+|---|---|---|---|---|
+| A | held value at $`K`$ (OD-38) | truncation measure $`\tau_c`$ in ω units over $`[K/2, K]`$ and slow-mode check (OD-39, OD-40); usability on the measured gap (OD-41) | none | adopted (item 12) |
+| B | as A, plus a tail beyond $`K`$ fitted to the held increments | as A | none | not adopted |
+| C | the verified rules (OD-16) to (OD-36), with usability by (OD-41) | floors, $`k \le K/2`$ | C1 and C2b at $`K = 300`$, warm-up 105 | not adopted |
+| D | A's, on further runs | as A | C2b at warm-up 105, $`K = 300`$ | submitted, off the critical path (item 14) |
+
+**B** adds a fitted model of the held increments beyond $`K`$: one geometric mode over $`[K - 20, K]`$ in the form of (OD-20), or a sum of exponential modes (matrix pencil) over $`k \ge 10`$. It needs the model to hold beyond $`K`$, which only the fit's residual checks. The one-mode form is mis-specified for a complex pair with sign changes late in the window, and fits with several modes are not identifiable: different numbers of modes give tails of different sign, and per-mode sums larger than the total. A fit is not a bound, so it cannot reduce A's margin, and it makes the official value depend on the fit's form and window, which C1 is meant to avoid ("never refitted").
+
+**C** keeps the verified rules and reruns all 520 runs with $`K = 300`$ and a warm-up of 105 cycles. The rules would still measure a scale unrelated to ω. Extrapolating the slow mode, some cases of both arrays would still be unresolved at $`K = 300`$, and a late zero crossing can make $`k_{stop}`$ fall without the response having settled. Exclusion would fall mostly on the $`t_{ads}`$ cases, which have the larger and slower tails, and so would shift the pooled $`\omega_n`$ towards $`P_I`$. The reruns would put the cluster on the critical path to 31 Dec, with no fallback short of a later redesign. The critical-path argument holds against C as a replacement of A, not against a run at $`K = 300`$ beside A: that is what D does for C2b.
+
+### 17.3 Option A: the held value at $`K`$ and a truncation measure
+
+**Partial forms.** For $`1 \le k \le K`$,
+
+```math
+W_h(k) = \frac{r_k^{held} - r_1}{\Delta N_1},
+\qquad
+W_p(k) = \frac{1}{\Delta N_1}\sum_{j=2}^{k} r_j . \qquad\text{(OD-37)}
+```
+
+By (OD-22), $`W_h(k) = W_p(k)`$ under OA3 and OA4, and both tend to $`\omega^{*}`$ (OD-13) as $`k \to \infty`$ under OA5.
+
+**Estimate per case,** which replaces (OD-24) and (OD-25):
+
+```math
+w_K = W_h(K) . \qquad\text{(OD-38)}
+```
+
+The end value is used, not a mean over a window. The mean over $`(k_h, K]`$ was justified by OA8 (the held values have reached their limit after $`k_h`$); where they are still moving towards it, the mean carries the earlier values' larger distance from the limit.
+
+**Truncation measure,** which replaces (OD-18) and (OD-23):
+
+```math
+\tau_c = \max_{K/2 \le k \le K}\bigl|W_h(k) - W_h(K)\bigr| . \qquad\text{(OD-39)}
+```
+
+$`\tau_c`$ is the largest movement of the held estimate over the last half of the run. It is a measure of the truncation $`W_h(\infty) - W_h(K)`$, not a bound on it (decision of Sec. 16, item 12).
+
+**Slow-mode check.** Let $`d_k = r_k^{held} - r_{k-1}^{held}`$ be the held increments, and $`P_c = \{k : K/2 < k \le K,\ d_k \ne 0\}`$. If $`P_c`$ has at least two members, let $`\hat b_c`$ be the least-squares slope of $`\ln|d_k|`$ against $`k`$ over $`P_c`$ and $`\hat q_c = \exp(\hat b_c)`$. A case is settled if
+
+```math
+\hat q_c \le q_{max} = 2^{-2/K} , \qquad\text{(OD-40)}
+```
+
+or if every $`d_k`$ in the window is zero, in which case $`\tau_c = 0`$. A case with exactly one nonzero increment in the window has no $`\hat q_c`$; it is reported and is not settled. Zero increments are left out of the fit rather than making a case unsettled, so that a single increment that is zero in floating point does not exclude a case. $`\hat q_c`$ is a fit, but it enters only this check, never $`w_K`$.
+
+**Where $`q_{max}`$ comes from, and where it stops.** Write $`e_k = W_h(\infty) - W_h(k)`$, so that the truncation is $`e_K`$ and $`\tau_c = \max_{K/2 \le k \le K}|e_k - e_K|`$. Let $`K`$ be even, so that $`K/2`$ is a cycle index ($`K = 100`$ and $`300`$ are). If, from $`K/2`$ on, the remainder is one real geometric mode, $`e_k = c\thinspace q^{k}`$ with $`0 \le q < 1`$, then $`e_{K/2} - e_K = c\thinspace q^{K/2}(1 - q^{K/2})`$ and $`e_K = c\thinspace q^{K}`$, so
+
+```math
+|e_K| = |e_{K/2} - e_K|\thinspace\frac{q^{K/2}}{1 - q^{K/2}} \le \tau_c
+\quad\text{when } q^{K/2} \le \tfrac12 ,
+```
+
+which is $`q \le 2^{-2/K}`$. That is the source of $`q_{max}`$, so it is not a free factor; and under this form the window of length $`K/2`$ keeps the intent of question 3 (a), that the response stays small over a stretch at least as long as its half-life: $`q \le q_{max}`$ is the same as $`q^{K/2} \le \tfrac12`$. A negative real mode, $`-1 < q < 0`$, is covered too: (OD-40) fits magnitudes, so $`\hat q_c`$ estimates $`|q|`$, and the same steps give $`|e_K| = |e_{K/2} - e_K|\thinspace|q|^{K/2}/|1 - q^{K/2}|`$ with $`|1 - q^{K/2}| \ge 1 - |q|^{K/2}`$, so $`|e_K| \le \tau_c`$ when $`|q|^{K/2} \le \tfrac12`$. The form does not describe the runs: the slow mode is a damped complex pair, $`e_k = |c|\thinspace\rho^{k}\cos(\theta k + \phi)`$. For this form $`\tau_c`$ does not bound $`|e_K|`$. The window's largest deviation depends on the phase $`\phi`$, and where $`e_k`$ has a turning point inside $`[K/2, K]`$ it can be smaller than $`|e_K|`$. (OD-40) does not detect this: the increments change sign at the turning point, and with a period long against $`K`$ the log-linear fit of their magnitudes across the sign change returns a slope set by the phase and by where the zero of $`d_k`$ falls in the window, not by $`\ln\rho`$. A zero near $`K`$ gives a steep negative slope, below $`\ln q_{max}`$, so a case can pass (OD-40) with $`|e_K| > \tau_c`$. The same holds when a slow real mode near $`q_{max}`$ lies under a faster dominant one, which sets $`\hat q_c`$. $`\tau_c`$ is therefore carried as a truncation measure with the assumption OA12 (Sec. 17.6), and Option D tests it directly (OD-47).
+
+**Usability,** which replaces (OD-17):
+
+```math
+|\Delta N_1| > \varphi_N + g_c,
+\qquad
+g_c = \bigl|\Delta N_1 - \Delta(\Delta N_{bed,CO_2,1})\bigr| \quad\text{(mol, measured)} . \qquad\text{(OD-41)}
+```
+
+$`g_c`$ is the measured two-run gap between the stream and inventory forms of $`\Delta N_1`$, the left side of (OD-10); $`B_{\Delta N}`$ is its worst-case bound, the right side. (The plan amendment of 2026-12-19 compares these two quantities; its "measured stream–inventory difference" is $`g_c`$.) The rule makes the sign of the stream form of $`\Delta N_1`$ known, and the quotients below finite (Sec. 10). The sign of the inventory form follows up to that form's own solver error, which no floor run measures; this is the part of Sec. 7.2's purpose the rule keeps. It no longer applies a worst-case bound for a form the estimator does not use, and it admits cases that (OD-17) excludes.
+
+$`B_{\Delta N}`$ is kept as a check: $`g_c \le B_{\Delta N}`$. C4 (OD-5) on cycle 1 of both runs already implies it, since (OD-4) and C4 give $`|N_1 - \Delta N_{bed,CO_2,1}| \le B_1 + B_{fp} + |O_1|`$ for each run, and the triangle inequality adds the two. It therefore excludes no case that (OD-43) admits; $`g_c`$ and $`B_{\Delta N}`$ are reported per case.
+
+**Uncertainty per case and per node.** The solver part is (OD-27) and (OD-32) with $`w = w_K`$ in place of $`w_{sus}`$; the bound $`|\delta a| \le \varphi_r`$ of Sec. 10 holds for the single value $`r_K^{held}`$ by OA1 and OA2. The truncation part is
+
+```math
+u_c' = u_c + \tau_c ,
+\qquad
+t_n = \frac{\sum_{c \in A_n'} x_c^2\thinspace\tau_c}{\sum_{c \in A_n'} x_c^2} ,
+\qquad
+u_{\omega,n}' = u_{\omega,n} + t_n , \qquad\text{(OD-42)}
+```
+
+with $`x_c = \Delta N_{1,c}`$. The propagation in $`t_n`$ is exact for (OD-31): a change $`\delta w_c`$ of a case's estimate changes $`y_c = x_c w_c`$ by $`x_c\thinspace\delta w_c`$ and leaves $`x_c`$ unchanged, so $`\delta\omega_n = \sum_c x_c^2\thinspace\delta w_c/\sum_c x_c^2`$, and $`|\delta\omega_n| \le t_n`$ whenever $`|\delta w_c| \le \tau_c`$ for every case. Since $`\tau_c`$ is a measure and not a bound (OA12), $`u_c'`$ and $`u_{\omega,n}'`$ are margins, not error bounds. $`u_n' = \max_{c \in A_n'} u_c'`$ is reported in place of $`u_n`$ (OD-29), as a per-case summary.
+
+**Admitted cases,** which replace (OD-28):
+
+```math
+A_n' = \bigl\{c : \text{(OD-41)},\ \text{(OD-40)},\ \text{C4 holds in both runs}\bigr\} . \qquad\text{(OD-43)}
+```
+
+**C2 at $`K`$,** which replaces (OD-30) and the check form (OD-21):
+
+```math
+D_c^K = r_K^{held} - \sum_{k=1}^{K} r_k ,
+\qquad
+|D_c^K| \le U_c^K = (K + 1)\thinspace\varphi_r . \qquad\text{(OD-44)}
+```
+
+$`D_c^K/\Delta N_1 = W_h(K) - W_p(K)`$, so it compares the held and pulse forms at the same $`K`$, with no tail. Under OA3 and OA4, $`D_c^K`$ is solver error only: $`K`$ pulse values and one held value, each within $`\varphi_r`$ by OA1 and OA2. $`W_p(K)`$ is reported beside $`w_K`$, and a disagreement is reported; the official form stays the held one. Stated in advance: $`U_c^K`$ is small against the second-order (nonlinear) part of the responses, and that part is large for the $`P_I`$ lever, whose + and − pulses differ markedly. C2 is therefore expected to report disagreement for most $`P_I`$ cases, and to be uninformative there about anything beyond the nonlinearity that C3 also shows; any drift of the reference enters $`D_c^K`$ as well (OA3).
+
+**Rules 6b and 6c.** The margin of rule 6b becomes the median over $`S`$ of $`u_{\omega,n}'`$, which includes the truncation term $`t_n`$:
+
+```math
+\omega = \begin{cases} \omega(\hat d) & \text{if } M_S \ge 5 \text{ and } E_{LOO}^{lin} < E_{LOO}^{const} - \operatorname{median}_{n \in S}\bigl(u_{\omega,n} + t_n\bigr),\cr \dfrac{1}{M_S}\sum_{n \in S}\omega_n \text{ (the constant, labelled)} & \text{otherwise,}\end{cases} \qquad\text{(OD-45)}
+```
+
+with (OD-33) and (OD-34) unchanged and $`S`$ the nodes whose $`A_n'`$ is not empty. Check 6c becomes
+
+```math
+|\omega_{check} - \omega_n| \le u_{\omega,n}' + u_{\omega,check}' \quad\text{at every compared node,} \qquad\text{(OD-46)}
+```
+
+with $`u_{\omega,check}'`$ (OD-42) for the check's own admitted set, floors and $`\tau_c`$. The rest of Sec. 14 is unchanged.
+
+This reverses decision 6 (a) (Sec. 16), which kept the truncation out of $`u_c`$ and $`U_c`$ because a truncation term would look like a bound and not be one. Here the term enters only the margins, and it is labelled as what it is: a measure, not a bound. The reason is the user's (Sec. 16, item 13): ω depends far more on the decision, the lever and the size of the change (C3) than on the feed, so a feed-dependent ω chosen on a small leave-one-out gain is not well supported, and where the margin is uncertain it should err towards the simpler, constant form. Per case, $`\tau_c \ge |e_K|`$ where the remainder is one real mode with ratio at most $`q_{max}`$, with equality at $`q_{max}`$; so under that form $`t_n`$ is at least the $`x_c^2`$-weighted mean of the cases' truncations. $`t_n`$ is the term, not the solver floor, that sets the size of the margin; the decision was taken with this known. It applies, with less force, to the margin of 6c as well.
+
+**Rules that stay as verified,** with the primed quantities in place of the unprimed ones:
+- $`\omega_n`$ (OD-31) over $`A_n'`$, with $`w_{sus,c}`$ replaced by $`w_{K,c}`$ and $`y_c = r_{K,c}^{held} - r_{1,c}`$;
+- $`u_{\omega,n}`$ (OD-32) and $`u_c`$ (OD-27) as the solver parts, at $`w = w_K`$;
+- C3 (Sec. 12.3), the range of $`w_K`$ over $`A_n'`$ against the range of $`\omega_n`$ over $`S`$;
+- (OD-33) and (OD-34) of rule 6b, and Sec. 14's compared nodes;
+- $`\delta_{css}`$, the bound (OD-15) and $`e_\beta`$ reported as before.
+
+**Rules that are dropped:** (OD-17) as the usability rule, (OD-18) to (OD-21), (OD-23) to (OD-25), (OD-28), (OD-30) and, as margins, (OD-35) and (OD-36). $`k_{stop}`$, $`k_h`$, $`\hat q`$ (OD-20), $`G`$, $`\bar r_\infty`$, $`w_{pulse}`$, $`w_{sus}`$, $`A_n`$, $`D_c`$ and $`U_c`$ are no longer computed, as listed in Sec. 2; $`w_K`$, $`A_n'`$, $`D_c^K`$ and $`U_c^K`$ take the places of the last four.
+
+**`omega.toml` (plan Sec. 10).** No new keys are needed: `u_n` and `rule_6b.median_u_n` carry $`u_n'`$ and the median of $`u_{\omega,n}'`$. The changed meaning is to be noted in the format's documentation and agreed with the MPC session.
+
+**Tests.** PR 2's estimator functions and tests OM2 and OM3, on constructed sequences: $`W_h`$, $`W_p`$ and $`w_K`$ (OD-37, OD-38), with $`W_h(K) = W_p(K)`$ on a sequence built to superpose exactly; $`\tau_c`$; $`\hat q_c`$ on both sides of $`q_{max}`$, a window with zero increments among nonzero ones, a window with exactly one nonzero increment, and an all-zero window; the usability rule (OD-41) with $`g_c`$ just above and just below its threshold; $`t_n`$ and $`u_{\omega,n}'`$; the check $`g_c \le B_{\Delta N}`$, reported per case and excluding no case; the margin of (OD-45) and the test (OD-46) on pairs just inside and just outside; $`D_c^K`$ and $`U_c^K`$ (OD-44), with $`D_c^K/\Delta N_1 = W_h(K) - W_p(K)`$; and, for Option D's report, $`\Delta_c^{D}`$ (OD-47) and its ratio to $`\tau_c(100)`$.
+
+### 17.4 Option D: a longer warm-up and $`K = 300`$ for C2b
+
+**Runs.** The 240 runs of C2b again, as array C2b_d. Their configs are generated by `tools/omega_configs.jl` from the `[c2b_d]` table of `tools/omega_design.toml` (PR #106), which sets a warm-up of 105 cycles in place of the launch design's 5 and $`K = 300`$; they differ from C2b's configs only in `[run]`. The warm-up is $`105 = 5 + 100`$ so that D's reference starts at the cycle where the present C2b's reference ends, after its 5 warm-up cycles and $`K = 100`$ cycles. C1 is not rerun. That rests on an assumption: C1's reference drift is much smaller than C2b's, so that a longer warm-up would change C1's estimates little.
+
+**What they are for.** Two questions, neither of which changes the official ω:
+- **The C2b offset.** 6c (i) compares C2b with C1 at every node. From the present runs, a difference between them cannot be split between the controller model's settings, grid and time step ($`N = 30`$ at `max_dt` 1 s against $`N = 100`$ at ⅛ s, plan Sec. 2.1), and C2b's drifting reference. (C2b's 2 s measurement sampling does not enter: measurements do not change the state, plan Sec. 3.6.) The D runs, with the reference near its CSS, give $`\omega_n^{D}`$ by Sec. 17.3 at $`K = 100`$, that is from cycles $`1, \dots, 100`$ after the longer warm-up, with $`\varphi_r`$ (OD-16) the maximum over $`1 \le k \le 100`$ of D's floor runs, not over their 300 cycles, so that only the warm-up differs from the present C2b. If $`\omega_n^{D}`$ stays where the present C2b is, the offset is a dependence of ω on the controller model's grid and time step and becomes a stated limitation; if it moves to C1, it was the drift. In either case the C1 ω carries C1's own, milder drift, and D does not bound that effect: C2 (OD-44) compares held and summed pulses around the same reference, and does not measure the difference between ω at the warm-up's end and ω at CSS.
+- **The truncation measure.** Within the D runs, for each case,
+
+```math
+\Delta_c^{D} = \bigl|W_h(300) - W_h(100)\bigr| \quad\text{against}\quad \tau_c(100) , \qquad\text{(OD-47)}
+```
+
+with $`\tau_c(100)`$ by (OD-39) at $`K = 100`$ from the same runs. In the notation of Sec. 17.3, $`\Delta_c^{D} = |e_{100} - e_{300}|`$: the truncation at $`K = 100`$ less the part still beyond cycle 300, up to the solver error of the two held values. The ratio $`\Delta_c^{D}/\tau_c(100)`$ is reported per case, with no criterion: it is the direct check of OA12, on the array whose slow mode is slowest.
+
+**Timing.** D is off the critical path. The official ω is A's on the present runs, and 6c does not change it (Sec. 14). If D is late, 6c is reported from the present C2b runs with OA3 stated.
+
+### 17.5 What the revision does not change
+
+- **The lever spread.** One ω for all candidates is the linearity assumption OA4 across levers, sizes and signs; C3 reports it, and where the within-node range is larger, a decision-independent ω is a stated limitation (Sec. 12.3).
+- **The pooled weight.** By (OD-31), $`\omega_n`$ weights each case by $`\Delta N_1^2`$, so it is dominated by the lever and size whose pulses leave more bed CO2 in the bed. The weight depends on the pulse sizes chosen in the design, not only on the plant. (OD-31) is kept as verified, and this is recorded under C3.
+- **The nonlinearity of the held run.** $`w_K`$ is as nonlinear as the held run is, as in the verified design.
+
+### 17.6 Assumptions
+
+OA12 is added to Sec. 15. The others change as follows.
+
+| | Change | Checked by |
+|---|---|---|
+| OA12 | New; stated in Sec. 15 | (OD-40) in part; (OD-47) |
+| OA1, OA2 | Unchanged; they now enter $`u_c`$, $`u_{\omega,n}`$, $`U_c^K`$ and the usability rule (OD-41), whose $`\varphi_N`$ bounds the solver error of $`\Delta N_1`$ by OA1, with the lever's floors by OA2. OA1's "used in" column in Sec. 15 reads (OD-27), (OD-32), (OD-41) and (OD-44) under Sec. 17 | as Sec. 15 |
+| OA3 | Unchanged as a statement, and not met. Since $`w_K`$ and $`\tau_c`$ are each formed from one held run against its reference, OA3 does not enter how they are computed. It enters what $`w_K`$ means: $`W_h(\infty)`$ combines $`r_1`$ and $`\Delta N_1`$, taken where the reference is not at CSS, with a limit reached where the reference is near its CSS, so $`w_K`$ is not the response of a stationary plant where the drift is comparable to $`\Delta N_1`$. It also enters C2 | as Sec. 15; for C2b, Option D |
+| OA4 | Unchanged | C2 at $`K`$ (OD-44), expected to be uninformative for $`P_I`$; C3 |
+| OA5 | Unchanged | in part, (OD-40) |
+| OA9, OA10, OA11 | Unchanged. OA9 is still used: $`W_h`$ takes $`r_1`$ and $`\Delta N_1`$ from the held run, while $`W_p`$ and $`D_c^K`$ use the pulse run's $`r_1`$; the two runs agree up to cycle 1, so their cycle 1 is bitwise identical | as Sec. 15 |
+| OA6, OA7, OA8 | Not used: they served (OD-19) to (OD-21), (OD-24) and (OD-30), which are dropped | – |
