@@ -3,11 +3,12 @@
 # on the cluster, r7 on the Mac).
 # Run: julia --project experiments/closed_loop_report.jl experiments/configs/closed_loop_report.toml
 #
-# The run directory names in [[runs]] and the [inputs] are filled in once phase A has run
-# (cluster array from experiments/configs/closed_loop/pilot/, copied back into results/;
-# r7 by the launcher on the Mac); the report refuses a name that is not a directory of the
-# results root. Until then this file is a template and is not run. Phase B adds r1, r3, r4
-# and r8-r10.
+# Phase A (2026-12-19/20): r2, r5, r6 from cluster array 686754 at 4520429
+# (experiments/configs/closed_loop/pilot/cluster/closed_loop_pilot.toml), copied back into
+# results/; r7 by the launcher on the Mac at 4520429. The report refuses a name that is not
+# a directory of the results root. The array check records failed = true because it also
+# counts the abandoned 65a3662 attempt's directories, which carry the same batch name; the
+# report shows that failure as it stands. Phase B adds r1, r3, r4 and r8-r10.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report simulates nothing.
@@ -25,11 +26,11 @@ blas_threads = 1
 #   [controller.search] max_evaluations.
 # Paths other than array_manifest are relative to the results root or absolute.
 [inputs]
-# array_manifest = "experiments/configs/closed_loop/pilot/cluster/FILL_IN.toml"
-# array_check = "FILL_IN_after_phase_A"
-# sacct_export = "FILL_IN_after_phase_A"
-# backup_log = "FILL_IN_after_phase_A"
-# timed_budget_run = "FILL_IN_after_W21b"
+array_manifest = "experiments/configs/closed_loop/pilot/cluster/closed_loop_pilot.toml"
+array_check = "array_check_closed_loop_pilot_20261220T081613.143Z_4520429"
+sacct_export = "sacct_closed_loop_pilot_686754.txt"
+backup_log = "/Users/david/Library/Logs/ccam-results-backup.log"
+timed_budget_run = "decision_timing_20261219T180655.039Z_65a3662"
 
 [criteria]
 b_fp_mol = 1.0e-12                   # CP2: INV-6 with B_fp = 1e-12 mol
@@ -46,22 +47,22 @@ delta_Pu = 0.0015                    # CP8: question 7's band, PROVISIONAL
 [[runs]]
 id = "r2"
 machine = "cluster"
-directory = "FILL_IN_after_phase_A_r2"
+directory = "closed_loop_20261219T210844.107Z_4520429"
 
 [[runs]]
 id = "r5"
 machine = "cluster"
-directory = "FILL_IN_after_phase_A_r5"
+directory = "closed_loop_20261219T210840.386Z_4520429"
 
 [[runs]]
 id = "r6"
 machine = "cluster"
-directory = "FILL_IN_after_phase_A_r6"
+directory = "closed_loop_20261219T210836.263Z_4520429"
 
 [[runs]]
 id = "r7"
 machine = "mac"
-directory = "FILL_IN_after_phase_A_r7"
+directory = "closed_loop_20261219T192549.357Z_4520429"
 
 # CP4: r2 is r6 repeated as its own task.
 [determinism]
