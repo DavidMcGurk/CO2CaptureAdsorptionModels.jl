@@ -1,7 +1,7 @@
 # Test OM8 of docs/plans/mpc-official-runs.md (Secs. 3.6, 4; questions 2 (a), 3 (a)):
 # tools/omega_configs.jl writes the item 6 configs of experiments/omega_pulse.jl, the node list,
-# the array manifests C1 and C2b and their projection from tools/omega_design.toml and the
-# launch design. Nothing is simulated; everything is written under mktempdir(), and the
+# the array manifests C1, C2b and C2b_d (Option D, plan Sec. 3.6 amended 2026-12-20) and their
+# projections from tools/omega_design.toml and the launch design. Nothing is simulated; everything is written under mktempdir(), and the
 # results root is a temporary one holding a runs.csv (and, for the measured basis, a run
 # directory) built by the test. Expected nodes, sizes and numerics are read from the design
 # files here, never from the tool's output; the committed files are checked against a fresh
@@ -203,13 +203,14 @@ end
     @test argmin(n -> n["flow_factor"], nodes)["relation"] == "off"
 end
 
-@testset "OM8 (b): per node and model 20 runs (1 reference, 8 pulse, 8 held, 3 floor) at the excitation amplitudes; C1 on the plant then mild1 and severe1 last, C2b at N = 30 [plan Secs. 3.6, 4; question 3 (a)]" begin
+@testset "OM8 (b): per node and model 20 runs (1 reference, 8 pulse, 8 held, 3 floor) at the excitation amplitudes; C1 on the plant then mild1 and severe1 last, C2b and C2b_d at N = 30, C2b_d with the warm-up and K of [c2b_d] [plan Secs. 3.6 (amended 2026-12-20), 4; question 3 (a)]" begin
     output = joinpath(mktempdir(), "omega")
     oc_generate(output, oc_root(oc_synthetic_rows(); report = OC_REPORT); design = OC_PROVISIONAL)
     design = TOML.parsefile(OC_DESIGN)
     omega_script = shared_sandbox(joinpath(OC_REPOSITORY, "experiments", "omega_pulse.jl"))
     amplitudes = Dict("t_ads" => OC_LAUNCH["excitation"]["amplitude_t_ads"], "P_I" => OC_LAUNCH["excitation"]["amplitude_P_I"])
     W, K = OC_LAUNCH["run"]["warmup_cycles"], design["omega"]["K"]
+    W_d, K_d = design["c2b_d"]["warmup_cycles"], design["c2b_d"]["K"]
     Tstar, Tfloor = OC_LAUNCH["numerics"]["nonlinear_tolerance"], design["omega"]["floor_nonlinear_tolerance"]
     expected_set = Set{Tuple}([("reference", "", 0.0, Tstar), ("reference", "", 0.0, Tfloor)])
     for lever in ("t_ads", "P_I"), a in amplitudes[lever], s in (1, -1), kind in ("pulse", "held")
@@ -223,16 +224,18 @@ end
     nodes = [(n["y_feed"], n["flow_factor"]) for n in TOML.parsefile(joinpath(output, "nodes.toml"))["nodes"]]
     nominal_node = (last(OC_LAUNCH["feed"]["y_table"]), last(OC_LAUNCH["feed"]["flow_table"]))
     plant_departures = Dict(p["name"] => p["departures"] for p in TOML.parsefile(joinpath(OC_REPOSITORY, "experiments", "configs", "mpc_training", "launch", "run_list.toml"))["plants"])
-    for (manifest, count_expected, numerics) in (
-            ("omega_c1.toml", 20 * (12 + length(design["omega"]["check_plants"])), (OC_LAUNCH["numerics"]["ncells"], OC_LAUNCH["numerics"]["max_dt"], OC_LAUNCH["numerics"]["max_dt"] * OC_LAUNCH["numerics"]["first_dt_factor"])),
-            ("omega_c2b.toml", 20 * 12, (design["controller"]["ncells"], design["controller"]["max_dt"], design["controller"]["max_dt"] * design["controller"]["first_dt_factor"])),
+    controller = (design["controller"]["ncells"], design["controller"]["max_dt"], design["controller"]["max_dt"] * design["controller"]["first_dt_factor"])
+    for (manifest, count_expected, numerics, warmup, k_max) in (
+            ("omega_c1.toml", 20 * (12 + length(design["omega"]["check_plants"])), (OC_LAUNCH["numerics"]["ncells"], OC_LAUNCH["numerics"]["max_dt"], OC_LAUNCH["numerics"]["max_dt"] * OC_LAUNCH["numerics"]["first_dt_factor"]), W, K),
+            ("omega_c2b.toml", 20 * 12, controller, W, K),
+            ("omega_c2b_d.toml", 20 * 12, controller, W_d, K_d),
         )
         @testset "$manifest" begin
             configs = oc_members(output, manifest)
             @test length(configs) == count_expected
             @test all(c -> (c["numerics"]["ncells"], c["numerics"]["max_dt"], c["numerics"]["first_dt"]) == numerics, configs)
             @test all(c -> c["numerics"]["nonlinear_tolerance"] == Tstar && c["numerics"]["min_dt"] == OC_LAUNCH["numerics"]["min_dt"], configs)
-            @test all(c -> c["run"]["warmup_cycles"] == W && c["run"]["cycles"] == W + K, configs)
+            @test all(c -> c["run"]["warmup_cycles"] == warmup && c["run"]["cycles"] == warmup + k_max, configs)
             @test all(c -> c["css"] == OC_LAUNCH["css"] && c["timing"] == OC_LAUNCH["timing"], configs)
             # Per (plant, node): the 20-run set.
             groups = Dict{Any, Vector{Any}}()
@@ -243,7 +246,7 @@ end
             item6 = [c for c in configs if collect(keys(oc_flat(c["departures"]))) == ["operating.t_ads"]]
             @test Set((c["feed_node"]["y_feed"], c["feed_node"]["flow_factor"]) for c in item6) == Set(nodes)
             # Every config passes the script's own checks.
-            @test all(c -> call_sandbox(omega_script, :omega_settings, c).K == K, configs)
+            @test all(c -> call_sandbox(omega_script, :omega_settings, c).K == k_max, configs)
             if manifest == "omega_c1.toml"
                 # 6c (ii) last, in the order of check_plants, at the nominal node, with the launch's factors.
                 tail = configs[(20 * 12 + 1):end]
@@ -300,6 +303,16 @@ end
                 @test p["core_hours_walltime"] ≈ members * job["walltime_s"] / 3600 rtol = 1.0e-14
                 @test occursin("PROVISIONAL", read(joinpath(output, "cluster", manifest), String))
             end
+            # C2b_d (Option D) on the same provisional basis at its own cycle count.
+            cycles_d = design["c2b_d"]["warmup_cycles"] + design["c2b_d"]["K"]
+            mac_member_d = 512.0 + cycles_d * 4.0
+            job = TOML.parsefile(joinpath(output, "cluster", "omega_c2b_d.toml"))["job"]
+            p = TOML.parsefile(joinpath(output, "projection_c2b_d.toml"))["c2b_d"]
+            @test p["basis"] == "provisional" && p["cycles_per_member"] == cycles_d && p["members"] == 240
+            @test p["mac_member_s"] == mac_member_d
+            @test job["walltime_s"] == p["walltime_s"] == ceil(Int, safety * ratio * mac_member_d)
+            @test job["memory_bytes"] == p["memory_bytes"] == memory
+            @test occursin("PROVISIONAL", read(joinpath(output, "cluster", "omega_c2b_d.toml"), String))
         end
     end
     # A report without the ratio's runs.csv is refused.
@@ -341,4 +354,87 @@ end
     write(joinpath(directory, "config.toml"), read(joinpath(directory, "config.toml"), String) * "\n")
     @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = design_path)
     @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = oc_design(parsed::AbstractDict -> (parsed["measurement"] = Dict{String, Any}("c1" => "no_such_run", "c2b" => ""))))
+end
+
+"""
+    oc_measured_run(root::AbstractString, run_id::AbstractString, config::AbstractString; peak::Integer) -> String
+
+A finished measurement run `run_id` in the results `root` of the config file `config`: load
+times 0, 8 and 24 s, Newton wall times 256 and 32 s, cycle wall times 4, 6 and 2 s (12 s in
+all), and the Mac peak `peak` (bytes). Returns its directory.
+"""
+function oc_measured_run(root::AbstractString, run_id::AbstractString, config::AbstractString; peak::Integer)
+    directory = mkpath(joinpath(root, run_id))
+    cp(config, joinpath(directory, "config.toml"))
+    open(io -> TOML.print(io, Dict("maxrss_bytes" => peak, "end_time" => "2026-12-18T19:00:00Z")), joinpath(directory, "provenance.toml"), "w")
+    open(io -> TOML.print(io, Dict("script_start" => 0.0, "loaded" => 8.0, "built" => 24.0)), joinpath(directory, "load_timing.toml"), "w")
+    write(joinpath(directory, "css_timing.csv"), "index,wall_s\n0,256.0\n1,32.0\n")
+    write(joinpath(directory, "timing.csv"), "cycle,wall_s\n1,4.0\n2,6.0\n3,2.0\n")
+    return directory
+end
+
+@testset "OM8 (f): C2b_d (Option D) is the C2b set with the warm-up and K of [c2b_d], sized from C2b's measured member with its cycle time scaled to its cycle count, and leaves every C1 and C2b file unchanged [plan Sec. 3.6, amended 2026-12-20; Sec. 4]" begin
+    design = TOML.parsefile(OC_DESIGN)
+    W, K = OC_LAUNCH["run"]["warmup_cycles"], design["omega"]["K"]
+    W_d, K_d = design["c2b_d"]["warmup_cycles"], design["c2b_d"]["K"]
+    @test (W_d, K_d) == (105, 300)
+    root = oc_root(oc_synthetic_rows(); report = OC_REPORT)
+    provisional = joinpath(mktempdir(), "omega")
+    oc_generate(provisional, root; design = OC_PROVISIONAL)
+
+    # The same members as C2b, config for config, but the warm-up and cycle count of [run].
+    c2b = TOML.parsefile(joinpath(provisional, "cluster", "omega_c2b.toml"))["members"]
+    c2b_d = TOML.parsefile(joinpath(provisional, "cluster", "omega_c2b_d.toml"))["members"]
+    @test length(c2b_d) == length(c2b) == 240
+    @test [replace(m["config"], "/c2b_d/om_c2b_d_" => "/c2b/om_c2b_") for m in c2b_d] == [m["config"] for m in c2b]
+    for (a, b) in zip(oc_members(provisional, "omega_c2b.toml"), oc_members(provisional, "omega_c2b_d.toml"))
+        @test (a["run"]["warmup_cycles"], a["run"]["cycles"]) == (W, W + K)
+        @test (b["run"]["warmup_cycles"], b["run"]["cycles"]) == (W_d, W_d + K_d)
+        @test merge(b, Dict("run" => a["run"])) == a
+    end
+
+    # Measured: C2b's member (and nothing for C1); C2b_d's Mac member time is load + build +
+    # Newton + C2b's cycle time × (W_d + K_d)/(W + K); its peak scaled as C2b's.
+    measurement = TOML.parsefile(joinpath(provisional, "projection.toml"))["c2b"]["measurement_config"]
+    run_id = "omega_pulse_20261218T190000.000Z_0000000"
+    peak = 7 * 2^29
+    oc_measured_run(root, run_id, joinpath(provisional, relpath(measurement, "experiments/configs/omega")); peak)
+    design_path = oc_design(parsed::AbstractDict -> (parsed["measurement"] = Dict{String, Any}("c1" => "", "c2b" => run_id)))
+    output = joinpath(mktempdir(), "omega")
+    oc_generate(output, root; design = design_path)
+    p = TOML.parsefile(joinpath(output, "projection.toml"))["c2b"]
+    d = TOML.parsefile(joinpath(output, "projection_c2b_d.toml"))["c2b_d"]
+    @test p["mac_member_s"] == 8.0 + 16.0 + 256.0 + 32.0 + 12.0
+    @test d["basis"] == "measured_scaled" && d["basis_source"] == run_id && d["base_array"] == "c2b"
+    @test (d["cycles_per_member"], d["base_cycles_per_member"], d["warmup_cycles"], d["K"]) == (W_d + K_d, W + K, W_d, K_d)
+    @test d["base_cycles_s"] == 12.0
+    # 12 × 405/105 is not dyadic: equal to a few roundings.
+    @test d["cycles_s"] ≈ 12.0 * 405 / 105 rtol = 4 * eps()
+    @test d["mac_member_s"] ≈ 8.0 + 16.0 + 256.0 + 32.0 + 12.0 * 405 / 105 rtol = 4 * eps()
+    @test d["walltime_s"] == ceil(Int, design["cluster"]["safety_factor"] * 3.0 * d["mac_member_s"])
+    # Peak 3.5 GiB × the peak ratio 2 over 0.75, in whole MiB: as C2b's.
+    @test d["peak_maxrss_bytes"] == peak && d["peak_scale"] == 2.0
+    @test d["memory_bytes"] == p["memory_bytes"] == OC_MIB * ceil(Int, peak * 2 / (design["cluster"]["memory_fraction"] * OC_MIB))
+    @test d["core_hours_walltime"] ≈ 240 * d["walltime_s"] / 3600 rtol = 1.0e-14
+    job = TOML.parsefile(joinpath(output, "cluster", "omega_c2b_d.toml"))["job"]
+    @test (job["walltime_s"], job["memory_bytes"]) == (d["walltime_s"], d["memory_bytes"])
+    @test !occursin("PROVISIONAL", read(joinpath(output, "cluster", "omega_c2b_d.toml"), String))
+    @test occursin("scaled", d["scaling_rule"])
+    changed = [k for (k, v) in oc_files(output) if oc_files(provisional)[k] != v]
+    @test Set(changed) == Set(["projection.toml", "projection_c2b_d.toml", joinpath("cluster", "omega_c2b.toml"), joinpath("cluster", "omega_c2b_d.toml")])
+
+    # Another warm-up and K in [c2b_d] change only C2b_d's files: every C1 and C2b file and the
+    # node list are as before.
+    other = joinpath(mktempdir(), "omega")
+    oc_generate(other, root; design = oc_design(parsed::AbstractDict -> (parsed["c2b_d"] = Dict{String, Any}("warmup_cycles" => 7, "K" => 9); parsed["measurement"] = Dict{String, Any}("c1" => "", "c2b" => ""))))
+    before, after = oc_files(provisional), oc_files(other)
+    option_d = (k::AbstractString) -> startswith(k, "c2b_d" * Base.Filesystem.path_separator) || k in ("projection_c2b_d.toml", joinpath("cluster", "omega_c2b_d.toml"))
+    @test Dict(k => v for (k, v) in before if !option_d(k)) == Dict(k => v for (k, v) in after if !option_d(k))
+    @test all(k -> before[k] != after[k], filter(option_d, collect(keys(before))))
+    @test TOML.parsefile(joinpath(other, "projection_c2b_d.toml"))["c2b_d"]["cycles_per_member"] == 16
+
+    # [c2b_d] needs a positive integer warm-up and K, and no other entry.
+    for table in (Dict{String, Any}("warmup_cycles" => 0, "K" => 300), Dict{String, Any}("warmup_cycles" => 105, "K" => 300, "N" => 30), Dict{String, Any}("K" => 300))
+        @test_throws ArgumentError oc_generate(joinpath(mktempdir(), "omega"), root; design = oc_design(parsed::AbstractDict -> (parsed["c2b_d"] = table)))
+    end
 end
