@@ -376,7 +376,7 @@ end
         end
         # The item 6 tool's node table and sizing record (tools/omega_configs.jl; their
         # content is tested by OM8): data the tool writes beside its configs, not run configs.
-        if occursin(joinpath("configs", "omega", ""), file) && basename(file) in ("nodes.toml", "projection.toml")
+        if occursin(joinpath("configs", "omega", ""), file) && basename(file) in ("nodes.toml", "projection.toml", "projection_c2b_d.toml")
             @test !isempty(config)
             push!(omega_data, relpath(file, root))
             continue
@@ -552,13 +552,15 @@ end
     @test array_manifests == [
         joinpath.("experiments", "configs", "cluster", ["mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
         joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
-        joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml"])
+        joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml", "omega_c2b_d.toml"])
     ]
-    # Item 6: the smoke config, the 280 run configs of C1 and the 240 of C2b, and the tool's data.
+    # Item 6: the smoke config, the 280 run configs of C1, the 240 of C2b and the 240 of C2b_d
+    # (Option D, plan Sec. 3.6 amended 2026-12-20), and the tool's data.
     @test joinpath("experiments", "configs", "omega_pulse_smoke.toml") in omega_configs
     @test count(file -> occursin(joinpath("omega", "c1", ""), file), omega_configs) == 280
     @test count(file -> occursin(joinpath("omega", "c2b", ""), file), omega_configs) == 240
-    @test omega_data == joinpath.("experiments", "configs", "omega", ["nodes.toml", "projection.toml"])
+    @test count(file -> occursin(joinpath("omega", "c2b_d", ""), file), omega_configs) == 240
+    @test omega_data == joinpath.("experiments", "configs", "omega", ["nodes.toml", "projection.toml", "projection_c2b_d.toml"])
     # The iso-purity cells: the smoke config, the 7a cells of C2a and item 5 (B)'s.
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
     @test count(file -> occursin(joinpath("iso_purity", "c2a", "cell_"), file), iso_purity_configs) == 576

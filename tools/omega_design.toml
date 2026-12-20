@@ -1,7 +1,7 @@
 # Design file of item 6, the derivation of ω (docs/plans/mpc-official-runs.md, Secs. 3.6, 4,
 # 7 questions 2 (a) and 3 (a), decided 2026-12-16). tools/omega_configs.jl turns it into the
-# run configs of experiments/omega_pulse.jl, the node list, the cluster array manifests C1
-# and C2b and their projection:
+# run configs of experiments/omega_pulse.jl, the node list, the cluster array manifests C1,
+# C2b and C2b_d (Option D) and their projections:
 #
 #     julia --project tools/omega_configs.jl tools/omega_design.toml experiments/configs/omega
 #
@@ -56,3 +56,12 @@ ratio_report = "mpc_training_report_20261214T162539.532Z_ce3abf5"
 [measurement]
 c1 = "omega_pulse_20261218T113949.880Z_07f8a5f"
 c2b = "omega_pulse_20261218T130957.918Z_07f8a5f"
+
+# Option D (plan Sec. 3.6, amended 2026-12-20): C2b again, the same 240 members (nodes, run
+# set, controller model), with this warm-up and K, to test whether C2b's offset from C1 comes
+# from the grid or from its reference's drift, and to check the truncation directly. It has
+# no measurement member: its [job] is C2b's basis with the wall time of its cycles scaled to
+# warmup_cycles + K cycles per member (projection_c2b_d.toml).
+[c2b_d]
+warmup_cycles = 105
+K = 300

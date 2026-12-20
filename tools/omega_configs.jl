@@ -5,10 +5,15 @@
 #   the plant (the launch's numerics), then the same set on each 6c (ii) plant (`mild1`,
 #   `severe1`) at the nominal node, ordered last;
 # - `c2b/<stem>.toml`: 6c (i), the 20-run set at every item 6 node on the controller model;
+# - `c2b_d/<stem>.toml`: Option D (plan Sec. 3.6, amended 2026-12-20), the C2b set again with
+#   the warm-up and K of the design's `[c2b_d]`;
 # - `nodes.toml`: the item 6 nodes with their loads and labels;
 # - `cluster/omega_c1.toml`, `cluster/omega_c2b.toml`: the array manifests, each with its
 #   `[job]` from its own basis, and `projection.toml`: the basis, the cluster/Mac ratio and
-#   the projected walltime, memory and core-hours of each array.
+#   the projected walltime, memory and core-hours of each array;
+# - `cluster/omega_c2b_d.toml` and `projection_c2b_d.toml`: the manifest of C2b_d and its
+#   projection, from C2b's basis with the time of its cycles scaled to C2b_d's cycle count
+#   (`scaled_basis`); C2b_d has no measurement member of its own.
 # Each config is checked by experiments/omega_pulse.jl's own `omega_settings`. The output for
 # the repository is experiments/configs/omega/, committed and checked byte for byte by OM8.
 #
@@ -34,11 +39,14 @@ const TRAINING = TOOL.TRAINING
 
 const SCRIPT = "experiments/omega_pulse.jl"
 const CONFIG_DIRECTORY = "experiments/configs/omega"
-const DESIGN_ENTRIES = ("seed", "launch", "omega", "controller", "cluster", "measurement")
+const DESIGN_ENTRIES = ("seed", "launch", "omega", "controller", "cluster", "measurement", "c2b_d")
 const OMEGA_DESIGN_ENTRIES = ("K", "off_relation_loads", "floor_nonlinear_tolerance", "check_plants")
 const CONTROLLER_ENTRIES = ("ncells", "max_dt", "first_dt_factor", "sampling_interval")
 const CLUSTER_ENTRIES = ("default_memory_bytes", "memory_fraction", "safety_factor", "ratio_report")
+# The arrays with a measurement member of their own, and Option D's array, sized from C2b's.
 const ARRAYS = ("c1", "c2b")
+const OPTION_D = "c2b_d"
+const OPTION_D_ENTRIES = ("warmup_cycles", "K")
 const MIB = 2^20
 # The runs.csv columns of a pilot report that the projection reads.
 const RUNS_COLUMNS = ("stem", "machine", "complete", "maxrss_bytes", "newton_s", "startup_s", "cycle_wall_mean_s")
@@ -138,11 +146,11 @@ end
 """
     run_config(launch::AbstractDict, point::NamedTuple, numerics::NamedTuple, node::NamedTuple, spec::NamedTuple, plant_factors::AbstractVector) -> Vector{Pair{String, Vector{Pair{String, Any}}}}
 
-The tables of one config of experiments/omega_pulse.jl in order: `[case]`, `[css]`,
-`[timing]` and the warm-up of the launch; `numerics` (`ncells`, `max_dt`, `first_dt`, s,
-and `sampling_interval`, s); the nominal `point` (`t_ads`, s, its factor, the decision
-`bounds`, s and Pa, `cycles`); the feed `node`; the member `spec`; and the plant's mismatch
-factors `plant_factors`.
+The tables of one config of experiments/omega_pulse.jl in order: `[case]`, `[css]` and
+`[timing]` of the launch; `numerics` (`ncells`, `max_dt`, `first_dt`, s, and
+`sampling_interval`, s); the nominal `point` (`t_ads`, s, its factor, the decision `bounds`,
+s and Pa, `cycles` and `warmup_cycles`); the feed `node`; the member `spec`; and the plant's
+mismatch factors `plant_factors`.
 """
 function run_config(
         launch::AbstractDict, point::NamedTuple, numerics::NamedTuple, node::NamedTuple, spec::NamedTuple,
@@ -163,7 +171,7 @@ function run_config(
             "simulator" => launch["numerics"]["simulator"],
         ],
         "run" => Pair{String, Any}[
-            "cycles" => point.cycles, "warmup_cycles" => launch["run"]["warmup_cycles"],
+            "cycles" => point.cycles, "warmup_cycles" => point.warmup_cycles,
             "states_cycles_per_file" => launch["run"]["states_cycles_per_file"],
         ],
         "initial" => Pair{String, Any}["route" => "newton"],
@@ -291,6 +299,22 @@ function measured_basis(root::AbstractString, run::AbstractString, text::Abstrac
 end
 
 """
+    scaled_basis(measured::NamedTuple, base_cycles::Integer, cycles::Integer) -> NamedTuple
+
+The measured basis `measured` of a member of `base_cycles` cycles (`measured_basis`) for a
+member of the same array set with `cycles` cycles: the wall time of its cycles, `cycles_s`
+(s), scaled by `cycles`/`base_cycles`, and `mac_member_s` = load + build + Newton + the
+scaled cycle time (s); the load, build and Newton times and the peak unchanged. It takes
+the per-cycle wall time of the measured member, warm-up and cycles 1 to K together, for
+every cycle of the scaled member. Plan Sec. 4; Option D (Sec. 3.6, amended 2026-12-20).
+"""
+function scaled_basis(measured::NamedTuple, base_cycles::Integer, cycles::Integer)
+    base_cycles > 0 && cycles > 0 || throw(ArgumentError("cycle counts must be positive, got $base_cycles and $cycles"))
+    cycles_s = measured.cycles_s * cycles / base_cycles
+    return merge(measured, (; cycles_s, mac_member_s = measured.load_s + measured.build_s + measured.newton_s + cycles_s))
+end
+
+"""
     array_projection(cluster::AbstractDict, ratio::NamedTuple, members::Integer, cycles::Integer, measured::Union{Nothing, NamedTuple}, source::AbstractString) -> Dict{String, Any}
 
 The projection of one array of `members` members of `cycles` cycles each (plan Sec. 4):
@@ -361,6 +385,10 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
     launch_name = TOOL.entry(design, "launch", "design")
     launch = TOML.parsefile(design_path(launch_name))
     K = TRAINING.positive_integer(omega, "K"; table_name = "omega")
+    option_d = TOOL.design_table(design, OPTION_D, OPTION_D_ENTRIES)
+    for name in OPTION_D_ENTRIES
+        TRAINING.positive_integer(option_d, name; table_name = OPTION_D)
+    end
 
     # The nominal point and decision box as the launch's configs have them (Sec. 2.14).
     case = launch["case"]
@@ -368,8 +396,11 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
     row = TRAINING.case_parameters(case_config).operating
     (; t_ads, t_ads_factor, nominal_note) = TOOL.nominal_point(case, row.t_ads)
     offsets = launch["decision_offsets"]
-    cycles = launch["run"]["warmup_cycles"] + K
-    point = (; t_ads, t_ads_factor, cycles, bounds = (t_ads .+ offsets["t_ads_offset"], row.P_I .+ offsets["P_I_offset"]))
+    warmup = launch["run"]["warmup_cycles"]
+    cycles = warmup + K
+    point = (; t_ads, t_ads_factor, cycles, warmup_cycles = warmup, bounds = (t_ads .+ offsets["t_ads_offset"], row.P_I .+ offsets["P_I_offset"]))
+    cycles_d = option_d["warmup_cycles"] + option_d["K"]
+    point_d = merge(point, (; cycles = cycles_d, warmup_cycles = option_d["warmup_cycles"]))
 
     nodes = item6_nodes(launch, TRAINING.real_list(omega, "off_relation_loads", "load"; table_name = "omega"), (row.y_feed, 1.0))
     excitation = launch["excitation"]
@@ -399,13 +430,14 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
     lowest = argmin(n -> n.flow_factor, nodes)
 
     # The configs of each array in member order, checked by the script.
-    generated = Dict(array => NamedTuple[] for array in ARRAYS)
+    generated = Dict(array => NamedTuple[] for array in (ARRAYS..., OPTION_D))
     sets = [
-        [("c1", plant_numerics, "", Pair{String, Float64}[], nodes)];
-        [("c1", plant_numerics, name, factors[name], [nominal_node]) for name in plants];
-        [("c2b", controller_numerics, "", Pair{String, Float64}[], nodes)]
+        [("c1", plant_numerics, "", Pair{String, Float64}[], nodes, point)];
+        [("c1", plant_numerics, name, factors[name], [nominal_node], point) for name in plants];
+        [("c2b", controller_numerics, "", Pair{String, Float64}[], nodes, point)];
+        [(OPTION_D, controller_numerics, "", Pair{String, Float64}[], nodes, point_d)]
     ]
-    for (array, numerics, plant, plant_factors, set_nodes) in sets, node in set_nodes, spec in specs
+    for (array, numerics, plant, plant_factors, set_nodes, set_point) in sets, node in set_nodes, spec in specs
         stem = "om_$(array)_" * (isempty(plant) ? "" : plant * "_") * "$(node.name)_$(spec.label)"
         model = array == "c1" ? "the plant (N = $(numerics.ncells), max_dt $(numerics.max_dt) s)" :
             "the controller model of 6c (i) (N = $(numerics.ncells), max_dt $(numerics.max_dt) s)"
@@ -415,15 +447,17 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
             "run: $(spec.label) at node $(node.name) (load $(node.load), $(node.relation) the relation" *
                 (node.relation == "off" ? ", the d-hat margin" : "") * ") on $model" *
                 (isempty(plant) ? ", nominal plant." : ", plant $plant of the launch's [[plants]] (6c (ii))."),
-            "$(launch["run"]["warmup_cycles"]) warm-up cycles from the launch, then K = $K (question 3 (a)).",
+            array == OPTION_D ?
+                "Option D (plan Sec. 3.6, amended 2026-12-20): $(set_point.warmup_cycles) warm-up cycles, then K = $(set_point.cycles - set_point.warmup_cycles)." :
+                "$(set_point.warmup_cycles) warm-up cycles from the launch, then K = $K (question 3 (a)).",
             "seed: the design seed of $source, recorded for traceability only; nothing draws from it.",
             nominal_note...,
             provisional_lines...,
         ]
-        config = run_config(launch, point, numerics, node, spec, plant_factors)
+        config = run_config(launch, set_point, numerics, node, spec, plant_factors)
         text = config_text(config, header, seed, source)
         OMEGA.omega_settings(TOML.parse(text))
-        measure = isempty(plant) && node.name == lowest.name && spec.label == "floor_reference"
+        measure = array != OPTION_D && isempty(plant) && node.name == lowest.name && spec.label == "floor_reference"
         push!(generated[array], (; stem, text, path = "$CONFIG_DIRECTORY/$array/$stem.toml", measure))
     end
 
@@ -436,11 +470,13 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
         ),
     )
     manifests = Dict{String, String}()
+    measured_c2b = nothing
     for array in ARRAYS
         members = generated[array]
         member = only(filter(m -> m.measure, members))
         run_id = measurement[array]
         measured = isempty(run_id) ? nothing : measured_basis(results, run_id, member.text)
+        array == "c2b" && (measured_c2b = measured)
         record = array_projection(cluster, ratio, length(members), cycles, measured, run_id)
         record["measurement_config"] = member.path
         record["measurement_command"] = "julia --project $SCRIPT $(member.path)"
@@ -456,6 +492,37 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
             "# Array manifest $(uppercase(array)) of item 6 (docs/plans/mpc-official-runs.md, Sec. 4); projection in projection.toml.\n" *
             label * text
     end
+
+    # Option D: no measurement member; C2b's basis with its cycles scaled to C2b_d's count.
+    run_c2b = measurement["c2b"]
+    record_d = array_projection(
+        cluster, ratio, length(generated[OPTION_D]), cycles_d,
+        measured_c2b === nothing ? nothing : scaled_basis(measured_c2b, cycles, cycles_d), run_c2b,
+    )
+    rule_d = measured_c2b === nothing ?
+        "provisional: the rehearsal's Mac start-up plus cycles_per_member x its per-cycle cost, as C1 and C2b" :
+        "C2b's measured member with its cycle wall time scaled to this array's cycle count: mac_member_s = load_s + build_s + newton_s + base_cycles_s x cycles_per_member / base_cycles_per_member; peak and memory as C2b's"
+    merge!(
+        record_d, Dict{String, Any}(
+            "base_array" => "c2b", "base_cycles_per_member" => cycles, "warmup_cycles" => option_d["warmup_cycles"],
+            "K" => option_d["K"], "scaling_rule" => rule_d,
+        )
+    )
+    measured_c2b === nothing || merge!(record_d, Dict{String, Any}("basis" => "measured_scaled", "base_cycles_s" => measured_c2b.cycles_s))
+    job_d = Dict{String, Any}("memory_bytes" => record_d["memory_bytes"], "walltime_s" => record_d["walltime_s"])
+    text_d = TOOL.ARRAY.array_manifest_text(seed, job_d, [(SCRIPT, m.path, 1) for m in generated[OPTION_D]])
+    TOOL.ARRAY.job_resources(TOML.parse(text_d))
+    label_d = measured_c2b === nothing ?
+        "# PROVISIONAL [job]: from the rehearsal's runs.csv ($(ratio.report)), as C2b's; regenerate with [measurement] c2b set.\n" :
+        "# [job] from C2b's Mac measurement member $run_c2b (Sec. 4), its cycle wall time scaled from $cycles to $cycles_d cycles\n" *
+        "# per member (mac_member_s = load_s + build_s + newton_s + cycles_s x $cycles_d / $cycles); memory from its peak\n" *
+        "# scaled by the cluster/Mac peak ratio, at least the default request.\n"
+    manifests[OPTION_D] = generated_note(source) * "\n" *
+        "# Array manifest C2B_D of item 6, Option D (docs/plans/mpc-official-runs.md, Sec. 3.6 amended 2026-12-20; Sec. 4):\n" *
+        "# C2b again with $(option_d["warmup_cycles"]) warm-up cycles and K = $(option_d["K"]); projection in projection_c2b_d.toml.\n" *
+        label_d * text_d
+    projection_d = Dict{String, Any}(OPTION_D => record_d)
+
     node_list = Dict{String, Any}(
         "nodes" => [
             Dict{String, Any}(
@@ -473,12 +540,13 @@ function main(design_file::AbstractString, output::AbstractString; results::Abst
         push!(written, path)
         return nothing
     end
-    for array in ARRAYS, m in generated[array]
+    for array in (ARRAYS..., OPTION_D), m in generated[array]
         put(joinpath(array, "$(m.stem).toml"), m.text)
     end
     put("nodes.toml", generated_note(source) * "\n# The item 6 nodes (question 2 (a)): y_feed (1), flow factor (1) on the design v_feed.\n" * sprint(io -> TOML.print(io, node_list; sorted = true)))
     put("projection.toml", generated_note(source) * "\n# The projection of arrays C1 and C2b (plan Sec. 4): s, bytes, core-hours.\n" * sprint(io -> TOML.print(io, projection; sorted = true)))
-    for array in ARRAYS
+    put("projection_c2b_d.toml", generated_note(source) * "\n# The projection of array C2b_d (Option D; plan Sec. 4): s, bytes, core-hours.\n" * sprint(io -> TOML.print(io, projection_d; sorted = true)))
+    for array in (ARRAYS..., OPTION_D)
         put(joinpath("cluster", "omega_$array.toml"), manifests[array])
     end
     return written
