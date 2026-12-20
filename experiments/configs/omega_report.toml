@@ -1,0 +1,29 @@
+# Report of item 6, the derivation of ω (docs/plans/mpc-official-runs.md, Sec. 3.6 with its
+# amendments; docs/derivations/omega.md, Sec. 17, Option A, with Secs. 1-16 where Sec. 17
+# keeps them): reads the C1 and C2b runs of experiments/omega_pulse.jl through their array
+# checks and writes omega.toml (plan Sec. 10) and the tables it is read from.
+#
+#     julia --project experiments/omega_report.jl experiments/configs/omega_report.toml
+#
+# Formula constants of the derivation stay in the code with their Ref tags: K/2 and
+# q_max = 2^(-2/K) (OD-39, OD-40), (K + 1) φ_r (OD-44) and the five usable nodes of rule 6b
+# (OD-35, OD-45). K and the warm-up come from each run's own omega.toml.
+seed = 20261218            # the design seed of tools/omega_design.toml; recorded only, nothing draws from it
+
+# The report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The array checks of C1 and C2b by run ID in the results root (plan Sec. 10's
+# source_batches); every member of each batch.toml is read, no run is named here.
+# design: read for [omega] check_plants (the plant prefixes of the stems, 6c (ii)).
+# nodes: the item 6 node set and its nominal node, as tools/omega_configs.jl wrote it.
+[inputs]
+c1 = "array_check_omega_c1_20261219T154212.108Z_fbdc844"
+c2b = "array_check_omega_c2b_20261219T175624.135Z_fbdc844"
+design = "tools/omega_design.toml"
+nodes = "experiments/configs/omega/nodes.toml"
+
+[criteria]
+b_fp_mol = 1.0e-12         # B_fp of INV-6 (plant-interface derivation, question 2 (a)), as closed_loop_report.toml
