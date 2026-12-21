@@ -101,7 +101,9 @@ When every task has ended:
 cd ~/ccam && RESULTS_ROOT=~/ccam-results julia --project experiments/array_check.jl experiments/configs/cluster/<manifest>.toml
 ```
 
-It writes `array_check_<manifest stem>_<stamp>_<commit>/` to the results root, with `batch.toml` (per member: run directory, commit, clean tree, `on_origin_main`, `end_time`; `failed` and `problems` as the launcher's batch check defines them) and `resubmit.txt`, the array indices of the members with a problem. It exits with code 1 if the batch failed. Exit codes and memory are not in it; `sacct` has them.
+It writes `array_check_<manifest stem>_<stamp>_<commit>/` to the results root, with `batch.toml` (per member: run directory, commit, clean tree, `on_origin_main`, `end_time`; `failed` and `problems` as the launcher's batch check defines them, on the run directories at the check's own commit) and `resubmit.txt`, the array indices of the members with a problem. It exits with code 1 if the batch failed. Exit codes and memory are not in it; `sacct` has them.
+
+Run the check at the commit the tasks ran (the clone's HEAD). It counts only the run directories whose provenance records that commit: a directory of the same batch at another commit, such as an abandoned earlier attempt's, is listed in `batch.toml` as `other_commit_directories` and is not a problem, and a member with no directory at that commit is a problem that names the commit. Here it differs from the launcher's batch check, which runs one batch from one commit and counts every directory of its batch.
 
 A task that `squeue` shows as `PENDING` with reason `launch_failed_requeued_held` never started and wrote nothing (`sacct` shows `Restarts=1` and no node). It is not a failure for the retry manifest: release it with `scontrol release <job>_<task>` after the user's yes, and run `array_check.jl` once it has finished.
 
@@ -123,7 +125,7 @@ RESULTS_ROOT=~/ccam-results julia --project=$HOME/ccam ~/ccam/experiments/cluste
 sbatch job.sh
 ```
 
-Check the retry with `array_check.jl` on the retry manifest. The original batch's check stays as it was; the members' results are the complete ones of the original batch together with those of its retries.
+Check the retry with `array_check.jl` on the retry manifest, in the clone at the retry's commit. The original batch's check stays as it was; the members' results are the complete ones of the original batch together with those of its retries.
 
 ## Copying back
 

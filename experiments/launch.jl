@@ -503,21 +503,24 @@ function member_outcome!(record::AbstractDict, directories::AbstractDict)
 end
 
 """
-    member_directory!(record::AbstractDict, directories::AbstractDict) -> Tuple{Union{Dict{String, Any}, Nothing}, Vector{String}}
+    member_directory!(record::AbstractDict, directories::AbstractDict; commit::Union{Nothing, AbstractString} = nothing) -> Tuple{Union{Dict{String, Any}, Nothing}, Vector{String}}
 
 Add the member's run directory, found in `directories` by the `label` of its `record`, to
 the record, and return its provenance record with no problem; or, if there is no run
-directory or more than one, `nothing` with the problem, naming the member. Used by the
-launcher and by `experiments/array_check.jl`.
+directory or more than one, `nothing` with the problem, naming the member and, if
+`commit` is given (`directories` then holds only the run directories at that commit, as
+`experiments/array_check.jl` selects them), the commit. Used by the launcher and by
+`experiments/array_check.jl`.
 """
-function member_directory!(record::AbstractDict, directories::AbstractDict)
+function member_directory!(record::AbstractDict, directories::AbstractDict; commit::Union{Nothing, AbstractString} = nothing)
     label = record["label"]
     found = get(directories, label, String[])
     if length(found) == 1
         record["run_directory"] = only(found)
         return TOML.parsefile(joinpath(only(found), "provenance.toml")), String[]
     end
-    return nothing, ["member $label: $(length(found)) run directories record its label and the batch, not 1: $(join(found, ", "))"]
+    at = commit === nothing ? "" : "at commit $commit "
+    return nothing, ["member $label: $(length(found)) run directories $(at)record its label and the batch, not 1: $(join(found, ", "))"]
 end
 
 """

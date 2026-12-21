@@ -1,0 +1,16 @@
+# Written by tools/decision_timing_snapshot.jl from results/decision_timing_20261219T180655.039Z_65a3662/t_solve.toml; do not edit.
+# The closed loop's t_solve (docs/plans/mpc-closed-loop-harness.md, Sec. 2.1, W21b).
+run_id = "decision_timing_20261219T180655.039Z_65a3662"
+t_solve_toml_sha256 = "6c8df5273cd1953a6b51ff790990fdd88170704af419c4ff2268336c85eeb7b3"
+
+[timing]
+block_size = 4
+design = "tools/mpc_training_design_launch.toml"
+discarded = 2
+julia_threads = 1
+max_evaluations = 20
+maximum_decision_s = 8.356848625000001
+repeats = 10
+t_solve_launch_s = 2.0
+t_solve_s = 9.0
+workers = 1

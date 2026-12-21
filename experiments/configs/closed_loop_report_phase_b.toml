@@ -1,0 +1,88 @@
+# Pilot report of the closed-loop runs (docs/plans/mpc-closed-loop-harness.md, Sec. 5,
+# W29): criteria CP1-CP9 of Sec. 5 from the run directories of phase B (r1, r3, r4, r8-r10
+# with FullState and r11, r6's config at phase B's t_solve with NoCorrection; all on the
+# cluster, one array: experiments/configs/closed_loop/phase_b/cluster/closed_loop_phase_b.toml).
+# One report per array (W29 reads one array manifest, one array check and one sacct export);
+# phase A has its own, experiments/configs/closed_loop_report.toml.
+# Run: julia --project experiments/closed_loop_report.jl experiments/configs/closed_loop_report_phase_b.toml
+#
+# TEMPLATE: every FILL_IN_ name is replaced by the run directory (or file) in the results
+# root once the runs are copied back, in a separate PR; the report refuses a name that is
+# not a directory of the results root. CP4 (determinism) and CP7 (Mac against cluster) are
+# not evaluated in phase B: it has no repeated pair and no Mac run, so [determinism] and
+# [machines] are absent.
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Inputs that the run directories do not hold; each is optional, and a criterion whose
+# input is absent is "not evaluated".
+# array_manifest: phase B's array manifest (repository path); CP5 reads [job] memory_bytes.
+# array_check: the run directory of experiments/array_check.jl for that manifest (CP1).
+# sacct_export: `sacct -j <array job> -P --format=JobID,State,ExitCode > <file>` (CP1).
+# backup_log: the results backup's log, ~/Library/Logs/ccam-results-backup.log (CP1).
+# timed_budget_run: W21b's kept run directory, whose t_solve phase B uses
+#   (tools/closed_loop_t_solve.toml); CP8's real-time check reads its config's
+#   [controller.search] max_evaluations.
+# Paths other than array_manifest are relative to the results root or absolute.
+[inputs]
+array_manifest = "experiments/configs/closed_loop/phase_b/cluster/closed_loop_phase_b.toml"
+array_check = "FILL_IN_array_check_closed_loop_phase_b"
+sacct_export = "FILL_IN_sacct_closed_loop_phase_b.txt"
+backup_log = "/Users/david/Library/Logs/ccam-results-backup.log"
+timed_budget_run = "decision_timing_20261219T180655.039Z_65a3662"
+
+# As phase A's report.
+[criteria]
+b_fp_mol = 1.0e-12                   # CP2: INV-6 with B_fp = 1e-12 mol
+memory_fraction = 0.75               # CP5: as P7
+cost_cycles = 250                    # CP6: the parent's run length, a stand-in
+cost_rungs = ["replanning", "single"]  # CP6: the rungs with an estimator, by [rung] kind
+cost_machine = "cluster"             # CP6: the QOS is the cluster's
+qos_walltime_s = 259200.0            # CP6: 72 h QOS limit
+qos_fraction = 0.5                   # CP6: at most half of it
+delta_Pu = 0.0015                    # CP8: question 7's band, PROVISIONAL
+
+# One entry per phase B run: its ID in the plan's Sec. 5, the machine, and its run
+# directory in the results root.
+[[runs]]
+id = "r1"
+machine = "cluster"
+directory = "FILL_IN_r1"
+
+[[runs]]
+id = "r3"
+machine = "cluster"
+directory = "FILL_IN_r3"
+
+[[runs]]
+id = "r4"
+machine = "cluster"
+directory = "FILL_IN_r4"
+
+[[runs]]
+id = "r8"
+machine = "cluster"
+directory = "FILL_IN_r8"
+
+[[runs]]
+id = "r9"
+machine = "cluster"
+directory = "FILL_IN_r9"
+
+[[runs]]
+id = "r10"
+machine = "cluster"
+directory = "FILL_IN_r10"
+
+[[runs]]
+id = "r11"
+machine = "cluster"
+directory = "FILL_IN_r11"
+
+# CP9: the severe draw under seeds s1-s4.
+[sizing]
+runs = ["r3", "r8", "r9", "r10"]

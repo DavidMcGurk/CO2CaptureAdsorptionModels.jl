@@ -58,7 +58,7 @@ The analysis that led to question 2 (a′): with fine = t_solve = 4 s, coarse 10
 
 **t_solve stays at or above t_solve_launch.** The training samples are valid only for t_ads ≥ τ + t_solve_launch (parent Sec. 2.11, B3: a sample needs t_ads ≥ τ + t_solve). A closed-loop t_solve below t_solve_launch would ask the models for decisions the samples do not cover. A measured decision faster than t_solve_launch leaves t_solve at t_solve_launch, which is still a valid real-time claim.
 
-**W21b's t_solve is provisional.** It has no filter update and no Gaussian process (scratch, mpc-bench-3: UKF update 0.41 s on 10 threads, 2.68 s on one core). For January the delay is modelled per decision (question 2 (d), built in stage 3): W21c re-fits and checks the cost model, overhead and cost per candidate, with the January estimator and rung, and the same cost model serves every rung compared, so timing does not confound the comparison. W21c also checks two throughput conditions: the estimator's cost per sampling interval is at most the interval, and the cycle-end call finishes before the next cycle's first decision point.
+**W21b's t_solve is provisional.** It has no filter update and no Gaussian process (scratch, mpc-bench-3: UKF update 0.41 s on 10 threads, 2.68 s on one core). For January the delay is modelled per decision (question 2 (d), built in stage 3): W21c re-fits and checks the cost model, overhead and cost per candidate, with the January estimator and rung, and the same cost model serves every rung compared, so timing does not confound the comparison. W21c also checks two throughput conditions: the estimator's cost per sampling interval is at most the interval, and the cycle-end call finishes before the next cycle's first decision point. Known limitation, recorded 2026-12-21 (choice 1 of PR B): phase B adopts W21b's snapshot, t_solve = 9 s (`tools/closed_loop_t_solve.toml`), although r7 (`results/closed_loop_20261219T192549.357Z_4520429`, the Mac, one worker and one thread, the severe plant) took longer than 9 s for many decisions, so W21b's first decision point from the nominal plant's Newton start was not the most work a decision can do. Phase B runs on the cluster, where wall times are cost data only, and the real-time claim is W21c's: W21c times decisions at several points of the severe plant.
 
 **In the pilot's runs** (fixed t_solve, (a′)) the real-time check is that candidates per decision are at most the budget W21b timed (`decisions.csv`); in January's, under (d), each decision's delay follows from its own count. Single-core wall times go to `decision_timing.csv` as cost data and are not compared with the Mac's times.
 
@@ -254,7 +254,7 @@ Fast-tier cost, a hand estimate that has not been measured: the CL simulations a
 
 ## 5. Pilot (question 8)
 
-**Runs.** PROVISIONAL values from the training pilot's design file: the nominal point (the steady-state optimum of Sec. 2.3 if it exists by 18 Dec, otherwise the provisional point, labelled; parent plan, decision of 2026-12-14), the severe draw, bounds, and the feed family's test class (levels with an 1800 s dwell, 900 s ramps over the load range, AR(1) feed noise on). The 5 warm-up cycles after the Newton start are followed by 30 cycles. There is no measurement noise. r2–r7 share seed s1, so they see the same feed (common random numbers: differences between rungs are the controller's, not the feed's); r2 is r6 repeated as a separate task with its own stem, for CP4.
+**Runs.** PROVISIONAL values from the training pilot's design file: the nominal point (the steady-state optimum of Sec. 2.3 if it exists by 18 Dec, otherwise the provisional point, labelled; parent plan, decision of 2026-12-14), the severe draw, bounds, and the feed family's test class (levels with an 1800 s dwell, 900 s ramps over the load range, AR(1) feed noise on). The 5 warm-up cycles after the Newton start are followed by 30 cycles. There is no measurement noise. r2–r7 share seed s1, so they see the same feed (common random numbers: differences between rungs are the controller's, not the feed's); r2 is r6 repeated as a separate task with its own stem, for CP4. r11 (added 2026-12-21) is r6's config at phase B's t_solve, run with phase B on PR B's code, so that CP6 has a `NoCorrection` cost at phase B's timing and r3 compares with a `NoCorrection` run that differs from it only in the estimator.
 
 | Run | Phase | Plant | Feed | Rung | Estimator | Where |
 |---|---|---|---|---|---|---|
@@ -266,6 +266,7 @@ Fast-tier cost, a hand estimate that has not been measured: the CL simulations a
 | r6 | A | as r3 | | MPC, re-planning | `NoCorrection` | cluster |
 | r7 | A | as r6 | | | | Mac, launcher, `member_timeout` 5 h (PROVISIONAL, about four times the estimate of 1–1.5 h) |
 | r8–r10 | B | as r3, seeds s2–s4 | | | `FullState` | cluster |
+| r11 | B | as r6, at phase B's t_solve on PR B's code (choice 2 of PR B, 2026-12-21) | | | `NoCorrection` | cluster |
 
 Phase A needs no W16; phase B does (question 9). With fine = coarse (question 2, (a′)) there is no separate fine interval; the report counts decisions per cycle.
 

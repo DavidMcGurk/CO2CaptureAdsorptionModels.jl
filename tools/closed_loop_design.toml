@@ -81,8 +81,8 @@ memory_bytes = 8589934592
 walltime_s = 43200
 
 # Phase A (no W16): r2, r5 and r6 on the cluster, r7 on the Mac; r2 and r6 identical but
-# for their stem (CP4), r7 as r6 on the Mac (CP7). Phase B (r1, r3, r4, r8-r10, full_state)
-# comes with PR B.
+# for their stem (CP4), r7 as r6 on the Mac (CP7). Phase B has its own design,
+# tools/closed_loop_design_phase_b.toml.
 [[runs]]
 name = "r2"
 rung = "replanning"
