@@ -16,13 +16,22 @@
 # OA9 bitwise checks, ω_n (OD-31), u_ω,n (OD-32), t_n and u'_ω,n (OD-42), u_n' and the C3
 # range. Over the 12 C1 nominal-plant nodes: rule 6b with the margin of (OD-45); check 6c
 # (OD-46) at the 12 C2b nodes and the check plants at the nominal node. The rules Sec. 17
-# drops (k_stop, k_h, q̂ of OD-20, G, r̄_∞, w_pulse, w_sus, A_n, D_c, U_c) are not computed;
-# Option D (OD-47) is a function here, for the C2b_d report. SI units: mol; ω, β, Re and the
-# partial forms are fractions (1).
+# drops (k_stop, k_h, q̂ of OD-20, G, r̄_∞, w_pulse, w_sus, A_n, D_c, U_c) are not computed.
+# SI units: mol; ω, β, Re and the partial forms are fractions (1).
+#
+# Option D (Sec. 17.4), only when the config names the array check of C2b_d ([inputs]
+# c2b_d): Sec. 17.3 at K_short = the C2b runs' K on D's cycles 1..K_short after its longer
+# warm-up, with the floors over k ≤ K_short; ω_n^D against C1's and C2b's ω_n per node
+# (differences, no criterion); per case Δ_c^D = |W_h(K) − W_h(K_short)| against τ_c(K_short)
+# (OD-47, no criterion); D's own C4, OA9 and admission. D changes no other output: omega.toml
+# and the tables of Option A are those of the same config without it.
 #
 # Outputs: inputs.toml, runs.csv, balance.csv, floors.csv, cases.csv, sequences.csv,
-# nodes.csv, rule_6b.csv, check_6c.csv, criteria.csv and omega.toml. The omega.toml of each
-# input run is omega_pulse.jl's own record of that run, a different file.
+# nodes.csv, rule_6b.csv, check_6c.csv, criteria.csv and omega.toml; with D also
+# option_d_runs.csv, option_d_floors.csv, option_d_cases.csv, option_d_sequences.csv,
+# option_d_nodes.csv, option_d_truncation.csv, option_d_comparison.csv and
+# option_d_criteria.csv. The omega.toml of each input run is omega_pulse.jl's own record of
+# that run, a different file.
 using CO2CaptureAdsorptionModels
 using CO2CaptureAdsorptionModels: package_root
 using LinearAlgebra: rank
@@ -37,6 +46,10 @@ const INPUT_ENTRIES = ("c1", "c2b", "design", "nodes")
 const TRACKED_INPUTS = ("design", "nodes")
 const CRITERIA_ENTRIES = ("b_fp_mol",)
 const ARRAYS = ("c1", "c2b")
+# The optional input of Option D (Sec. 17.4), the array check of C2b_d.
+const OPTION_D = "c2b_d"
+# The omega.toml entries of each run in which a D set must equal C2b's set at its node.
+const OPTION_D_MATCH_FIELDS = ("y_feed", "flow_factor", "delta", "warmup_nonlinear_tolerance", "cycle_nonlinear_tolerance")
 # (stem code, lever of omega.toml, unit and decision column of omega_cycles.csv).
 const LEVERS = (("tads", "t_ads", "s", "t_ads_s"), ("pi", "P_I", "Pa", "P_I_Pa"))
 const CASES = [(code, size, sign) for (code, _, _, _) in LEVERS for size in ("s", "l") for sign in ("p", "m")]
@@ -90,6 +103,14 @@ const CHECK_6C_HEADER = [
     "status",
 ]
 const CRITERIA_HEADER = ["criterion", "status", "value", "limit", "detail"]
+const OPTION_D_TRUNCATION_HEADER = [
+    "array", "plant", "node", "case", "lever", "admitted", "delta_N1_mol", "K_short", "K", "W_h_K_short", "W_h_K",
+    "delta_D", "tau_c_K_short", "ratio",
+]
+const OPTION_D_COMPARISON_HEADER = [
+    "node", "y_feed", "flow_factor", "admitted_cases_D", "omega_n_D", "u_omega_n_prime_D", "omega_n_c1",
+    "u_omega_n_prime_c1", "omega_n_c2b", "u_omega_n_prime_c2b", "D_minus_c1", "D_minus_c2b",
+]
 # The keys of omega.toml in the order of plan Sec. 10 (TOML.print sorts by this order).
 const OMEGA_KEY_ORDER = [
     "report_run", "form", "omega", "source_batches", "linear", "a0", "a_y", "a_f", "y_feed_range", "flow_factor_range",
@@ -703,7 +724,8 @@ end
 
 The checked config: `[inputs]` (`c1`, `c2b`, the array-check run IDs; `design` and
 `nodes`, tracked files relative to the repository; optional `results_root`, the root the
-runs are read from when it is not the output root) and `[criteria] b_fp_mol` (B_fp of
+runs are read from when it is not the output root; optional `c2b_d`, the array-check run
+ID of Option D) and `[criteria] b_fp_mol` (B_fp of
 INV-6, mol, finite and ≥ 0). Refuses missing, unknown or invalid entries; requires the
 top-level `seed` and checks `[execution]`.
 """
@@ -714,15 +736,13 @@ function report_settings(config::AbstractDict)
     execution_settings(config)
     inputs = get(config, "inputs", nothing)
     inputs isa AbstractDict || throw(ArgumentError("config: no [inputs] table"))
-    unknown = setdiff(keys(inputs), INPUT_ENTRIES, ("results_root",))
+    unknown = setdiff(keys(inputs), INPUT_ENTRIES, ("results_root", OPTION_D))
     isempty(unknown) || throw(ArgumentError("config [inputs]: unknown entries $(sort!(collect(unknown)))"))
-    for key in INPUT_ENTRIES
+    for key in [collect(INPUT_ENTRIES); [k for k in ("results_root", OPTION_D) if haskey(inputs, k)]]
         value = get(inputs, key, nothing)
         (value isa AbstractString && !isempty(value)) ||
             throw(ArgumentError("config [inputs] $key = $(repr(value)); a non-empty string is needed"))
     end
-    haskey(inputs, "results_root") && !(inputs["results_root"] isa AbstractString && !isempty(inputs["results_root"])) &&
-        throw(ArgumentError("config [inputs] results_root = $(repr(inputs["results_root"])); a non-empty string is needed"))
     criteria = get(config, "criteria", nothing)
     criteria isa AbstractDict || throw(ArgumentError("config: no [criteria] table"))
     Set(keys(criteria)) == Set(CRITERIA_ENTRIES) ||
@@ -972,9 +992,10 @@ function run_balance(run::NamedTuple, b_fp::Real)
 end
 
 """
-    set_analysis(key::Tuple, set::AbstractDict, b_fp::Real) -> NamedTuple
+    set_analysis(key::Tuple, set::AbstractDict, b_fp::Real; balance_runs::AbstractDict = set) -> NamedTuple
 
-A checked 20-run set (`check_set`): C4 of each run, the OA9 bitwise checks (warm-up rows
+A checked 20-run set (`check_set`): C4 of each run (on every cycle of its namesake in
+`balance_runs`, the set itself unless Option D passes the untruncated runs), the OA9 bitwise checks (warm-up rows
 equal across the set, cycle-1 start and Newton start hashes equal, held and pulse rows of
 cycle 1 equal per case; reported, not refused), the floors of each lever (OD-16) with C4 of
 the three runs they come from, each case (`case_estimates`; admission as `admission` reads
@@ -982,11 +1003,11 @@ OD-43) and the node summary (`node_summary`), with the reference's δ_css over k
 
 Ref: [omega derivation, OD-5, OD-16, OA9, OA3; Sec. 17.3]
 """
-function set_analysis(key::Tuple, set::AbstractDict, b_fp::Real)
+function set_analysis(key::Tuple, set::AbstractDict, b_fp::Real; balance_runs::AbstractDict = set)
     K = check_set(key, set)
     reference = set["reference"]
     warmup = reference.record["warmup_cycles"]
-    balance = Dict(label => run_balance(run, b_fp) for (label, run) in set)
+    balance = Dict(label => run_balance(balance_runs[label], b_fp) for label in keys(set))
     warmup_equal = all(run.rows[1:warmup] == reference.rows[1:warmup] for run in values(set))
     cycle1_hash_equal = length(unique(run.record["cycle1_start_state_sha256"] for run in values(set))) == 1
     newton_hash_equal = length(unique(run.record["newton_start_state_sha256"] for run in values(set))) == 1
@@ -1023,6 +1044,72 @@ function set_analysis(key::Tuple, set::AbstractDict, b_fp::Real)
     )
 end
 
+# --- Option D (Sec. 17.4) ---------------------------------------------------------------
+
+"""
+    truncated_run(run::NamedTuple, K_short::Integer) -> NamedTuple
+
+The run `run` (`load_run`) as read up to cycle k = `K_short`: its warm-up rows and cycles
+1..K_short of `rows`, `numbers` and `series`, and `record` with `K` = K_short. Everything
+else is the run's. `ArgumentError` unless 1 ≤ K_short ≤ the run's K.
+"""
+function truncated_run(run::NamedTuple, K_short::Integer)
+    1 <= K_short <= run.record["K"] ||
+        throw(ArgumentError("run $(run.run_id): K_short = $K_short is not within 1..K = $(run.record["K"])"))
+    n = run.record["warmup_cycles"] + K_short
+    record = merge(run.record, Dict{String, Any}("K" => K_short))
+    numbers = Dict(column => values[1:n] for (column, values) in run.numbers)
+    series = map(values -> values[1:K_short], run.series)
+    return merge(run, (; record, rows = run.rows[1:n], numbers, series))
+end
+
+"""
+    option_d_set(key::Tuple, set::AbstractDict, b_fp::Real, K_short::Integer) -> NamedTuple{(:analysis, :K, :set, :full)}
+
+Option D on one 20-run set of K cycles (`check_set`), K above `K_short`: `analysis`, the
+Sec. 17.3 analysis (`set_analysis`) of the set truncated to cycles 1..K_short
+(`truncated_run`), so that w_K, τ_c, the slow mode, ω_n and C2 are taken at K_short and the
+floors φ_r, φ_N (OD-16) over k ≤ K_short; and `full`, per case over the K cycles, r of the
+pulse and held runs (OD-6), W_h and W_p (OD-37) and `option_d_truncation` (OD-47), each
+`nothing` where ΔN_1 = 0; `set` is the untruncated set.
+
+C4 (OD-5) is taken on every cycle of the untruncated runs: a run that fails it anywhere is
+invalid, so it is not admitted at K_short either (a reading of OD-5 with OD-43; the
+alternative, C4 on the cycles to K_short only, would admit a run that OD-5 calls invalid).
+
+Ref: [omega derivation, Sec. 17.4; OD-5, OD-16, OD-37, OD-43, OD-47]
+"""
+function option_d_set(key::Tuple, set::AbstractDict, b_fp::Real, K_short::Integer)
+    K = check_set(key, set)
+    K_short < K || throw(ArgumentError("set $(join(key, " ")): K = $K is not above K_short = $K_short"))
+    short = Dict(label => truncated_run(run, K_short) for (label, run) in set)
+    analysis = set_analysis(key, short, b_fp; balance_runs = set)
+    reference = set["reference"].series
+    full = Dict{String, Any}()
+    for label in CASE_LABELS
+        pulse, held = set["pulse_" * label].series, set["held_" * label].series
+        r_pulse = netted_capture(pulse.n_evac, pulse.n_fed, reference.n_evac, reference.n_fed)
+        r_held = netted_capture(held.n_evac, held.n_fed, reference.n_evac, reference.n_fed)
+        delta_N1 = analysis.cases[label].delta_N1
+        W_h = iszero(delta_N1) ? nothing : held_partial(r_held, delta_N1)
+        W_p = iszero(delta_N1) ? nothing : pulse_partial(r_pulse, delta_N1)
+        truncation = W_h === nothing ? nothing : option_d_truncation(W_h, K_short)
+        full[label] = (; r_pulse, r_held, W_h, W_p, truncation)
+    end
+    return (; analysis, K, set, full)
+end
+
+"""
+    option_d_difference(omega_D::Union{Nothing, Real}, omega::Union{Nothing, Real}) -> Union{Nothing, Real}
+
+ω_n^D − ω_n (1), `nothing` where either node has no admitted case. Reported with no
+criterion (Sec. 17.4).
+
+Ref: [omega derivation, Sec. 17.4]
+"""
+option_d_difference(omega_D::Union{Nothing, Real}, omega::Union{Nothing, Real}) =
+    (omega_D === nothing || omega === nothing) ? nothing : omega_D - omega
+
 # --- Outputs ---------------------------------------------------------------------------
 
 """
@@ -1036,12 +1123,303 @@ function omega_text(record::AbstractDict)
 end
 
 """
+    run_row(run::NamedTuple, balance::NamedTuple) -> Vector{Any}
+
+The runs.csv row of `run` (`load_run`) with its C4 result `balance` (`run_balance`).
+"""
+function run_row(run::NamedTuple, balance::NamedTuple)
+    r = run
+    case = r.expected.kind == "reference" ? "" : "$(r.expected.code)_$(r.expected.size)_$(r.expected.sign == 1 ? "p" : "m")"
+    return Any[
+        r.run_id, r.member_label, r.array, r.plant, r.node, case, r.record["kind"], r.record["lever"], r.record["delta"],
+        r.record["delta_unit"], r.record["floor"], r.record["cycle_nonlinear_tolerance"], r.record["K"],
+        r.record["warmup_cycles"], r.record["y_feed"], r.record["flow_factor"], r.commit, balance.valid, balance.failed,
+        balance.max_ratio,
+    ]
+end
+
+"""
+    floor_row(a::NamedTuple, code::AbstractString) -> Vector{Any}
+
+The floors.csv row of the lever `code` of the set analysis `a` (`set_analysis`).
+"""
+function floor_row(a::NamedTuple, code::AbstractString)
+    f = a.floors[code]
+    return Any[
+        a.key..., f.lever, f.pulse.run_id, a.reference.run_id, f.floor_pulse.run_id, f.floor_reference.run_id,
+        f.pulse.record["delta"], f.unit, f.phi_r, f.k_phi_r, f.phi_N, f.runs_c4_valid,
+    ]
+end
+
+"""
+    case_row(a::NamedTuple, label::AbstractString) -> Vector{Any}
+
+The cases.csv row of the case `label` of the set analysis `a` (`set_analysis`).
+"""
+function case_row(a::NamedTuple, label::AbstractString)
+    c = a.cases[label]
+    return Any[
+        a.key..., label, a.floors[c.code].lever, c.size, c.sign, c.held.record["delta"], c.held.record["delta_unit"],
+        c.pulse.run_id, c.held.run_id, a.reference.run_id, c.delta_n_fed_1, c.r_1, c.delta_N1, c.delta_N1_pulse,
+        c.delta_N1_pulse_equal, c.delta_N1_inventory, c.g_c, c.B_dN, c.g_c_within_B_dN, c.phi_r, c.phi_N, c.usable,
+        c.w_K, c.W_p_K, c.tau_c, c.q_hat, q_max(a.K), c.settled, c.slow_label, c.c4_valid, c.pulse_c4_valid,
+        c.floor_c4_valid, c.admitted, join(c.reasons, "; "), c.u_c,
+        c.u_c_prime, c.D_K, c.U_K, c.c2_agree, c.cycle1_equal, c.beta_1_ref, c.delta_css, c.e_beta_ratio,
+        c.e_beta_bound_per_omega,
+    ]
+end
+
+"""
+    sequence_rows(key::Tuple, label::AbstractString, reference::NamedTuple, sequences::NamedTuple) -> Vector{Vector{Any}}
+
+The sequences.csv rows k = 1..length(sequences.r_held) of the case `label` of the set `key`:
+Re^ref from the reference's `series`, and `r_pulse`, `r_held`, `W_h`, `W_p` of `sequences`
+(the last two `nothing` where ΔN_1 = 0).
+"""
+function sequence_rows(key::Tuple, label::AbstractString, reference::NamedTuple, sequences::NamedTuple)
+    (; r_pulse, r_held, W_h, W_p) = sequences
+    return [
+        Any[
+            key..., label, k, reference.n_evac[k] / reference.n_fed[k], r_pulse[k], r_held[k],
+            W_h === nothing ? nothing : W_h[k], W_p === nothing ? nothing : W_p[k],
+        ] for k in eachindex(r_held)
+    ]
+end
+
+"""
+    node_row(a::NamedTuple) -> Vector{Any}
+
+The nodes.csv row of the set analysis `a` (`set_analysis`).
+"""
+function node_row(a::NamedTuple)
+    s = a.summary
+    return Any[
+        a.key..., a.y_feed, a.flow_factor, s.admitted_count, length(CASE_LABELS) - s.admitted_count, s.omega_n,
+        s.u_omega_n, s.t_n, s.u_omega_n_prime, s.u_n_prime, s.w_K_range, a.delta_css_1, a.delta_css_max,
+        count(b -> b.valid, values(a.balance)), a.warmup_equal, a.cycle1_hash_equal, a.newton_hash_equal,
+        a.held_pulse_cycle1_equal,
+    ]
+end
+
+"""
+    oa9_failures(analyses::AbstractVector) -> Vector{String}
+
+Per set analysis whose OA9 bitwise checks do not all hold, "<set>: <the failed checks>".
+
+Ref: [omega derivation, OA9]
+"""
+oa9_failures(analyses::AbstractVector) = [
+    join(a.key, " ") * ": " * join([name for (name, ok) in (("warm-up", a.warmup_equal), ("cycle-1 hash", a.cycle1_hash_equal), ("Newton hash", a.newton_hash_equal), ("held/pulse cycle 1", a.held_pulse_cycle1_equal)) if !ok], ", ")
+        for a in analyses if !(a.warmup_equal && a.cycle1_hash_equal && a.newton_hash_equal && a.held_pulse_cycle1_equal)
+]
+
+"""
     run_file_records(root::AbstractString, files::AbstractVector{<:AbstractString}) -> Vector{Dict{String, Any}}
 
 `path` (relative to the results root `root`) and `sha256` of each run-directory file read.
 """
 run_file_records(root::AbstractString, files::AbstractVector{<:AbstractString}) =
     [Dict{String, Any}("path" => relpath(file, root), "sha256" => file_sha256(file)) for file in files]
+
+"""
+    c2b_common(c2b::AbstractVector, field::AbstractString) -> Any
+
+The one value of the omega.toml entry `field` of the references of the C2b set analyses
+`c2b` (`set_analysis`). Refuses, naming each value and the sets that have it, if they
+differ: Option D reads one K_short and one warm-up of C2b (Sec. 17.4).
+
+Ref: [omega derivation, Sec. 17.4]
+"""
+function c2b_common(c2b::AbstractVector, field::AbstractString)
+    by_value = Dict{Any, Vector{String}}()
+    for a in sort(c2b; by = a -> a.key)
+        push!(get!(by_value, a.reference.record[field], String[]), join(a.key, " "))
+    end
+    length(by_value) == 1 && return only(keys(by_value))
+    groups = ["$field = $value at $(join(sets, ", "))" for (value, sets) in sort!(collect(by_value); by = first)]
+    throw(ArgumentError("the C2b sets differ in $field, which Option D needs to be one value (omega derivation, Sec. 17.4): $(join(groups, "; "))"))
+end
+
+"""
+    option_d_mismatches(set::AbstractDict, c2b_set::AbstractDict) -> Vector{String}
+
+Per run label of the D set `set` and each of `OPTION_D_MATCH_FIELDS` (y_feed, flow_factor,
+delta, the warm-up and cycle nonlinear tolerances) on which its omega.toml differs from that
+of the same label in the C2b set `c2b_set` at the same node, "<label> <field> = <D's
+value>, C2b <C2b's value>" (delta with its unit). Empty if they all agree: D's configs
+differ from C2b's only in `[run]` (Sec. 17.4).
+
+Ref: [omega derivation, Sec. 17.4]
+"""
+function option_d_mismatches(set::AbstractDict, c2b_set::AbstractDict)
+    found = String[]
+    for label in SET_LABELS, field in OPTION_D_MATCH_FIELDS
+        d, c = set[label].record, c2b_set[label].record
+        isequal(d[field], c[field]) && continue
+        unit = field == "delta" && !isempty(d["delta_unit"]) ? " $(d["delta_unit"])" : ""
+        c_unit = field == "delta" && !isempty(c["delta_unit"]) ? " $(c["delta_unit"])" : ""
+        push!(found, "$label $field = $(d[field])$unit, C2b $(c[field])$c_unit")
+    end
+    return found
+end
+
+"""
+    option_d_inputs(root::AbstractString, batch_id::AbstractString, analyses::AbstractDict, node_names::AbstractVector{<:AbstractString}, plants::AbstractVector{<:AbstractString}, b_fp::Real) -> NamedTuple{(:batch, :runs, :sets, :K_short)}
+
+Option D's runs, read and checked: every member of the array check `batch_id` under `root`
+(`load_run`, array "c2b_d"), one 20-run set at each of `node_names` on the nominal plant
+(`group_sets`), K_short and the warm-up the one K and warmup_cycles of the C2b sets in
+`analyses` (`c2b_common`), each D set equal to the C2b set at its node in y_feed,
+flow_factor, every run's delta and both nonlinear tolerances (`option_d_mismatches`), with
+warmup_cycles equal to the C2b sets' warmup_cycles + K_short (Sec. 17.4: D's reference
+starts where the present C2b's ends) and K above K_short, and each set's `option_d_set`.
+Refuses, naming the set, the field and the values.
+
+Ref: [omega derivation, Sec. 17.4]
+"""
+function option_d_inputs(
+        root::AbstractString, batch_id::AbstractString, analyses::AbstractDict, node_names::AbstractVector{<:AbstractString},
+        plants::AbstractVector{<:AbstractString}, b_fp::Real,
+    )
+    c2b = [a for a in values(analyses) if a.key[1] == "c2b"]
+    K_short = c2b_common(c2b, "K")
+    warmup_c2b = c2b_common(c2b, "warmup_cycles")
+    batch = load_batch(root, batch_id)
+    runs = [load_run(root, batch, member, OPTION_D, plants) for member in batch.members]
+    sets = group_sets(runs)
+    expected = Set([(OPTION_D, "nominal", n) for n in node_names])
+    Set(keys(sets)) == expected || throw(
+        ArgumentError(
+            "the sets of the batch $batch_id differ from nodes.toml: unexpected $(sort!(join.(collect(setdiff(keys(sets), expected)), " "))), missing $(sort!(join.(collect(setdiff(expected, keys(sets))), " ")))",
+        ),
+    )
+    mismatches = String[]
+    for key in sort!(collect(keys(sets)))
+        found = option_d_mismatches(sets[key], analyses[("c2b", "nominal", key[3])].set)
+        isempty(found) || push!(mismatches, "set $(join(key, " ")) against c2b nominal $(key[3]): $(join(found, "; "))")
+    end
+    isempty(mismatches) || throw(
+        ArgumentError(
+            "Option D's configs must differ from C2b's only in [run] (omega derivation, Sec. 17.4): $(join(mismatches, " | "))",
+        ),
+    )
+    for (key, set) in sets
+        warmup = set["reference"].record["warmup_cycles"]
+        warmup == warmup_c2b + K_short || throw(
+            ArgumentError(
+                "set $(join(key, " ")): warmup_cycles = $warmup, Option D needs C2b's warmup_cycles + K = $warmup_c2b + $K_short = $(warmup_c2b + K_short) (omega derivation, Sec. 17.4)",
+            ),
+        )
+    end
+    results = Dict(key => option_d_set(key, sets[key], b_fp, K_short) for key in sort!(collect(keys(sets))))
+    return (; batch, runs, sets = results, K_short)
+end
+
+"""
+    option_d_criteria(d::NamedTuple, compared::Integer) -> Vector{Vector{Any}}
+
+The criteria rows of Option D (`option_d_inputs`), all reported with no criterion except
+D's own C4 and OA9: admission at K_short (OD-43), C4 on every cycle of every D run (OD-5),
+the OA9 bitwise checks, C2 at K_short (OD-44), the reference drift over k = 1..K_short (OA3),
+the number of nodes whose ω_n^D is compared with C1's and C2b's (`compared`), and the
+cases with a ratio Δ_c^D/τ_c(K_short) (OD-47), admitted or not since OD-47 is per case, with
+its smallest, median and largest value.
+
+Ref: [omega derivation, Sec. 17.4; OD-5, OD-43, OD-44, OD-47, OA3, OA9]
+"""
+function option_d_criteria(d::NamedTuple, compared::Integer)
+    ordered = [d.sets[key] for key in sort!(collect(keys(d.sets)))]
+    analyses = [s.analysis for s in ordered]
+    cases = [c for a in analyses for c in values(a.cases)]
+    reasons = Dict(r => count(c -> r in c.reasons, cases) for r in EXCLUSION_REASONS)
+    invalid = [a.set[label].run_id for a in analyses for label in SET_LABELS if !a.balance[label].valid]
+    oa9 = oa9_failures(analyses)
+    ratios = [t.ratio for s in ordered for f in values(s.full) for t in (f.truncation,) if t !== nothing && t.ratio !== nothing]
+    admitted = [c for c in cases if c.admitted]
+    return [
+        Any[
+            "D admitted (OD-43) at K = $(d.K_short)", "reported", length(admitted), length(cases),
+            "excluded by reason (a case may have several): " * join(["$r $(reasons[r])" for r in EXCLUSION_REASONS], "; "),
+        ],
+        Any[
+            "D C4 balance (OD-5)", isempty(invalid) ? "holds" : "invalid runs", length(invalid), length(d.runs),
+            isempty(invalid) ? "every cycle of every run, warm-up and cycles beyond K_short included" : "invalid: $(join(invalid, ", "))",
+        ],
+        Any[
+            "D OA9 bitwise", isempty(oa9) ? "holds" : "fails", length(oa9), length(analyses),
+            isempty(oa9) ? "warm-up rows, cycle-1 and Newton start hashes, held and pulse cycle 1, in every set" : join(oa9, "; "),
+        ],
+        Any[
+            "D C2 at K = $(d.K_short) (OD-44)", "reported", count(c -> c.c2_agree, admitted), length(admitted),
+            "agree among admitted cases; among all cases $(count(c -> c.c2_agree, cases))/$(length(cases))",
+        ],
+        Any[
+            "D OA3 reference drift (OD-15)", "reported", maximum(a.delta_css_max for a in analyses), nothing,
+            "largest |dN_bed| of a D reference over k = 1..K_short (mol); no criterion",
+        ],
+        Any[
+            "D omega_n against C1 and C2b", "reported", compared, length(analyses),
+            "nodes with omega_n^D and both C1's and C2b's omega_n (value); differences in option_d_comparison.csv; no criterion",
+        ],
+        Any[
+            "Option D truncation (OD-47)", "reported", length(ratios), length(cases),
+            isempty(ratios) ? "no case with a ratio" :
+                "ratio delta_D/tau_c(K_short) over every case with a ratio, admitted or not, as OD-47 is per case (value): min $(minimum(ratios)), median $(median_value(ratios)), max $(maximum(ratios)); no criterion",
+        ],
+    ]
+end
+
+"""
+    write_option_d(run::Any, d::NamedTuple, analyses::AbstractDict, node_names::AbstractVector{<:AbstractString}, b_fp::Real) -> Nothing
+
+Write Option D's outputs (`option_d_inputs` result `d`) into the report run `run`: the D
+runs as read, with C4 over all their cycles (option_d_runs.csv), the floors, cases and nodes at
+K_short in the formats of floors.csv, cases.csv and nodes.csv, the sequences over all K
+cycles, Δ_c^D and τ_c(K_short) per case (OD-47), the comparison of ω_n^D with C1's and C2b's
+ω_n per node (differences, no criterion) and the criteria.
+
+Ref: [omega derivation, Sec. 17.4; OD-47]
+"""
+function write_option_d(run::Any, d::NamedTuple, analyses::AbstractDict, node_names::AbstractVector{<:AbstractString}, b_fp::Real)
+    ordered = [d.sets[key] for key in sort!(collect(keys(d.sets)))]
+    runs_rows = [run_row(s.set[label], s.analysis.balance[label]) for s in ordered for label in SET_LABELS]
+    write_output(run, "option_d_runs.csv", csv_text(RUNS_HEADER, runs_rows))
+    write_output(run, "option_d_floors.csv", csv_text(FLOORS_HEADER, [floor_row(s.analysis, code) for s in ordered for (code, _, _, _) in LEVERS]))
+    write_output(run, "option_d_cases.csv", csv_text(CASES_HEADER, [case_row(s.analysis, label) for s in ordered for label in CASE_LABELS]))
+    sequences = [
+        row for s in ordered for label in CASE_LABELS
+            for row in sequence_rows(s.analysis.key, label, s.set["reference"].series, s.full[label])
+    ]
+    write_output(run, "option_d_sequences.csv", csv_text(SEQUENCES_HEADER, sequences))
+    write_output(run, "option_d_nodes.csv", csv_text(NODES_HEADER, [node_row(s.analysis) for s in ordered]))
+    truncation_rows = Vector{Any}[]
+    for s in ordered, label in CASE_LABELS
+        c, t = s.analysis.cases[label], s.full[label].truncation
+        push!(
+            truncation_rows, Any[
+                s.analysis.key..., label, s.analysis.floors[c.code].lever, c.admitted, c.delta_N1, d.K_short, s.K,
+                t === nothing ? nothing : s.full[label].W_h[d.K_short], t === nothing ? nothing : last(s.full[label].W_h),
+                t === nothing ? nothing : t.delta_D, t === nothing ? nothing : t.tau_short, t === nothing ? nothing : t.ratio,
+            ],
+        )
+    end
+    write_output(run, "option_d_truncation.csv", csv_text(OPTION_D_TRUNCATION_HEADER, truncation_rows))
+    comparison_rows = Vector{Any}[]
+    for n in node_names
+        D, c1, c2b = d.sets[(OPTION_D, "nominal", n)].analysis, analyses[("c1", "nominal", n)], analyses[("c2b", "nominal", n)]
+        push!(
+            comparison_rows, Any[
+                n, D.y_feed, D.flow_factor, D.summary.admitted_count, D.summary.omega_n, D.summary.u_omega_n_prime,
+                c1.summary.omega_n, c1.summary.u_omega_n_prime, c2b.summary.omega_n, c2b.summary.u_omega_n_prime,
+                option_d_difference(D.summary.omega_n, c1.summary.omega_n), option_d_difference(D.summary.omega_n, c2b.summary.omega_n),
+            ],
+        )
+    end
+    write_output(run, "option_d_comparison.csv", csv_text(OPTION_D_COMPARISON_HEADER, comparison_rows))
+    compared = count(row -> row[11] !== nothing && row[12] !== nothing, comparison_rows)
+    write_output(run, "option_d_criteria.csv", csv_text(CRITERIA_HEADER, option_d_criteria(d, compared)))
+    return nothing
+end
 
 """
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
@@ -1082,6 +1460,8 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         ),
     )
     analyses = Dict(key => set_analysis(key, sets[key], b_fp) for key in sort!(collect(keys(sets))))
+    # Option D (Sec. 17.4), read and checked only when the config names its array check.
+    option_d = haskey(inputs, OPTION_D) ? option_d_inputs(runs_root, inputs[OPTION_D], analyses, node_names, plants, b_fp) : nothing
     official = [analyses[("c1", "nominal", n)] for n in node_names]
 
     # Rule 6b over the usable nodes S (OD-45) and the node box over all item 6 nodes.
@@ -1111,18 +1491,28 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         [joinpath(runs_root, inputs[array], "batch.toml") for array in ARRAYS],
         [joinpath(run.directory, f) for run in runs for f in ("provenance.toml", "omega.toml", "omega_cycles.csv")],
     )
+    if option_d !== nothing
+        append!(files_read, [joinpath(runs_root, inputs[OPTION_D], "batch.toml")])
+        append!(files_read, [joinpath(run.directory, f) for run in option_d.runs for f in ("provenance.toml", "omega.toml", "omega_cycles.csv")])
+    end
     run_files = run_file_records(runs_root, files_read)
 
     # Every input read and checked: the run directory.
     run = start_run(
         "omega_report", config_path; root, repository,
-        purpose = "report of item 6, the derivation of omega (Sec. 17, Option A); reads finished runs, not a model run",
+        purpose = "report of item 6, the derivation of omega (Sec. 17, Option A$(option_d === nothing ? "" : ", with the Option D analysis of Sec. 17.4")); reads finished runs, not a model run",
     )
     entries = Dict{String, Any}(
         "results_root" => abspath(runs_root), "source_batches" => [inputs[array] for array in ARRAYS], "b_fp_mol" => b_fp,
         "K" => Dict(array => unique(a.K for a in values(analyses) if a.key[1] == array) for array in ARRAYS),
         "runs" => length(runs), "run_files" => run_files,
     )
+    if option_d !== nothing
+        entries["option_d_batch"] = inputs[OPTION_D]
+        entries["option_d_K"] = unique(s.K for s in values(option_d.sets))
+        entries["option_d_K_short"] = option_d.K_short
+        entries["option_d_runs"] = length(option_d.runs)
+    end
     write_output(run, "inputs.toml", inputs_text(repository, [inputs[name] for name in TRACKED_INPUTS]; entries))
 
     ordered = [analyses[key] for key in sort!(collect(keys(analyses)))]
@@ -1130,14 +1520,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     balance_rows = Vector{Any}[]
     for a in ordered, label in SET_LABELS
         r, b = a.set[label], a.balance[label]
-        case = r.expected.kind == "reference" ? "" : "$(r.expected.code)_$(r.expected.size)_$(r.expected.sign == 1 ? "p" : "m")"
-        push!(
-            runs_rows, Any[
-                r.run_id, r.member_label, r.array, r.plant, r.node, case, r.record["kind"], r.record["lever"], r.record["delta"],
-                r.record["delta_unit"], r.record["floor"], r.record["cycle_nonlinear_tolerance"], r.record["K"],
-                r.record["warmup_cycles"], r.record["y_feed"], r.record["flow_factor"], r.commit, b.valid, b.failed, b.max_ratio,
-            ],
-        )
+        push!(runs_rows, run_row(r, b))
         for (n, c) in enumerate(b.cycles)
             x = r.numbers
             push!(
@@ -1151,59 +1534,17 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     write_output(run, "runs.csv", csv_text(RUNS_HEADER, runs_rows))
     write_output(run, "balance.csv", csv_text(BALANCE_HEADER, balance_rows))
 
-    floors_rows = Vector{Any}[]
-    for a in ordered, (code, _, _, _) in LEVERS
-        f = a.floors[code]
-        push!(
-            floors_rows, Any[
-                a.key..., f.lever, f.pulse.run_id, a.reference.run_id, f.floor_pulse.run_id, f.floor_reference.run_id,
-                f.pulse.record["delta"], f.unit, f.phi_r, f.k_phi_r, f.phi_N, f.runs_c4_valid,
-            ],
-        )
-    end
+    floors_rows = [floor_row(a, code) for a in ordered for (code, _, _, _) in LEVERS]
     write_output(run, "floors.csv", csv_text(FLOORS_HEADER, floors_rows))
 
-    case_rows = Vector{Any}[]
-    sequence_rows = Vector{Any}[]
-    for a in ordered, label in CASE_LABELS
-        c = a.cases[label]
-        push!(
-            case_rows, Any[
-                a.key..., label, a.floors[c.code].lever, c.size, c.sign, c.held.record["delta"], c.held.record["delta_unit"],
-                c.pulse.run_id, c.held.run_id, a.reference.run_id, c.delta_n_fed_1, c.r_1, c.delta_N1, c.delta_N1_pulse,
-                c.delta_N1_pulse_equal, c.delta_N1_inventory, c.g_c, c.B_dN, c.g_c_within_B_dN, c.phi_r, c.phi_N, c.usable,
-                c.w_K, c.W_p_K, c.tau_c, c.q_hat, q_max(a.K), c.settled, c.slow_label, c.c4_valid, c.pulse_c4_valid,
-                c.floor_c4_valid, c.admitted, join(c.reasons, "; "), c.u_c,
-                c.u_c_prime, c.D_K, c.U_K, c.c2_agree, c.cycle1_equal, c.beta_1_ref, c.delta_css, c.e_beta_ratio,
-                c.e_beta_bound_per_omega,
-            ],
-        )
-        ref = a.reference.series
-        for k in 1:a.K
-            push!(
-                sequence_rows, Any[
-                    a.key..., label, k, ref.n_evac[k] / ref.n_fed[k], c.r_pulse[k], c.r_held[k],
-                    c.W_h === nothing ? nothing : c.W_h[k], c.W_p === nothing ? nothing : c.W_p[k],
-                ],
-            )
-        end
-    end
+    case_rows = [case_row(a, label) for a in ordered for label in CASE_LABELS]
+    sequences = [
+        row for a in ordered for label in CASE_LABELS
+            for row in sequence_rows(a.key, label, a.reference.series, a.cases[label])
+    ]
     write_output(run, "cases.csv", csv_text(CASES_HEADER, case_rows))
-    write_output(run, "sequences.csv", csv_text(SEQUENCES_HEADER, sequence_rows))
-
-    node_rows = Vector{Any}[]
-    for a in ordered
-        s = a.summary
-        push!(
-            node_rows, Any[
-                a.key..., a.y_feed, a.flow_factor, s.admitted_count, length(CASE_LABELS) - s.admitted_count, s.omega_n,
-                s.u_omega_n, s.t_n, s.u_omega_n_prime, s.u_n_prime, s.w_K_range, a.delta_css_1, a.delta_css_max,
-                count(b -> b.valid, values(a.balance)), a.warmup_equal, a.cycle1_hash_equal, a.newton_hash_equal,
-                a.held_pulse_cycle1_equal,
-            ],
-        )
-    end
-    write_output(run, "nodes.csv", csv_text(NODES_HEADER, node_rows))
+    write_output(run, "sequences.csv", csv_text(SEQUENCES_HEADER, sequences))
+    write_output(run, "nodes.csv", csv_text(NODES_HEADER, [node_row(a) for a in ordered]))
 
     rule_rows = Vector{Any}[]
     for (n, a) in enumerate(S)
@@ -1271,10 +1612,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
             "cases with g_c above B_dN; the check excludes no case (implied by C4 on both runs)",
         ],
     )
-    oa9 = [
-        join(a.key, " ") * ": " * join([name for (name, ok) in (("warm-up", a.warmup_equal), ("cycle-1 hash", a.cycle1_hash_equal), ("Newton hash", a.newton_hash_equal), ("held/pulse cycle 1", a.held_pulse_cycle1_equal)) if !ok], ", ")
-            for a in ordered if !(a.warmup_equal && a.cycle1_hash_equal && a.newton_hash_equal && a.held_pulse_cycle1_equal)
-    ]
+    oa9 = oa9_failures(ordered)
     push!(
         criteria, Any[
             "OA9 bitwise", isempty(oa9) ? "holds" : "fails", length(oa9), length(ordered),
@@ -1331,6 +1669,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         end for a in official
     ]
     write_output(run, "omega.toml", omega_text(record))
+    option_d === nothing || write_option_d(run, option_d, analyses, node_names, b_fp)
     finish_run(run)
     return run.directory
 end

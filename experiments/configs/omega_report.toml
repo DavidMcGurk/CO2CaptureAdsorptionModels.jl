@@ -17,11 +17,14 @@ blas_threads = 1
 
 # The array checks of C1 and C2b by run ID in the results root (plan Sec. 10's
 # source_batches); every member of each batch.toml is read, no run is named here.
+# c2b_d: the array check of C2b_d, the input of the Option D analysis (omega derivation,
+# Sec. 17.4), written to option_d_*.csv; it changes neither omega.toml nor the other tables.
 # design: read for [omega] check_plants (the plant prefixes of the stems, 6c (ii)).
 # nodes: the item 6 node set and its nominal node, as tools/omega_configs.jl wrote it.
 [inputs]
 c1 = "array_check_omega_c1_20261219T154212.108Z_fbdc844"
 c2b = "array_check_omega_c2b_20261219T175624.135Z_fbdc844"
+c2b_d = "array_check_omega_c2b_d_20261221T100335.072Z_210d7dd"
 design = "tools/omega_design.toml"
 nodes = "experiments/configs/omega/nodes.toml"
 

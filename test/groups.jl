@@ -54,6 +54,8 @@ const FAST_GROUPS = [
         "controller_model_report.jl",
         # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
         "omega_report.jl",
+        # Option D of item 6 (Sec. 17.4): the report's optional C2b_d input on fabricated runs.
+        "omega_option_d_report.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
         # PSE Gaussian processes, test list 1: the data layer, the split tool and the
