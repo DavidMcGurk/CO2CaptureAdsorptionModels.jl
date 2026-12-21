@@ -295,6 +295,11 @@ end
     Base.include(closed_loop_report, joinpath(root, "experiments", "closed_loop_report.jl"))
     gp_report = Module(gensym(:gp_dataset_report))
     Base.include(gp_report, joinpath(root, "experiments", "gp_dataset_report.jl"))
+    # PR 2 of the official runs: the reports of items 6, 7a and 5, each checked by its own settings.
+    pr2_reports = Dict(
+        name => (report_module = Module(gensym(Symbol(name))); Base.include(report_module, joinpath(root, "experiments", name * ".jl")); report_module)
+            for name in ("omega_report", "iso_purity_report", "controller_model_report")
+    )
     # The iso-purity cell configs (official-runs plan Sec. 2.4; a [cell] table) by their
     # script's cell_settings.
     iso_purity = shared_sandbox(joinpath(root, "experiments", "iso_purity_cell.jl"))
@@ -323,6 +328,7 @@ end
     run_lists = String[]
     mpc_report_configs = String[]
     closed_loop_report_configs = String[]
+    pr2_report_configs = String[]
     gp_configs = String[]
     iso_purity_configs = String[]
     omega_configs = String[]
@@ -401,6 +407,13 @@ end
                 haskey(run, machine) && mkpath(joinpath(runs_root, run[machine]))
             end
             @test call_sandbox(mpc_report, :report_settings, config, runs_root, root) isa NamedTuple
+            continue
+        end
+        pr2_name = findfirst(name -> startswith(basename(file), name), collect(keys(pr2_reports)))
+        if pr2_name !== nothing
+            name = collect(keys(pr2_reports))[pr2_name]
+            push!(pr2_report_configs, relpath(file, root))
+            @test call_sandbox(pr2_reports[name], :report_settings, config) isa NamedTuple
             continue
         end
         if startswith(basename(file), "closed_loop_report")
@@ -650,6 +663,10 @@ end
     )
     # W29 of the closed-loop plan: the pilot report config and its smoke config.
     @test closed_loop_report_configs == joinpath.("experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_smoke.toml"])
+    @test sort(pr2_report_configs) == joinpath.(
+        "experiments", "configs",
+        sort([name * suffix for name in ("omega_report", "iso_purity_report", "controller_model_report") for suffix in (".toml", "_smoke.toml")]),
+    )
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")
     rehearsal = joinpath("experiments", "configs", "mpc_training", "rehearsal")

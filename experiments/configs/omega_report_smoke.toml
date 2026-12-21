@@ -1,0 +1,19 @@
+# Smoke configuration of experiments/omega_report.jl, not a result: test/omega_report.jl
+# writes fabricated omega_pulse run directories (provenance.toml, omega.toml,
+# omega_cycles.csv) and the two array checks below into a temporary results root, with
+# K = 4 and one warm-up cycle, at the 12 nodes of nodes.toml in C1 and C2b and at the check
+# plants of the design at the nominal node in C1.
+seed = 1
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+c1 = "array_check_omega_smoke_c1"
+c2b = "array_check_omega_smoke_c2b"
+design = "tools/omega_design.toml"
+nodes = "experiments/configs/omega/nodes.toml"
+
+[criteria]
+b_fp_mol = 1.0e-12

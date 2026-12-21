@@ -1,0 +1,26 @@
+# Item 7a report (docs/plans/mpc-official-runs.md, Secs. 2.2, 3.7, 10): the u_ss(d) map of the
+# N = 30 controller model from the C2a iso-purity cells (map.csv), the per-line table, criteria
+# M1-M6 and the N = 30 diagnostic pair. Simulates nothing.
+#
+#     julia --project experiments/iso_purity_report.jl experiments/configs/iso_purity_report.toml
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+# Run ID of experiments/array_check.jl over array C2a (batch "array_iso_purity_c2a", commit
+# fbdc844): its batch.toml maps every member config to its run directory under the results root.
+c2a_check = "array_check_iso_purity_c2a_20261219T154244.274Z_fbdc844"
+# The nominal decision of the tie rule (Sec. 3.7): t_ads the snapshot's [nominal] t_ads_factor
+# times the cells' Table 6 row's t_ads, P_I the row's (as tools/iso_purity_configs.jl design_point).
+nominal_point = "tools/mpc_nominal_point.toml"
+# The harness's scaled variables (amendment 2026-12-19): [controller] t_ads_scale (s), P_I_scale (Pa).
+closed_loop_design = "tools/closed_loop_design.toml"
+
+# The N = 30 diagnostic pair of Sec. 2.2 in the same array, by member config.
+[pair]
+override = "experiments/configs/iso_purity/c2a/pair_n30_override.toml"
+departures = "experiments/configs/iso_purity/c2a/pair_n30_departures.toml"

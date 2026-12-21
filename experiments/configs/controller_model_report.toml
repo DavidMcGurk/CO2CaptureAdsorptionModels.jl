@@ -1,0 +1,70 @@
+# Report of item 5 (A)-(C), the controller model (N = 30) against the plant at the MPC
+# nominal point (docs/plans/mpc-official-runs.md, Sec. 3.5 with its amendment of
+# 2026-12-19). Reads finished runs only. Runs are found from batch IDs and member labels
+# (the labels of each batch.toml, replicate suffix included); the retune and the plant
+# grid-convergence report are single runs, named by run ID.
+#
+#     julia --project experiments/controller_model_report.jl experiments/configs/controller_model_report.toml
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Tracked files, relative to the repository root.
+[inputs]
+design = "tools/mpc_training_design_launch.toml"     # [excitation] small amplitudes, [decision_offsets], [feed]
+nominal_point = "tools/mpc_nominal_point.toml"        # run_id, nominal_toml_sha256, [nominal]
+iso_purity_design = "tools/iso_purity_design.toml"    # [controller] ncells, max_dt; [cell] dt_resolution, target_purity
+iso_purity_inputs = "tools/iso_purity_inputs.toml"    # [bias], question 4 (b), compared, not refused
+retune_config = "experiments/configs/nominal_retune.toml"   # the plant model and the Table 6 row ([case] P_L)
+
+[batches]
+equal_decisions = "batch_batch_20261216T153348.761Z_c0acde2"   # item 5 (A), PR 0's batch
+plant = "batch_batch_20261215T150412.430Z_33efce4"             # the plant grid-convergence batch (the plant run)
+item5 = "batch_batch_20261218T164548.426Z_d7ae9fc"             # item 5 (B), (C) and the plant diagnostic pair (Mac)
+
+# Sec. 3.5 (A): the plant side is the retune's accepted evaluation and the (100, 1/8 s)
+# member of the plant batch; its bar comes from the plant grid-convergence report
+# (D003, D004), targets.csv rows of `pg_combined`, `pg_route` and the plant's (N, max_dt).
+[plant]
+label = "pg_newton_n100_dt8-r1"
+retune = "nominal_retune_20261215T124404.925Z_12936ce"
+pg_report = "x1_report_20261215T204625.470Z_363ff20"
+pg_combined = "C_nominal"
+pg_route = "newton"
+
+[plant.entries]   # targets.csv `id` of each quantity
+Pu = "v7-purity-min-pl0.07bar"
+Re = "v7-recovery-min-pl0.07bar"
+E_T = "v7-energy-pl0.07bar"
+productivity = "v11-productivity-pl0.07bar"
+
+[equal_decisions]   # (A), batches.equal_decisions: N = 30 at each controller step
+labels = ["cm_newton_n30_dt1-r1", "cm_newton_n30_dt2-r1", "cm_newton_n30_dt4-r1"]
+
+[constraint_location]   # (B), batches.item5: one iso-purity cell per controller step
+labels = ["cell_n30_dt1-r1", "cell_n30_dt2-r1", "cell_n30_dt4-r1"]
+
+# (C), batches.item5. The centres are not listed: the (A) run at the controller step
+# (N = 30) and the plant run.
+# The triples mix commits (centres c0acde2 and 33efce4, ± runs d7ae9fc). Plan Sec. 3.5,
+# result 2026-12-20: tools/frozen_path_check.jl c0acde2 d7ae9fc and 33efce4 d7ae9fc are
+# identical on every smoke run and common parameter record, so the centres are not rerun.
+[gains.n30]
+t_ads_plus = "gain_n30_t_ads_plus-r1"
+t_ads_minus = "gain_n30_t_ads_minus-r1"
+P_I_plus = "gain_n30_P_I_plus-r1"
+P_I_minus = "gain_n30_P_I_minus-r1"
+
+[gains.plant]
+t_ads_plus = "gain_plant_t_ads_plus-r1"
+t_ads_minus = "gain_plant_t_ads_minus-r1"
+P_I_plus = "gain_plant_P_I_plus-r1"
+P_I_minus = "gain_plant_P_I_minus-r1"
+
+# Sec. 2.2: the plant's diagnostic pair (override against apply_departures at the lowest
+# 7a flow), batches.item5; differences only, no criterion (amendment 2026-12-19).
+[pair]
+override = "pair_plant_override-r1"
+departures = "pair_plant_departures-r1"

@@ -46,6 +46,14 @@ const FAST_GROUPS = [
         "omega_configs.jl",
         # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
         "iso_purity_configs.jl",
+        # PR 2 of the official runs: the shared report inputs, the u_ss(d) map reader, and the
+        # item 7a and item 5 reports on fabricated runs (no Mocca, no simulation).
+        "report_inputs.jl",
+        "uss_map.jl",
+        "iso_purity_report.jl",
+        "controller_model_report.jl",
+        # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
+        "omega_report.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
         # PSE Gaussian processes, test list 1: the data layer, the split tool and the

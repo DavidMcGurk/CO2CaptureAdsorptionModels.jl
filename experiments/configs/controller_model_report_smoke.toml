@@ -1,0 +1,56 @@
+# Smoke config of experiments/controller_model_report.jl. Every batch and run ID names a
+# directory that test/controller_model_report_helpers.jl fabricates under mktempdir(), and
+# the [inputs] files are the fixture's own, committed to a throwaway repository; none of
+# these IDs exists in results/.
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+design = "tools/mpc_training_design_launch.toml"
+nominal_point = "tools/mpc_nominal_point.toml"
+iso_purity_design = "tools/iso_purity_design.toml"
+iso_purity_inputs = "tools/iso_purity_inputs.toml"
+retune_config = "experiments/configs/nominal_retune.toml"
+
+[batches]
+equal_decisions = "batch_cmr_smoke_equal_decisions"
+plant = "batch_cmr_smoke_plant"
+item5 = "batch_cmr_smoke_item5"
+
+[plant]
+label = "pg_newton_n100_dt8-r1"
+retune = "nominal_retune_cmr_smoke"
+pg_report = "x1_report_cmr_smoke"
+pg_combined = "C_nominal"
+pg_route = "newton"
+
+[plant.entries]
+Pu = "v7-purity-min-pl0.07bar"
+Re = "v7-recovery-min-pl0.07bar"
+E_T = "v7-energy-pl0.07bar"
+productivity = "v11-productivity-pl0.07bar"
+
+[equal_decisions]
+labels = ["cm_newton_n30_dt1-r1", "cm_newton_n30_dt2-r1", "cm_newton_n30_dt4-r1"]
+
+[constraint_location]
+labels = ["cell_n30_dt1-r1", "cell_n30_dt2-r1", "cell_n30_dt4-r1"]
+
+[gains.n30]
+t_ads_plus = "gain_n30_t_ads_plus-r1"
+t_ads_minus = "gain_n30_t_ads_minus-r1"
+P_I_plus = "gain_n30_P_I_plus-r1"
+P_I_minus = "gain_n30_P_I_minus-r1"
+
+[gains.plant]
+t_ads_plus = "gain_plant_t_ads_plus-r1"
+t_ads_minus = "gain_plant_t_ads_minus-r1"
+P_I_plus = "gain_plant_P_I_plus-r1"
+P_I_minus = "gain_plant_P_I_minus-r1"
+
+[pair]
+override = "pair_plant_override-r1"
+departures = "pair_plant_departures-r1"
