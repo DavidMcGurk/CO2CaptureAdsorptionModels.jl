@@ -185,16 +185,18 @@ function PlantState(bed::BedState, devices::NTuple{3, DeviceState})
 end
 
 """
-    check_value(name::AbstractString, value::Real, bounds::Tuple{Real, Real}, unit::AbstractString, location::AbstractString) -> Real
+    check_value(name::AbstractString, value::Real, bounds::Tuple{Real, Real}, unit::AbstractString, location::AbstractString; check_bounds::Bool = true) -> Real
 
 `value`, or an `ArgumentError` naming `name`, the value with its SI `unit` and
-`location` if it is not finite, or else if it lies outside `bounds` (`(lower, upper)`,
-both ends included).
+`location` if it is not finite, or else, with `check_bounds`, if it lies outside
+`bounds` (`(lower, upper)`, both ends included).
 """
 function check_value(
-        name::AbstractString, value::Real, bounds::Tuple{Real, Real}, unit::AbstractString, location::AbstractString,
+        name::AbstractString, value::Real, bounds::Tuple{Real, Real}, unit::AbstractString, location::AbstractString;
+        check_bounds::Bool = true,
     )
     isfinite(value) || throw(ArgumentError("$name = $(with_unit(value, unit)) in $location is not finite"))
+    check_bounds || return value
     lower, upper = bounds
     lower <= value <= upper || throw(
         ArgumentError(
@@ -222,15 +224,17 @@ function check_sum(y_CO2::Real, y_N2::Real, location::AbstractString)
 end
 
 """
-    check_state(bed::BedState) -> BedState
+    check_state(bed::BedState; check_bounds::Bool = true) -> BedState
 
 `bed`, or an `ArgumentError` for the first value that is not finite or lies outside
 `MOCCA_BOUNDS`, checked field by field (`P`, `y`, `q`, `T`, `T_w`; cell 1 to N, CO2
 before N2), then for the first cell whose mole fractions sum to 1 only within more than
 `MOLE_FRACTION_SUM_TOLERANCE`. The message names the quantity, its value, its SI unit
-and the cell. Nothing is clamped or renormalised. Plan Sec. 2.3; D006.
+and the cell. Nothing is clamped or renormalised. With `check_bounds = false` the values
+are checked for finiteness only, in the same order, and the sums as before (used by
+`move_into_bounds` only). Plan Sec. 2.3; D006.
 """
-function check_state(bed::BedState)
+function check_state(bed::BedState; check_bounds::Bool = true)
     N = length(bed.P)
     components = ("CO2", "N2")
     for (field, bounds, unit) in (
@@ -242,10 +246,10 @@ function check_state(bed::BedState)
         for j in 1:N
             if values isa AbstractMatrix
                 for i in 1:2
-                    check_value("$(field)_$(components[i])", values[i, j], bounds, unit, "cell $j")
+                    check_value("$(field)_$(components[i])", values[i, j], bounds, unit, "cell $j"; check_bounds)
                 end
             else
-                check_value(string(field), values[j], bounds, unit, "cell $j")
+                check_value(string(field), values[j], bounds, unit, "cell $j"; check_bounds)
             end
         end
     end
@@ -256,27 +260,28 @@ function check_state(bed::BedState)
 end
 
 """
-    check_state(state::PlantState) -> PlantState
+    check_state(state::PlantState; check_bounds::Bool = true) -> PlantState
 
 `state`, or an `ArgumentError` for the first violation: those of `check_state` on the
 bed, then for each device of `PLANT_DEVICES` its inlet and then its outlet port (`P` in
 Pa, `T` in K, `y_CO2`, `y_N2`, each finite and within `MOCCA_BOUNDS`, then their sum
 within `MOLE_FRACTION_SUM_TOLERANCE` of 1), then its flow `F` (mol s⁻¹, finite only:
-Mocca's molar flow is unbounded). Nothing is clamped or renormalised. Plan Sec. 2.3;
-D006.
+Mocca's molar flow is unbounded). Nothing is clamped or renormalised. With
+`check_bounds = false`, bed and ports are checked for finiteness and sums only, in the
+same order. Plan Sec. 2.3; D006.
 """
-function check_state(state::PlantState)
-    check_state(state.bed)
+function check_state(state::PlantState; check_bounds::Bool = true)
+    check_state(state.bed; check_bounds)
     state.devices === nothing && return state
     for (name, device) in zip(PLANT_DEVICES, state.devices)
         for (port, P, T, y) in (
                 ("inlet", device.P_in, device.T_in, device.y_in), ("outlet", device.P_out, device.T_out, device.y_out),
             )
             location = "device $name, $port port"
-            check_value("P", P, MOCCA_BOUNDS.P, STATE_UNITS.P, location)
-            check_value("T", T, MOCCA_BOUNDS.T, STATE_UNITS.T, location)
-            check_value("y_CO2", y[1], MOCCA_BOUNDS.y, STATE_UNITS.y, location)
-            check_value("y_N2", y[2], MOCCA_BOUNDS.y, STATE_UNITS.y, location)
+            check_value("P", P, MOCCA_BOUNDS.P, STATE_UNITS.P, location; check_bounds)
+            check_value("T", T, MOCCA_BOUNDS.T, STATE_UNITS.T, location; check_bounds)
+            check_value("y_CO2", y[1], MOCCA_BOUNDS.y, STATE_UNITS.y, location; check_bounds)
+            check_value("y_N2", y[2], MOCCA_BOUNDS.y, STATE_UNITS.y, location; check_bounds)
             check_sum(y[1], y[2], location)
         end
         isfinite(device.F) ||
@@ -375,7 +380,7 @@ function device_primaries(device::DeviceState)
 end
 
 """
-    mocca_state(process::Mocca.Process, state::PlantState, ncells::Integer) -> Dict{Symbol, Any}
+    mocca_state(process::Mocca.Process, state::PlantState, ncells::Integer; check_bounds::Bool = true) -> Dict{Symbol, Any}
 
 Mocca's state of the flowsheet of `process` holding `state`, for use as `state0`: with
 devices, `Mocca.restart_state` of the bed's and devices' primaries; without, the
@@ -384,10 +389,13 @@ devices rebuilt from the bed's end cells with zero flow by
 `ArgumentError` naming both cell counts if the bed does not have `ncells` cells, and
 naming the element type unless `state` is a `PlantState{Float64}` (Mocca's simulation
 path is Float64, and Jutul would promote its storage rather than convert). Inputs are
-not mutated. The worker of `set_state`. Plan Sec. 2.3; D006.
+not mutated. The worker of `set_state`, which keeps `check_bounds = true`; with
+`check_bounds = false` (`move_into_bounds` only) the state is checked as
+`check_state(state; check_bounds = false)`, and `Mocca.restart_state` moves each value
+outside `MOCCA_BOUNDS` to its bound (Jutul's `setup_state`). Plan Sec. 2.3; D006.
 """
-function mocca_state(process::Mocca.Process, state::PlantState, ncells::Integer)
-    check_state(state)
+function mocca_state(process::Mocca.Process, state::PlantState, ncells::Integer; check_bounds::Bool = true)
+    check_state(state; check_bounds)
     N = length(state.bed.P)
     N == ncells || throw(ArgumentError("the plant state has $N cells, the model $ncells"))
     state isa PlantState{Float64} ||
