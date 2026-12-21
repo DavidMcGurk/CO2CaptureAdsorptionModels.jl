@@ -497,7 +497,7 @@ with $`u_{\omega,check}`$ (OD-32) for the check's own admitted cases, $`x_c`$, $
 | OA11 | `Closed()` sets the target flow to zero; the recorded flow is a primary variable converged to the nonlinear tolerance against a scale at least the current flow, so it is zero only to solver tolerance | M/devices/device.jl:149–161, 166–169, 217–220 | none; $`O_k`$ is kept in the bounds |
 | OA12 | The truncation $`\lvert W_h(\infty) - W_h(K)\rvert`$ of $`w_K`$ (Sec. 17) is not much larger than $`\tau_c`$ (OD-39). Under one real geometric mode with $`q \le q_{max}`$ from $`K/2`$ on it is at most $`\tau_c`$; for a damped complex pair, or a slow mode under a faster one, it need not be, and the slow mode of the runs is a complex pair | Sec. 17.3: a measure in ω units of what question 3 (a) intends; decision of Open questions, 12 | in part (OD-40), which detects only a slow real mode that dominates the window; directly, for C2b, (OD-47) of Option D |
 
-OA12 and this note belong to the Sec. 17 draft. Under Sec. 17, OA6 to OA8 are not used, and the "used in" column of OA1 reads (OD-27), (OD-32), (OD-41) and (OD-44) in place of (OD-17) and (OD-30), which are dropped; Sec. 17.6 states how OA1 to OA5 and OA9 to OA11 enter.
+OA12 and this note belong to Sec. 17. Under Sec. 17, OA6 to OA8 are not used, and the "used in" column of OA1 reads (OD-27), (OD-32), (OD-41) and (OD-44) in place of (OD-17) and (OD-30), which are dropped; Sec. 17.6 states how OA1 to OA5 and OA9 to OA11 enter.
 
 ## 16. Open questions
 
