@@ -256,6 +256,23 @@ end
     @test again.start_bounds == fit.start_bounds && again.params == fit.params
 end
 
+@testset "GS16: the analytical gradient equals ForwardDiff's [titsias2009 Eq. (9); docs/derivations/gp-bound-gradient.md]" begin
+    rng = StableRNG(16)
+    X, y = rand(rng, 40, 2) .* 3, randn(rng, 40)
+    f = sin.(X[:, 1]) .+ 0.3 .* X[:, 2]
+    Xm = rand(rng, 6, 2) .* 3
+    for kind in (:M1, :M2, :M3, :M4), jitter in (0.0, 1.0e-8)
+        params = 0.3 .* randn(rng, gp_parameter_count(kind, 2))
+        Zm = kind in (:M2, :M4) ? hcat(Xm, sin.(Xm[:, 1]) .+ 0.3 .* Xm[:, 2]) : Xm
+        g = gp_objective_gradient(kind, params, X, f, y, Zm; jitter)
+        reference = ForwardDiff.gradient(t -> gp_objective(kind, t, X, f, y, Zm; jitter), params)
+        # Both are exact derivatives of the same function, evaluated in Float64 with
+        # moderately conditioned 6 x 6 and 40 x 40 problems: rtol 1e-8.
+        @test isapprox(g.value, gp_objective(kind, params, X, f, y, Zm; jitter); rtol = 1.0e-12)
+        @test isapprox(g.gradient, reference; rtol = 1.0e-8)
+    end
+end
+
 @testset "GSel2: the smallest m within the tolerance of the best [PSE GP plan question 14]" begin
     @test choose_inducing_count(Dict(250 => 1.002, 500 => 0.995, 1000 => 0.99), 0.01) == 500
     # "Within" is inclusive: exactly at the tolerance counts (dyadic values, no round-off).

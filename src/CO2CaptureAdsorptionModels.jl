@@ -10,7 +10,7 @@ module CO2CaptureAdsorptionModels
 
 using Dates: Dates, DateTime, UTC, now
 using ForwardDiff: ForwardDiff
-using LinearAlgebra: BLAS, I, PosDefException, Symmetric, cholesky, diag, eigen
+using LinearAlgebra: BLAS, I, PosDefException, Symmetric, cholesky, diag, dot, eigen, tr
 import Optim
 using SpecialFunctions: erf, erfinv
 import Mocca
@@ -127,7 +127,7 @@ export GPRunEntry, GPRunInfo, GPSample, read_run_list, gp_run_info, gp_samples, 
 export validation_split, in_band, decision_states, run_orders, learning_curve_cycles
 # PSE Gaussian processes: the sparse GP, the four models, metrics, selection and evaluators (Sec. 11.2).
 export SEKernel, NARGPKernel, kernel_value, kernel_matrix, exact_log_marginal, exact_predict, collapsed_bound
-export sparse_predict, GPFit, GPParameters, fit_gp, predict_gp, gp_objective, gp_unpack, gp_parameter_count
+export sparse_predict, collapsed_bound_gradient, gp_objective_gradient, GPFit, GPParameters, fit_gp, predict_gp, gp_objective, gp_unpack, gp_parameter_count
 export rho_determination, normal_cdf, normal_quantile, margin, coverage, nlpd, empirical_quantile, run_bootstrap
 export gp_input_matrix, gp_output, read_physics, physics_vector, forward_selection, choose_inducing_count, gp_evaluator
 

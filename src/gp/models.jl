@@ -165,6 +165,26 @@ function gp_objective(
 end
 
 """
+    gp_objective_gradient(kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0) -> NamedTuple
+
+`value` F_V of `gp_objective` and its `gradient` with respect to `params` (layout of
+`gp_parameter_count`), from `collapsed_bound_gradient`: the kernel parameters, then
+log sigma2, then for M3, M4 dF_V/drho = alpha^T f and dF_V/dbeta_2 = sum(alpha), alpha =
+C^-1 r for the residual r = y - (rho f + beta_2) (docs/derivations/gp-bound-gradient.md,
+Eq. (9)). Ref: [titsias2009, Eq. (9)]
+"""
+function gp_objective_gradient(
+        kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}},
+        y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0,
+    )
+    p = gp_unpack(kind, params, size(X, 2))
+    g = collapsed_bound_gradient(p.kernel, p.sigma2, gp_design(kind, X, f), gp_target(kind, y, f, p), Xm; jitter)
+    gradient = vcat(g.kernel, g.log_sigma2)
+    gp_uses_physics_mean(kind) && append!(gradient, [-dot(g.y, f), -sum(g.y)])
+    return (; value = g.bound, gradient)
+end
+
+"""
     GPFit
 
 A fitted model: `kind`, `jitter` (relative, D025), `inputs` (names), `standardisation`, `params` (unconstrained,
@@ -248,8 +268,8 @@ end
 Fit model `kind` to inputs `X` (columns named `inputs`), physics predictions `f` (M2-M4)
 and outputs `y`, inducing inputs the training rows `inducing` (fixed, D026), by
 maximising F_V (titsias2009 Eq. (9)) over the hyperparameters, noise variance and, for
-M3, M4, rho and beta_2, with Optim's L-BFGS from `settings.restarts` starts and
-ForwardDiff gradients (titsias2009 M2, perdikaris2017 M1 as resolved; D029), keeping the
+M3, M4, rho and beta_2, with Optim's L-BFGS from `settings.restarts` starts and the
+analytical gradient of `gp_objective_gradient` (titsias2009 M2, perdikaris2017 M1 as resolved; D029), keeping the
 start with the highest bound. The first start is `settings.initial` (see
 `gp_initial_params`); the others are drawn from `rng`. `settings`: `initial`,
 `restarts`, `start_spread`, `g_abstol`, `iterations`, `rho_threshold`,
@@ -290,8 +310,11 @@ function fit_gp(
             err isa PosDefException || rethrow()
             convert(eltype(t), Inf)
         end
+        # Analytical gradient (docs/derivations/gp-bound-gradient.md), about 30 times
+        # cheaper than ForwardDiff at the launch's size; test GS16 checks it against
+        # ForwardDiff.
         gradient! = (g, t) -> try
-            ForwardDiff.gradient!(g, objective, t)
+            g .= -gp_objective_gradient(kind, full(t), Xstd, fstd, ystd, Zm; settings.jitter).gradient[free]
         catch err
             err isa PosDefException || rethrow()
             fill!(g, NaN)
@@ -300,7 +323,7 @@ function fit_gp(
         x = Optim.minimizer(result)
         value = guarded(x)
         isfinite(value) || return (; params = full(x), converged = false, iterations = Optim.iterations(result), gradient_norm = NaN, bound = -Inf)
-        g = ForwardDiff.gradient(objective, x)
+        g = gp_objective_gradient(kind, full(x), Xstd, fstd, ystd, Zm; settings.jitter).gradient[free]
         return (; params = full(x), converged = Optim.converged(result), iterations = Optim.iterations(result), gradient_norm = maximum(abs, g), bound = -value)
     end
     best_of = function (free::AbstractVector{Bool}, candidates::AbstractVector)

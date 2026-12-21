@@ -234,3 +234,162 @@ function sparse_predict(
     var_latent = kernel_diagonal(k, Xs) .- vec(sum(abs2, T1; dims = 1)) .+ vec(sum(abs2, T2; dims = 1))
     return (; mean, var_latent, var = var_latent .+ sigma2)
 end
+
+"""
+    kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}) -> Vector{Matrix{Float64}}
+
+dK/dq for the unconstrained kernel parameters q = (log sigma_2_sq, log omega_1, ...,
+log omega_d), K = k(X1, X2): K itself for log sigma_2_sq, and -omega_j (x_j - x'_j)^2 K
+for log omega_j (derivatives of kennedy2001 Eq. (12); docs/derivations/gp-bound-gradient.md).
+"""
+function kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real})
+    K = kernel_matrix(k, X1, X2)
+    dK = [Matrix{Float64}(K)]
+    for j in eachindex(k.omega)
+        push!(dK, -k.omega[j] .* (view(X1, :, j) .- permutedims(view(X2, :, j))) .^ 2 .* K)
+    end
+    return dK
+end
+
+"""
+    kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}) -> Vector{Matrix{Float64}}
+
+dK/dq for q = (log sigma_prod_sq, log w_rho, log w_f, log sigma_delta_sq, log w_delta),
+the layout of `gp_unpack`: with T1 the product term and T2 the delta term of Eq. (2.12),
+T1 for log sigma_prod_sq, -w (Delta)^2 / 2 T1 for each weight of the product term, T2 for
+log sigma_delta_sq and -w_delta,i (Delta x_i)^2 / 2 T2 for log w_delta,i (derivatives of
+perdikaris2017 Eqs. (2.12), (2.13); docs/derivations/gp-bound-gradient.md).
+"""
+function kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real})
+    d = size(Z1, 2) - 1
+    sq = j -> (view(Z1, :, j) .- permutedims(view(Z2, :, j))) .^ 2
+    S_rho = sum(k.w_rho[i] .* sq(i) for i in 1:d)
+    S_delta = sum(k.w_delta[i] .* sq(i) for i in 1:d)
+    T1 = k.sigma_prod_sq .* exp.(-S_rho ./ 2) .* exp.(-k.w_f .* sq(d + 1) ./ 2)
+    T2 = k.sigma_delta_sq .* exp.(-S_delta ./ 2)
+    dK = Matrix{Float64}[T1]
+    append!(dK, [-k.w_rho[i] .* sq(i) ./ 2 .* T1 for i in 1:d])
+    push!(dK, -k.w_f .* sq(d + 1) ./ 2 .* T1)
+    push!(dK, T2)
+    append!(dK, [-k.w_delta[i] .* sq(i) ./ 2 .* T2 for i in 1:d])
+    return dK
+end
+
+"""
+    weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{Float64}
+
+sum_ij (dK/dq)_ij W_ij for each unconstrained kernel parameter q (the contractions of
+`kernel_parameter_derivatives` with `W`), in one pass without forming dK/dq.
+"""
+function weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real})
+    d = length(k.omega)
+    g = zeros(d + 1)
+    acc = zeros(d)
+    for j in axes(X2, 1), i in axes(X1, 1)
+        s = 0.0
+        for l in 1:d
+            s += k.omega[l] * (X1[i, l] - X2[j, l])^2
+        end
+        kw = k.sigma_2_sq * exp(-s) * W[i, j]
+        g[1] += kw
+        for l in 1:d
+            acc[l] += (X1[i, l] - X2[j, l])^2 * kw
+        end
+    end
+    g[2:end] .= -k.omega .* acc
+    return g
+end
+
+"""
+    weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{Float64}
+
+As the method above for the kernel of Eqs. (2.12), (2.13), parameters in the layout of
+`gp_unpack`.
+"""
+function weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real})
+    d = size(Z1, 2) - 1
+    g = zeros(2d + 3)
+    acc_rho, acc_delta = zeros(d), zeros(d)
+    acc_f = 0.0
+    for j in axes(Z2, 1), i in axes(Z1, 1)
+        s_rho, s_delta = 0.0, 0.0
+        for l in 1:d
+            dx2 = (Z1[i, l] - Z2[j, l])^2
+            s_rho += k.w_rho[l] * dx2
+            s_delta += k.w_delta[l] * dx2
+        end
+        df2 = (Z1[i, d + 1] - Z2[j, d + 1])^2
+        t1 = k.sigma_prod_sq * exp(-s_rho / 2) * exp(-k.w_f * df2 / 2) * W[i, j]
+        t2 = k.sigma_delta_sq * exp(-s_delta / 2) * W[i, j]
+        g[1] += t1
+        g[d + 3] += t2
+        acc_f += df2 * t1
+        for l in 1:d
+            dx2 = (Z1[i, l] - Z2[j, l])^2
+            acc_rho[l] += dx2 * t1
+            acc_delta[l] += dx2 * t2
+        end
+    end
+    g[2:(d + 1)] .= -k.w_rho .* acc_rho ./ 2
+    g[d + 2] = -k.w_f * acc_f / 2
+    g[(d + 4):(2d + 3)] .= -k.w_delta .* acc_delta ./ 2
+    return g
+end
+
+"""
+    variance_parameter_derivatives(k::Union{SEKernel, NARGPKernel}) -> Vector{Float64}
+
+d k(x, x) / dq for the unconstrained kernel parameters (the derivative of the diagonal of
+K_nn and of the jitter's scale): the variance for its own log, 0 for the weights.
+"""
+variance_parameter_derivatives(k::SEKernel) = vcat(k.sigma_2_sq, zeros(length(k.omega)))
+variance_parameter_derivatives(k::NARGPKernel) =
+    vcat(k.sigma_prod_sq, zeros(length(k.w_rho) + 1), k.sigma_delta_sq, zeros(length(k.w_delta)))
+
+"""
+    collapsed_bound_gradient(k::Union{SEKernel, NARGPKernel}, sigma2::Real, X::AbstractMatrix{<:Real}, y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0) -> NamedTuple
+
+F_V of `collapsed_bound` and its derivatives in Float64 linear algebra: `kernel` (dF_V/dq
+for the unconstrained kernel parameters, as `kernel_parameter_derivatives`), `log_sigma2`
+(dF_V/d log sigma2) and `y` (dF_V/dy = -C^-1 y, C = sigma2 I + Q_nn), with K_mm carrying
+the relative `jitter` (D025). The derivation, from Eq. (9) by matrix calculus, is in
+docs/derivations/gp-bound-gradient.md. Ref: [titsias2009, Eq. (9)]
+"""
+function collapsed_bound_gradient(
+        k::Union{SEKernel, NARGPKernel}, sigma2::Real, X::AbstractMatrix{<:Real}, y::AbstractVector{<:Real},
+        Xm::AbstractMatrix{<:Real}; jitter::Real = 0,
+    )
+    n, m = size(X, 1), size(Xm, 1)
+    sigma = sqrt(sigma2)
+    Kmm = kernel_matrix(k, Xm, Xm) + (jitter * kernel_variance(k)) * I
+    Kmn = kernel_matrix(k, Xm, X)
+    L = cholesky(Symmetric(Kmm)).L
+    V = (L \ Kmn) ./ sigma
+    LB = cholesky(Symmetric(I + V * permutedims(V))).L
+    c = (LB \ (V * y)) ./ sigma
+    trace_Knn = sum(kernel_diagonal(k, X))
+    trace_Q = sigma2 * sum(abs2, V)
+    bound = -(sum(abs2, y) - sigma2 * sum(abs2, c)) / (2 * sigma2) - n * log(sigma2) / 2 - sum(log, diag(LB)) -
+        n * log(2 * pi) / 2 - (trace_Knn - trace_Q) / (2 * sigma2)
+    # alpha = C^-1 y (Woodbury), P = K_mm^-1 K_mn, CinvPt = C^-1 P^T.
+    alpha = (y .- sigma .* (permutedims(V) * (permutedims(LB) \ c))) ./ sigma2
+    P = (permutedims(L) \ V) .* sigma
+    Pt = permutedims(P)
+    BinvVPt = permutedims(LB) \ (LB \ (V * Pt))
+    CinvPt = (Pt .- permutedims(V) * BinvVPt) ./ sigma2
+    Palpha = P * alpha
+    PCinvPt = P * CinvPt
+    PPt = P * Pt
+    trace_Cinv = (n - sum(abs2, LB \ V)) / sigma2
+    # Per kernel parameter q, with dQ = dK_nm P + P^T dK_mn - P^T dK_mm P, the quadratic,
+    # log-determinant and trace terms are contractions of dK_mn and dK_mm with fixed
+    # weights (docs/derivations/gp-bound-gradient.md, Eqs. (4)-(8)):
+    # grad_q = sum(dK_mn .* W_mn) + sum(dK_mm .* W_mm) + jitter dv_q tr(W_mm) - n dv_q / (2 sigma2).
+    W_mn = Palpha * permutedims(alpha) .- permutedims(CinvPt) .+ P ./ sigma2
+    W_mm = (PCinvPt .- Palpha * permutedims(Palpha) .- PPt ./ sigma2) ./ 2
+    dv = variance_parameter_derivatives(k)
+    grad = weighted_parameter_derivatives(k, Xm, X, W_mn) .+ weighted_parameter_derivatives(k, Xm, Xm, W_mm) .+
+        (jitter * tr(W_mm)) .* dv .- (n / (2 * sigma2)) .* dv
+    log_sigma2 = sigma2 * (sum(abs2, alpha) / 2 - trace_Cinv / 2 + (trace_Knn - trace_Q) / (2 * sigma2^2))
+    return (; bound, kernel = grad, log_sigma2, y = -alpha)
+end
