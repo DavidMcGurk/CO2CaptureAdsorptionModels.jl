@@ -69,14 +69,15 @@ function from_independent(x::AbstractVector{<:Real})
 end
 
 """
-    check_domain(name::AbstractString, values::AbstractVector{<:Real}, unit::AbstractString, lower::Real, upper::Real) -> AbstractVector
+    check_domain(name::AbstractString, values::AbstractVector, unit::AbstractString, lower::Real, upper::Real) -> AbstractVector
 
-`values` (cells 1 to N), or an `ArgumentError` for the first that is not finite or lies
+`values` (cells 1 to N, real numbers; the element type is left open because a row view of
+a `BedState` of unknown number type infers as `Any`), or an `ArgumentError` for the first that is not finite or lies
 outside the open interval `(lower, upper)`, naming `name`, the value with its SI `unit`
 and the cell.
 """
 function check_domain(
-        name::AbstractString, values::AbstractVector{<:Real}, unit::AbstractString, lower::Real, upper::Real,
+        name::AbstractString, values::AbstractVector, unit::AbstractString, lower::Real, upper::Real,
     )
     for (j, value) in enumerate(values)
         isfinite(value) || throw(ArgumentError("$name = $(with_unit(value, unit)) in cell $j is not finite"))
@@ -177,7 +178,7 @@ function merge_counts(a::BoundCounts, b::BoundCounts)
 end
 
 """
-    variable_moves(name::Symbol, before::AbstractVector{<:Real}, after::AbstractVector{<:Real}, bounds::Tuple{Real, Real}, relative::Bool) -> Tuple{Int, Int, Real}
+    variable_moves(name::Symbol, before::AbstractVector, after::AbstractVector, bounds::Tuple{Real, Real}, relative::Bool) -> Tuple{Int, Int, Real}
 
 `(lower, upper, distance)` for one bed variable: how many values differ between
 `before` and `after` (cells 1 to N) and sit in `after` on the lower or the upper bound
@@ -186,7 +187,7 @@ otherwise. An `ErrorException` naming `name` and the cell if a value was changed
 anything but a bound, which the clamp of Mocca's `restart_state` never does.
 """
 function variable_moves(
-        name::Symbol, before::AbstractVector{<:Real}, after::AbstractVector{<:Real}, bounds::Tuple{Real, Real},
+        name::Symbol, before::AbstractVector, after::AbstractVector, bounds::Tuple{Real, Real},
         relative::Bool,
     )
     lower, upper = bounds
