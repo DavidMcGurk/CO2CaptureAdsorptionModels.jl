@@ -37,7 +37,8 @@ with its cycle's outcome. Fields: `run_id`, `cycle`, `point`, `label`; at the po
 `v_feed_m_s` (feed velocity applied, m s⁻¹), `N_bed_CO2_gas_mol` and
 `N_bed_CO2_adsorbed_mol` (bed CO2 inventory, mol), `T_mean_K` and `T_w_mean_K` (mean bed
 and wall temperatures, K); the cycle's committed decision `t_ads_s` (s) and `P_I_Pa` (Pa);
-and its end-of-cycle outcomes `Pu`, `Re` and `beta` (dimensionless).
+its end-of-cycle outcomes `Pu`, `Re` and `beta` (dimensionless); and the previous
+cycle's `Pu_previous`, `t_ads_previous_s` (s) and `P_I_previous_Pa` (Pa).
 """
 struct GPSample{T <: Real}
     run_id::String
@@ -56,6 +57,9 @@ struct GPSample{T <: Real}
     Pu::T
     Re::T
     beta::T
+    Pu_previous::T
+    t_ads_previous_s::T
+    P_I_previous_Pa::T
 end
 
 const GP_RUN_CLASSES = ("training", "test")
@@ -137,8 +141,9 @@ gp_number(row::AbstractDict, name::AbstractString) = parse(Float64, row[name])
 
 The samples of a run (PSE GP plan, Sec. 3): the rows of `points.csv` with
 `admissible = true` and `warmup = false`, in file order, each with its cycle's committed
-decision and outcomes from `cycles.csv`. Throws, naming the run, if a selected point's
-cycle is not in `cycles.csv`.
+decision and outcomes, and the previous cycle's Pu and decision, from `cycles.csv`.
+Throws, naming the run, if a selected point's cycle or the cycle before it is not in
+`cycles.csv`.
 """
 function gp_samples(info::GPRunInfo)
     points = gp_table(info.directory, "points.csv")
@@ -149,13 +154,17 @@ function gp_samples(info::GPRunInfo)
         cycle = parse(Int, row["cycle"])
         haskey(cycles, cycle) || throw(ArgumentError("run $(info.run_id): cycle $cycle of points.csv is not in cycles.csv"))
         c = cycles[cycle]
+        haskey(cycles, cycle - 1) ||
+            throw(ArgumentError("run $(info.run_id): cycle $(cycle - 1), before cycle $cycle, is not in cycles.csv"))
+        b = cycles[cycle - 1]
         num = gp_number
         push!(
             samples, GPSample(
                 info.run_id, cycle, parse(Int, row["point"]), row["label"], num(row, "tau_s"), num(row, "y_feed"),
                 num(row, "v_feed_m_s"), num(row, "N_bed_CO2_gas_mol"), num(row, "N_bed_CO2_adsorbed_mol"),
                 num(row, "T_mean_K"), num(row, "T_w_mean_K"), num(c, "t_ads_committed_s"), num(c, "P_I_committed_Pa"),
-                num(c, "Pu"), num(c, "Re"), num(c, "beta"),
+                num(c, "Pu"), num(c, "Re"), num(c, "beta"), num(b, "Pu"), num(b, "t_ads_committed_s"),
+                num(b, "P_I_committed_Pa"),
             ),
         )
     end
