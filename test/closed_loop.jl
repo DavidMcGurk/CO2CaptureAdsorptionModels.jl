@@ -1,13 +1,15 @@
-# Tests CL6 and CL16-CL19 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W27): the
-# closed-loop script experiments/closed_loop.jl, its config reader and its smoke run, on
-# the N = 10 plant and N = 5 controller of experiments/configs/closed_loop_smoke.toml.
-# Runs write only under temporary results roots (RESULTS_ROOT).
+# Tests CL6, CL16-CL19, CL39 and CL45 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W27; PR B):
+# the closed-loop script experiments/closed_loop.jl, its config reader and its smoke runs
+# with each estimator, on the N = 10 plant and N = 5 controller of
+# experiments/configs/closed_loop_smoke.toml. Runs write only under temporary results
+# roots (RESULTS_ROOT).
 using CO2CaptureAdsorptionModels
 using Test
 using TOML
 
 @isdefined(call_sandbox) || include("sandbox.jl")
 @isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
+@isdefined(test_overlaps) || include(joinpath("plant", "mapping_helpers.jl"))
 
 if !@isdefined(CL_RUNS)
     const CL_SCRIPT = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "closed_loop.jl")
@@ -64,6 +66,25 @@ function cl_smoke_runs()
         CL_RUNS["smoke"] = (; first = first_run, second = second_run, before, after = smoke_repository_files(repository))
     end
     return CL_RUNS["smoke"]
+end
+
+"""
+    cl_full_state_runs() -> NamedTuple
+
+The smoke config with `[estimator] kind = "full_state"` run twice, in two results roots,
+with the repository's files before and after: `(; first, second, before, after)`. Run on
+the first call.
+"""
+function cl_full_state_runs()
+    if !haskey(CL_RUNS, "full_state")
+        config = cl_config((parsed::AbstractDict) -> parsed["estimator"]["kind"] = "full_state")
+        repository = pkgdir(CO2CaptureAdsorptionModels)
+        before = smoke_repository_files(repository)
+        first_run = cl_main(config, mktempdir())
+        second_run = cl_main(config, mktempdir())
+        CL_RUNS["full_state"] = (; first = first_run, second = second_run, before, after = smoke_repository_files(repository))
+    end
+    return CL_RUNS["full_state"]
 end
 
 """
@@ -128,7 +149,6 @@ end
         ("[excitation] present", (parsed::AbstractDict) -> parsed["excitation"] = Dict{String, Any}("policy" => "nominal"), "excitation"),
         ("fine below t_solve", (parsed::AbstractDict) -> parsed["timing"]["fine"] = 2.0, "fine"),
         ("an unknown estimator", (parsed::AbstractDict) -> parsed["estimator"]["kind"] = "ukf", "ukf"),
-        ("full_state before the mapping exists", (parsed::AbstractDict) -> parsed["estimator"]["kind"] = "full_state", "full_state"),
         ("an unknown rung", (parsed::AbstractDict) -> parsed["rung"]["kind"] = "stochastic", "stochastic"),
         ("an unknown poll direction", (parsed::AbstractDict) -> parsed["controller"]["search"]["direction_type"] = "SIDEWAYS", "direction_type"),
     )
@@ -139,6 +159,48 @@ end
             @test occursin(expected, message)
             @test isempty(readdir(root))
         end
+    end
+    @testset "a temperature position inside the plant grid's centres but outside the controller grid's [plan P Sec. 2.7, superseded note; D2 question 3 (a)]" begin
+        parsed = TOML.parsefile(CL_SMOKE)
+        L, N_plant, N_controller = 1.0, parsed["numerics"]["ncells"], parsed["controller"]["numerics"]["ncells"]
+        z = 0.07
+        centres = (N::Integer) -> ((1 - 1 / 2) * L / N, (N - 1 / 2) * L / N)
+        # Precondition, from both grids: z lies in the gap between their outer centres.
+        @test (N_plant, N_controller) == (10, 5)
+        @test centres(N_plant)[1] <= z < centres(N_controller)[1]
+        root = mktempdir()
+        message = cl_refusal(() -> cl_main(cl_config((parsed::AbstractDict) -> parsed["measurements"]["T_positions"] = [z, 0.25, 0.5, 0.75, 0.9]), root))
+        @test occursin("z = 0.07 m", message) && occursin("N = 5", message)
+        @test isempty(readdir(root))
+    end
+    @testset "full_state is accepted, with state access" begin
+        sandbox = shared_sandbox(CL_SCRIPT)
+        settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config((parsed::AbstractDict) -> parsed["estimator"]["kind"] = "full_state")))
+        @test settings.estimator === :full_state && settings.state_access === true
+    end
+end
+
+@testset "CL45: a column departure is refused with full_state, before any run directory, and accepted with no_correction [closed-loop plan, FullState column parameters (b), 2026-12-21; D2 MAP-5/6]" begin
+    departing = (estimator::AbstractString, group::AbstractString, field::AbstractString, value::Any) ->
+    cl_config() do parsed::AbstractDict
+        parsed["estimator"]["kind"] = estimator
+        parsed["departures"][group] = Dict{String, Any}(field => value)
+    end
+    sandbox = shared_sandbox(CL_SCRIPT)
+    @testset "column.r_p with full_state: refused" begin
+        root = mktempdir()
+        message = cl_refusal(() -> cl_main(departing("full_state", "column", "r_p", 1.1), root))
+        @test occursin("column.r_p", message) && occursin("full_state", message)
+        @test isempty(readdir(root))
+    end
+    @testset "column.r_p with no_correction: accepted" begin
+        settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(departing("no_correction", "column", "r_p", 1.1)))
+        @test settings.estimator === :no_correction
+    end
+    @testset "isotherm.b_0.CO2 with full_state (phase B's form): accepted" begin
+        config = departing("full_state", "isotherm", "b_0", Dict{String, Any}("CO2" => 1.1))
+        settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(config))
+        @test settings.estimator === :full_state
     end
 end
 
@@ -243,4 +305,69 @@ end
         @test read(joinpath(first, file)) == read(joinpath(second, file))
     end
     @test sort(readdir(first)) == sort(readdir(second))
+end
+
+"""
+    cl_estimate_rows(directory::AbstractString) -> Vector{NamedTuple}
+
+The rows of a smoke run's estimates.csv, each with the plant state of its decision point
+or cycle end read from the run's state file (`states_index.csv`, the plant's N = 10 cells).
+"""
+function cl_estimate_rows(directory::AbstractString)
+    index = cl_rows(joinpath(directory, "states_index.csv"))
+    N_f = TOML.parsefile(joinpath(directory, "config.toml"))["numerics"]["ncells"]
+    return map(cl_rows(joinpath(directory, "estimates.csv"))) do row
+        entry = only(filter(r -> r["cycle"] == row["cycle"] && r["point"] == row["point"] && r["label"] == row["call"], index))
+        plant = read_state(joinpath(directory, entry["file"]), parse(Int, entry["record"]), N_f)
+        (; row, plant)
+    end
+end
+
+@testset "CL19 (FullState): the smoke run of re-planning with FullState writes every output, causal throughout, repository unchanged, byte-identical in a second root; each estimate's inventory equals the plant's [closed-loop plan Sec. 2.4; D2 property 1; decision 4 (b)]" begin
+    (; first, second, before, after) = cl_full_state_runs()
+    @test before == after
+    for file in CL_OUTPUTS
+        @test isfile(joinpath(first, file))
+    end
+    decisions = cl_rows(joinpath(first, "decisions.csv"))
+    @test !isempty(decisions) && all(row -> row["causal"] == "true", decisions)
+    @test all(c -> any(row -> row["cycle"] == c, decisions), ("1", "2"))
+    rows = cl_estimate_rows(first)
+    @test length(rows) == length(decisions) + 2
+    N_f, N_c = 10, 5
+    # PI28's column bound: B_K with K = harness_ops(m), both totals in Float64 on Mocca's
+    # cell volumes (mapping_helpers.jl); gas moles add max_j |s_j − 1| of the plant state.
+    B = rounding_bound(N_f, N_c, harness_ops(fine_per_coarse(N_f, N_c)))
+    for (; row, plant) in rows
+        s = Float64(sum_deviation(plant.bed))
+        for name in ("gas_CO2", "gas_N2", "adsorbed_CO2", "adsorbed_N2")
+            estimate, reference = parse(Float64, row["estimate_$(name)_mol"]), parse(Float64, row["plant_$(name)_mol"])
+            bound = startswith(name, "gas") ? B + s : B
+            @test relative_gap(estimate, reference) <= bound
+        end
+    end
+    for file in readdir(first)
+        file in CL_TIMED_OUTPUTS && continue
+        @test read(joinpath(first, file)) == read(joinpath(second, file))
+    end
+    @test sort(readdir(first)) == sort(readdir(second))
+end
+
+@testset "CL39: estimates.csv's bed and wall energy of estimate and plant, and the P_c gap: FullState rows equal within B_K, NoCorrection rows reported [D2 MAP-1, MAP-3, property 2; question 2 (b); choice 6 (a)]" begin
+    N_f, N_c = 10, 5
+    B = rounding_bound(N_f, N_c, harness_ops(fine_per_coarse(N_f, N_c)))
+    columns = ("E_bed_est_J", "E_bed_plant_J", "E_wall_est_J", "E_wall_plant_J", "P_c_gap_max_Pa")
+    full = cl_full_state_runs().first
+    header = split(first(readlines(joinpath(full, "estimates.csv"))), ',')
+    @test all(in(header), columns)
+    for (; row) in cl_estimate_rows(full)
+        number = (name::AbstractString) -> parse(Float64, row[name])
+        @test relative_gap(number("E_bed_est_J"), number("E_bed_plant_J")) <= B
+        @test relative_gap(number("E_wall_est_J"), number("E_wall_plant_J")) <= B
+        @test isfinite(number("P_c_gap_max_Pa")) && number("P_c_gap_max_Pa") >= 0
+    end
+    rows = cl_rows(joinpath(cl_smoke_runs().first, "estimates.csv"))
+    @test all(row -> isnan(parse(Float64, row["P_c_gap_max_Pa"])), rows)
+    worst = maximum(row -> relative_gap(parse(Float64, row["E_bed_est_J"]), parse(Float64, row["E_bed_plant_J"])), rows)
+    @info "CL39 (NoCorrection): largest relative difference of the bed energy, estimate against plant: $(Float64(worst))"
 end

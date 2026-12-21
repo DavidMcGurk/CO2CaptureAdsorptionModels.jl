@@ -2,8 +2,10 @@
 # 2026-12-11 (question 12 (a)): the noise-free measurements of Sec. 2.7 on synthetic
 # plant states, without a simulation. Every state, position and feed below is a test
 # input; positions, profiles and fractions are dyadic so that the closed forms are exact.
-# Nothing is written.
+# Also CL37 of docs/plans/mpc-closed-loop-harness.md (PR B): `cell_containing` at z = L
+# (derivation part 2, question 7 (a)). Nothing is written.
 using CO2CaptureAdsorptionModels
+using StableRNGs
 using Test
 
 """
@@ -154,4 +156,26 @@ end
         @test_throws ArgumentError measurement_series(set, :ads, [0.0, 1.0], states[1:2], feeds[1:2])
         @test_throws ArgumentError measurement_series(set, :ads, [1.0, 2.0], states, feeds[1:2])
     end
+end
+
+@testset "CL37: cell_containing at z = L returns N where N z / L rounds above N, and measure succeeds [D2 MEAS-4; question 7 (a)]" begin
+    N = 10
+    rng = StableRNG(3701)
+    L = 1.0
+    draws = 0
+    while draws < 10^5
+        draws += 1
+        L = 0.1 + 9.9 * rand(rng)
+        ceil(Int, N * L / L) > N && break
+    end
+    # Precondition, found by search: the computed quotient N z / L at z = L rounds above N.
+    @test ceil(Int, N * L / L) > N
+    @info "CL37: L = $L m (draw $draws)"
+    @test CO2CaptureAdsorptionModels.cell_containing(L, L, N) == N
+    @test CO2CaptureAdsorptionModels.cell_containing(0.0, L, N) == 1
+    bed = measurement_bed(N, L; T = (z::Real) -> 300.0 + z, T_w = (z::Real) -> 290.0 + z)
+    set = MeasurementSet(; L, T_positions = [L / 2], P_positions = [0.0, L], wall = false, sampling_interval = 1.0)
+    m = measure(set, PlantState(bed), :ads, FeedInput(0.15, 1.0))
+    names = signal_names(set)
+    @test m.values[findfirst(==("P@$L"), names)] === bed.P[N]
 end

@@ -1,5 +1,6 @@
-# Closed-loop harness, W25: the estimator interface of the closed-loop plan Sec. 2.2 and the
-# NoCorrection estimator. SI units throughout; times are step-local.
+# Closed-loop harness, W25: the estimator interface of the closed-loop plan Sec. 2.2, the
+# NoCorrection estimator and (PR B) the FullState estimator. SI units throughout; times
+# are step-local.
 
 """
     Estimator
@@ -19,6 +20,19 @@ measurement update: it reads no plant state, ledger or measurement. Closed-loop 
 Sec. 2.2 (question 4 (a)).
 """
 struct NoCorrection{M <: CycleModel} <: Estimator
+    model::M
+end
+
+"""
+    FullState{M <: CycleModel} <: Estimator
+
+The plant state through the mapping: at each call the controller state is
+`restrict_state` of the plant state onto the cells of the controller `model`, with its
+column and `R_M`, without device primaries, and its head is the plant's ledger. It keeps
+no memory, and is the only estimator given the plant state and ledger. Closed-loop plan
+Sec. 2.2; plan Sec. 2.8.
+"""
+struct FullState{M <: CycleModel} <: Estimator
     model::M
 end
 
@@ -63,6 +77,17 @@ function estimator_input(observation::Observation, estimator::Estimator)
 end
 
 """
+    estimator_input(observation::Observation, estimator::FullState) -> EstimatorInput
+
+The input of `FullState` at a decision point: as for any estimator, plus the
+observation's plant state (`nothing` without state access) and ledger. Closed-loop plan
+Sec. 2.2.
+"""
+function estimator_input(observation::Observation, estimator::FullState)
+    return EstimatorInput(observation.position, observation.inputs, observation.measurements, observation.state, observation.ledger)
+end
+
+"""
     cycle_end_input(record::CycleRecord, position::CyclePosition, estimator::Estimator) -> EstimatorInput
 
 The input of `estimator` at the end of the cycle `record`, the plant having returned
@@ -93,6 +118,20 @@ function cycle_end_input(record::CycleRecord, position::CyclePosition, estimator
 end
 
 """
+    cycle_end_input(record::CycleRecord, position::CyclePosition, estimator::FullState) -> EstimatorInput
+
+The cycle-end input of `FullState`: as for any estimator, plus the plant state at the
+cycle's end (its `:cycle_end` point) and the cycle's ledger. Closed-loop plan Sec. 2.2,
+addition (ii).
+"""
+function cycle_end_input(record::CycleRecord, position::CyclePosition, estimator::FullState)
+    input = invoke(cycle_end_input, Tuple{CycleRecord, CyclePosition, Estimator}, record, position, estimator)
+    k = findlast(q -> q.label === :cycle_end, record.points)
+    k === nothing && throw(ArgumentError("the record of cycle $(record.cycle) has no cycle_end point"))
+    return EstimatorInput(input.position, input.pieces, input.measurements, record.points[k].state, record.ledger)
+end
+
+"""
     initial_estimator_state(estimator::NoCorrection, state::PlantState, position::CyclePosition) -> ControllerState
 
 The state of `estimator` before its first call: `state` (on the controller grid) at
@@ -105,6 +144,35 @@ function initial_estimator_state(estimator::NoCorrection, state::PlantState, pos
     W = eltype(estimator.model.V_f)
     head = Ledger(zeros(W, 2, length(PLANT_DEVICES), length(CYCLE_STEPS)), zeros(W, length(CYCLE_STEPS)), zeros(W, length(CYCLE_STEPS)))
     return ControllerState(state, position, head)
+end
+
+"""
+    initial_estimator_state(estimator::FullState, state::PlantState, position::CyclePosition) -> ControllerState
+
+The state of `estimator` before its first call: `state` (on the controller grid) at
+`position`, the start of a cycle, with an empty head, as for `NoCorrection`; the first
+call replaces it. `ArgumentError` naming the position for one that is not a cycle's
+start.
+"""
+function initial_estimator_state(estimator::FullState, state::PlantState, position::CyclePosition)
+    return initial_estimator_state(NoCorrection(estimator.model), state, position)
+end
+
+"""
+    estimate(estimator::FullState, estimator_state::Any, input::EstimatorInput) -> Tuple{ControllerState, ControllerState}
+
+The controller state `ControllerState(restrict_state(estimator.model, input.state),
+input.position, input.ledger)`, which is also the estimator's new state: the plant state
+mapped onto the controller's cells, without device primaries, and the plant's ledger.
+`estimator_state` is not read. `ArgumentError` for an input without a plant state or
+ledger, and from `restrict_state`. Closed-loop plan Sec. 2.2.
+Ref: [plant-interface derivation part 2, MAP-4 to MAP-6]
+"""
+function estimate(estimator::FullState, estimator_state::Any, input::EstimatorInput)
+    input.state === nothing && throw(ArgumentError("FullState needs the plant state, and the input at $(input.position) has none"))
+    input.ledger === nothing && throw(ArgumentError("FullState needs the plant ledger, and the input at $(input.position) has none"))
+    controller = ControllerState(restrict_state(estimator.model, input.state), input.position, input.ledger)
+    return controller, controller
 end
 
 """

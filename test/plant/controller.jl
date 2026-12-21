@@ -1,6 +1,7 @@
 # Tests CL3, CL10-CL15, CL23 and CL33 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W26;
 # CL33 from PR B's test list, the hard cap): the physics-only controller. CL10-CL13 and CL23 use synthetic candidate functions of
-# (t_ads, P_I) with closed-form optima and no simulation; CL3, CL14 and CL15 run the
+# (t_ads, P_I) with closed-form optima and no simulation; CL3, CL14 (with FullState in
+# PR B) and CL15 run the
 # controller inside the driver on the N = 10 fixture. Every number is a test input, not a
 # design value. Nothing is written.
 using CO2CaptureAdsorptionModels
@@ -247,6 +248,28 @@ end
         @test !isempty(copies) && all(r -> r.ok, copies)
         @test all(r -> (r.Pu, r.Re, r.beta) === (realised.Pu, realised.Re, realised.beta), copies)
         @test all(r -> r.Re_omega === realised.Re + 0.7 * realised.beta, copies)
+    finally
+        close(pool)
+    end
+end
+
+@testset "CL14 (FullState): matched closed loop with FullState, the chosen candidate's prediction against the realised Pu, Re and beta reported [closed-loop plan Sec. 2.3; parent Sec. 2.1 item 9]" begin
+    (; p, feed) = driver_inputs()
+    timing = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap = 2.0^-6)
+    pool = WorkerPool(() -> plant_model(), 1)
+    try
+        settings = ControllerSettings(;
+            Pu_min = 0.9, omega = 0.7, t_ads_nominal = p.operating.t_ads, P_I_nominal = p.operating.P_I, t_ads_scale = 4.0, P_I_scale = 20000.0,
+            nomad = NomadSettings(; max_evaluations = 12, initial_frame_size = [0.5, 0.5], min_mesh_size = [1.0e-3, 1.0e-3], direction_type = "ORTHO N+1 QUAD", seed = 3, block_size = 4),
+        )
+        policy = ClosedLoopPolicy(FullState(plant_model()), pool, settings, timing, driver_inputs().model.bounds, p.operating)
+        (; record, policy_state) = closed_loop_cycle(policy, timing, constant_feed(feed))
+        search = only(policy_state.searches)
+        # Reported, no assertion on the difference (closed-loop plan Sec. 4, CL14).
+        @test search.decision !== nothing
+        chosen = first(filter(r -> r.ok && (r.t_ads, r.P_I) == (search.decision.t_ads, search.decision.P_I), search.rows))
+        realised = cycle_outcome(record.ledger, p)
+        @info "CL14 (FullState): chosen minus realised: Pu $(chosen.Pu - realised.Pu), Re $(chosen.Re - realised.Re), beta $(chosen.beta - realised.beta)"
     finally
         close(pool)
     end

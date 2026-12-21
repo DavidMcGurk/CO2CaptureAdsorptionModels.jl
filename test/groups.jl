@@ -125,10 +125,17 @@ const FAST_GROUPS = [
         # The plant interface, stage 2, the cycle driver (PI12, PI13 (b), PI23) on the N = 10
         # fixture models.
         "plant/driver.jl",
+        # The plant-to-controller mapping (W16, PR B; PI27-PI29, PI33, CL38, CL44) on N = 100,
+        # N = 10 and N = 5 models of the fixture's case.
+        "plant/mapping.jl",
+        # The derivation's statements about Mocca's energy balance and mole fractions
+        # (PB1-PB6, PB10, PB11; CL34-CL36) on the N = 10 breakthrough and plant fixtures.
+        "plant/mocca_assumptions.jl",
         # The closed-loop harness (PR A): the closed-loop timing rule (CL1-CL3), the
         # prediction (W17; PI30-PI32, PI41), the input pieces (W24; CL25), NoCorrection (W25;
-        # CL5, CL7-CL9, CL26), the NOMAD wrapper (W30; CL24) and the controller (W26; CL3,
-        # CL10-CL15, CL23), on the driver's fixture runs (plant/driver_helpers.jl).
+        # CL5, CL7-CL9, CL26) and FullState (PR B; CL4), the NOMAD wrapper (W30; CL24) and the
+        # controller (W26; CL3, CL10-CL15, CL23), on the driver's fixture runs
+        # (plant/driver_helpers.jl).
         "plant/closed_loop_timing.jl",
         "plant/predict.jl",
         "plant/inputs.jl",
@@ -150,7 +157,7 @@ const FAST_GROUPS = [
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",
-        # The closed-loop script (W27; CL6, CL16-CL19), the decision timing (W21b; CL22) and
+        # The closed-loop script (W27; CL6, CL16-CL19, CL39), the decision timing (W21b; CL22) and
         # the pilot report (W29; CL21), whose smoke run reuses closed_loop.jl's when it exists.
         "closed_loop.jl",
         "decision_timing.jl",

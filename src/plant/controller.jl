@@ -437,7 +437,8 @@ end
 """
     end_cycle(policy::ClosedLoopPolicy, policy_state::NamedTuple, record::CycleRecord, position::CyclePosition) -> NamedTuple
 
-The policy state for the next cycle: the estimator's cycle-end call (`cycle_end_input`),
+The policy state for the next cycle: the estimator's cycle-end call (`cycle_end_input`,
+which gives `FullState` the plant's state at the cycle's end and the cycle's ledger),
 the committed plan of `record` (the plan that ended adsorption, `record.plans[source]`,
 or the initial plan if `source` is 0), no decision point returned yet, and the cycle-end
 controller state appended to `controllers`.

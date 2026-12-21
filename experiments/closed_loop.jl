@@ -6,10 +6,11 @@
 # (`NominalPolicy`), re-planning at the decision points of [timing], or one decision at its
 # start, by the physics-only controller (W26) on the controller model of [controller]
 # (the case's parameters with the run's operating departures, without its mismatch).
-# NoCorrection starts from the controller model's own steady state (question 4 (a)), the
-# Newton route with [controller.css]; the plant starts as [initial] says. Rows are appended
-# per cycle, so a killed run keeps its finished cycles; the first `warmup_cycles` are
-# flagged.
+# The estimator is [estimator] kind: FullState (the plant state through the mapping, W16)
+# or NoCorrection. Both start from the controller model's own steady state (question 4
+# (a)), the Newton route with [controller.css], which FullState holds until its first
+# call; the plant starts as [initial] says. Rows are appended per cycle, so a killed run
+# keeps its finished cycles; the first `warmup_cycles` are flagged.
 #
 #     julia --project experiments/closed_loop.jl experiments/configs/closed_loop_smoke.toml
 const SCRIPT_START = time()
@@ -80,6 +81,28 @@ function check_state_access(estimator::Symbol, state_access::Bool)
 end
 
 """
+    check_controller_positions(set::MeasurementSet, N::Integer) -> MeasurementSet
+
+`set`, or an `ArgumentError` naming the position (m) and N for the first temperature
+position outside the cell centres [(1/2) L/N, (N − 1/2) L/N] of the controller grid of
+`N` cells over the set's length L (m): measurements are refused, not extrapolated, on
+the coarser grid (plan Sec. 2.7, superseded note; derivation part 2, question 3 (a)).
+"""
+function check_controller_positions(set::MeasurementSet, N::Integer)
+    L = set.L
+    lower, upper = (1 - 1 / 2) * L / N, (N - 1 / 2) * L / N
+    for z in set.T_positions
+        lower <= z <= upper || throw(
+            ArgumentError(
+                "[measurements] T_positions: z = $z m lies outside the cell centres [$lower, $upper] m of the " *
+                    "controller grid, N = $N; temperatures are not extrapolated",
+            ),
+        )
+    end
+    return set
+end
+
+"""
     controller_table(controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}) -> AbstractDict
 
 The table `[controller.<name>]` holding exactly `entries`; an `ArgumentError` naming the
@@ -115,6 +138,25 @@ function controller_numerics(table::AbstractDict)
 end
 
 """
+    check_estimator_departures(estimator::Symbol, departures::AbstractVector{<:Pair}) -> Nothing
+
+An `ArgumentError` naming the first column departure if the estimator is `:full_state`:
+`FullState` maps the plant state with the controller model's column on both grids, so a
+plant whose column departs from it would be mapped with the wrong column (decision (b) on
+FullState's column parameters, 2026-12-21). `departures` are as `config_departures`
+returns them.
+"""
+function check_estimator_departures(estimator::Symbol, departures::AbstractVector{<:Pair})
+    estimator === :full_state || return nothing
+    for change in departures
+        input = first(change)
+        input[1] === :column &&
+            throw(ArgumentError("[departures] $(join(input, ".")) is refused with the full_state estimator: it maps the plant state with the controller's column, which has no column departures"))
+    end
+    return nothing
+end
+
+"""
     closed_loop_settings(config::AbstractDict) -> NamedTuple
 
 The settings of a closed-loop config: `training`, mpc_training_settings of its plant tables
@@ -126,8 +168,8 @@ at tau = 0, the start of adsorption); `p_controller`, the case's parameters with
 only; `controller_numerics`; `controller_css` (as mpc_training's `css`); `controller`, the
 `ControllerSettings` with a placeholder NOMAD seed (each decision's is `decision_seed`);
 `workers`. `ArgumentError` naming the table, entry and value for every violation, before any
-run directory is made; `[estimator] kind = "full_state"` is refused until the mapping (W16)
-exists.
+run directory is made, including a temperature position outside the controller grid's
+cell centres (`check_controller_positions`).
 """
 function closed_loop_settings(config::AbstractDict)
     TRAINING.check_known_entries(config, CLOSED_LOOP_TOP_ENTRIES; table_name = "config")
@@ -139,8 +181,6 @@ function closed_loop_settings(config::AbstractDict)
 
     estimator_table = TRAINING.exact_table(config, "estimator", ("kind",))
     estimator = TRAINING.choice(estimator_table, "kind", ESTIMATOR_KINDS; table_name = "estimator")
-    estimator === :full_state &&
-        throw(ArgumentError("[estimator] kind = \"full_state\" needs the plant-to-controller mapping (W16, PR B); use \"no_correction\""))
     state_access = check_state_access(estimator, estimator === :full_state)
 
     rung = TRAINING.choice(TRAINING.exact_table(config, "rung", ("kind",)), "kind", RUNG_KINDS; table_name = "rung")
@@ -156,6 +196,7 @@ function closed_loop_settings(config::AbstractDict)
 
     table = TRAINING.exact_table(config, "controller", CONTROLLER_ENTRIES)
     numerics = controller_numerics(table)
+    check_controller_positions(training.measurements, numerics.ncells)
     css_table = controller_table(table, "css", TRAINING.CSS_ENTRIES)
     controller_css = (;
         nonlinear_tolerance = TRAINING.positive_real(css_table, "nonlinear_tolerance", ""; table_name = "controller.css"),
@@ -171,7 +212,9 @@ function closed_loop_settings(config::AbstractDict)
         block_size = TRAINING.positive_integer(search, "block_size"; table_name = "controller.search"),
     )
     CO2CaptureAdsorptionModels.check_nomad_settings(nomad)
-    operating_only = filter(change -> first(first(change)) === :operating, TRAINING.config_departures(config))
+    departures = TRAINING.config_departures(config)
+    check_estimator_departures(estimator, departures)
+    operating_only = filter(change -> first(first(change)) === :operating, departures)
     p_controller, _ = apply_departures(TRAINING.case_parameters(config), operating_only)
     o = p_controller.operating
     controller = ControllerSettings(;
@@ -276,6 +319,7 @@ const CANDIDATE_COLUMNS = ["cycle", "point", "tau_s", "block", "t_ads_s", "P_I_P
 const ESTIMATE_COLUMNS = [
     "cycle", "warmup", "call", "point", "tau_s", "estimate_gas_CO2_mol", "estimate_gas_N2_mol", "estimate_adsorbed_CO2_mol",
     "estimate_adsorbed_N2_mol", "plant_gas_CO2_mol", "plant_gas_N2_mol", "plant_adsorbed_CO2_mol", "plant_adsorbed_N2_mol",
+    "E_bed_est_J", "E_bed_plant_J", "E_wall_est_J", "E_wall_plant_J", "P_c_gap_max_Pa",
 ]
 const DECISION_TIMING_COLUMNS = ["cycle", "point", "estimate_s", "search_s", "threads"]
 const CYCLE_TIMING_COLUMNS = ["cycle", "wall_s", "maxrss_bytes"]
@@ -318,7 +362,10 @@ estimate row; the cycle-end estimate row; its timing row; and the plant states a
 decision points and end to `pending`, written to `states_<n>.bin` and `states_index.csv`
 every `states_cycles_per_file` cycles and at the last cycle (as the training generator). `searches`,
 `timings` are the cycle's (one per decision point), `controllers` its controller states
-(decision points, then the cycle end).
+(decision points, then the cycle end). An estimate row holds the bed inventory (mol) of
+the estimate and of the plant state at the call, their bed and wall energies summed over
+the cells (J; `bed_energy`, `wall_energy`) and, for `FullState`, whose estimate is
+`restrict_state` of that plant state, `pressure_gap` (Pa; NaN for other estimators).
 """
 function write_closed_loop_cycle(
         run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel},
@@ -373,13 +420,17 @@ function write_closed_loop_cycle(
         calls = [(("decision", j, decisions[j].position.elapsed, decisions[j].state)) for j in eachindex(decisions)]
         push!(calls, ("cycle_end", 0, 0.0, last(record.points).state))
         for (c, (call, point, tau, plant_state)) in enumerate(calls)
-            estimate_inventory = bed_inventory(estimator_model, controllers[c].state)
+            estimate_state = controllers[c].state
+            estimate_inventory = bed_inventory(estimator_model, estimate_state)
+            gap = settings.estimator === :full_state ? pressure_gap(plant_state.bed, estimate_state.bed) : NaN
             append_output(
                 run, "estimates.csv",
                 csv_line(
                     Any[
                         k, warmup, call, point, tau, inventory_values(estimate_inventory)...,
                         inventory_values(bed_inventory(model, plant_state))...,
+                        sum(bed_energy(estimator_model, estimate_state)), sum(bed_energy(model, plant_state)),
+                        sum(wall_energy(estimator_model, estimate_state)), sum(wall_energy(model, plant_state)), gap,
                     ],
                 ),
             )
@@ -400,8 +451,10 @@ end
 
 One closed-loop run from the config at `config_path` (`closed_loop_settings`, every check
 before the run directory is made): the plant's start ([initial]); for the controlled rungs,
-the controller model's Newton start (`controller_start`) given to `NoCorrection`, a worker
-pool of `workers` controller models and `ClosedLoopPolicy` with the run's seed; then
+the controller model's Newton start (`controller_start`, written to `controller_start.bin`)
+given to the estimator of [estimator] kind (`FullState` or `NoCorrection`, on the
+controller model), a worker pool of `workers` controller models and `ClosedLoopPolicy`
+with the run's seed; then
 `cycles` cycles of `harness_cycle`, each followed by `end_cycle`, the causality check of
 its decision points (`check_cycle_causal`) and its rows. Returns the run directory.
 Closed-loop plan Sec. 2.4.
@@ -447,8 +500,9 @@ function main(config_path::AbstractString)
         if controlled
             start = controller_start(run, settings, estimator_model)
             write_states(run, "controller_start.bin", [start])
+            estimator = settings.estimator === :full_state ? FullState(estimator_model) : NoCorrection(estimator_model)
             policy = ClosedLoopPolicy(
-                NoCorrection(estimator_model), pool, settings.controller, settings.timing, t.bounds,
+                estimator, pool, settings.controller, settings.timing, t.bounds,
                 settings.p_controller.operating; run_seed = CO2CaptureAdsorptionModels.config_seed(config),
             )
             policy_state = initial_closed_loop_state(policy, start, position)
