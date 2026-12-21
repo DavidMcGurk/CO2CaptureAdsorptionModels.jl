@@ -18,7 +18,7 @@ The UKF is the estimation baseline of the January study (setup-todo, Estimation)
 
 ## 2. Design
 
-**State and transforms (parent question 24, answered (a) and (ii)).** The 6N independent bed values P, y_CO2, q_CO2, q_N2, T, T_w by cell (180 at N = 30), y_N2 = 1 − y_CO2 filled by the inverse (parent Sec. 2.10). The filter works in transformed variables: logit for y_CO2, log for q_i and for P / (1 Pa), identity for T and T_w. A sigma point mapped back may lie outside Mocca's set (`MOCCA_BOUNDS`; y_N2 can fall below 1e-12 even with y_CO2 inside its bound): the setter then moves the value to the bound and counts it, instead of refusing as `check_state` does today. That is a revision of D006, logged in the same change as W18; the counts are written per update. Device primaries are not in the state.
+**State and transforms (parent question 24, answered (a) and (ii)).** The 6N independent bed values P, y_CO2, q_CO2, q_N2, T, T_w by cell (180 at N = 30), y_N2 = 1 − y_CO2 filled by the inverse (parent Sec. 2.10). The filter works in transformed variables: logit for y_CO2, log for q_i and for P / (1 Pa), identity for T and T_w. A sigma point mapped back may lie outside Mocca's set (`MOCCA_BOUNDS`; y_N2 can fall below 1e-12 even with y_CO2 inside its bound): `move_into_bounds` (W18) hands the point to Mocca's `restart_state`, which moves the value to the bound, and counts it; the point is then propagated by the refusing setter, so a state that drifts outside the set during a run is still refused. That is a revision of D006, logged in the same change as W18; the counts are written per update. Device primaries are not in the state.
 
 **Spec.** The sigma points and their weights (α, β, κ) come from `docs/specs/wan2000.md`; the predict and update equations, for additive noise, from `docs/specs/wan2001.md` (Table 7.3), the 2000 paper giving only the augmented form (wan2000 M1). The observation sigma points are redrawn from the predicted mean and covariance, not augmented (wan2001 U1). Both specs are short form and verified by the user on 23 Dec. Functions implementing them carry `Ref:` and are checked by `spec-verifier`. No code that implements a spec item is written before the item is verified.
 
@@ -43,7 +43,7 @@ The UKF is the estimation baseline of the January study (setup-todo, Estimation)
 | # | Item | Functions | Depends on |
 |---|---|---|---|
 | W31 | `src/plant/ukf.jl`: generic core on vectors, propagation and measurement as callables | `UnscentedWeights`, `sigma_points`, `unscented_predict`, `unscented_update`, masked update | spec verified (Sat 26) |
-| W32 | `src/plant/estimator.jl`: `UnscentedFilter` (holds the shared pool); the shared segmentation helper | `UnscentedFilter`, `initial_estimator_state`, `estimate` | W18, W31 |
+| W32 | `src/plant/estimator.jl`: `UnscentedFilter` (holds the shared pool), propagating with the shared segmentation helper of W18 (`propagate`); each sigma-point job returns its own `BoundCounts`, and the update merges them with `merge_counts` in item order after `run_jobs` (src/plant/controller.jl:159-172), skipping failed points | `UnscentedFilter`, `initial_estimator_state`, `estimate` | W18 (`propagate`, `move_into_bounds`), W31 |
 | W33 | noise settings | `FilterNoise` (Q, R, P_0 in the transformed variables' units), checks naming value and unit | question 5 |
 | W34 | harness: `[estimator] kind = "ukf"`, `[estimator.ukf]`; filter columns in `estimates.csv`, `decision_timing.csv` | reader branches | W27, W32 |
 

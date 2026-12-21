@@ -344,7 +344,7 @@ Every function that implements a published equation carries `Ref:` and is checke
 | W15 | `experiments/mpc_training_report.jl`, its config and smoke config | the pilot report of Sec. 2.12; writes the launch batch configs | 2 |
 | W16 | `mapping.jl` | `restriction_weights`, `restrict_state`, `bed_energy` | 3 |
 | W17 | `predict.jl` | `predict_cycle`, `CyclePrediction` | 3 |
-| W18 | `transforms.jl` | `independent_state`, `to_unconstrained`, `from_unconstrained`, `propagate` | 3 |
+| W18 | `transforms.jl`; `estimator.jl` (`propagate`); the keyword `check_bounds` of `check_value` and `check_state` in `state.jl` | `independent_state`, `from_independent`, `to_unconstrained`, `from_unconstrained`, `move_into_bounds`, `BoundCounts`, `merge_counts`; `propagate` (the piece loop of `estimate(::NoCorrection)`) | 3 |
 | W19 | `experiments/mpc_predictions.jl`, config and smoke config | controller-model predictions from the saved states of named runs | 3 |
 | W20 | Policies and noise models deferred from W7 and W8 | – | 3 |
 | W21 | A timing and profile config for `predict_cycle` at the controller's numerics | a kept run with its criterion written beforehand | 3 |
