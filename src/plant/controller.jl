@@ -210,7 +210,8 @@ end
 The outcome of one `search_decision`: the `decision` (`nothing` if no plan is returned),
 whether it was chosen in `infeasible` mode, the measured `feed` the candidates were
 predicted under (`nothing` when not known to the search), every candidate `row` in NOMAD's
-block order, NOMAD's `status` and the `merit_index` of the row `merit` ranks first.
+block order, NOMAD's `status`, the `merit_index` of the row `merit` ranks first, and the
+number of points the budget's hard cap `refused` (`NomadOutcome`; kept in memory only).
 """
 struct SearchResult{V <: Real}
     decision::Union{Nothing, CycleDecision{V}}
@@ -219,6 +220,7 @@ struct SearchResult{V <: Real}
     rows::Vector{CandidateRow{V}}
     status::Int
     merit_index::Int
+    refused::Int
 end
 
 """
@@ -231,7 +233,9 @@ variables of `settings`) from the plan `in_force` moved into the box, minimising
 `CandidateRefused` there is a failed candidate, recorded with its reason and excluded; any
 other exception ends the call. The decision is NOMAD's: its best feasible point, else its
 least-violation point (infeasible mode, question 7 (a)); no plan if the box has no width
-in either variable (empty, or t_ads pinned at t_ads_max) or every candidate failed. Closed-loop plan Sec. 2.3.
+in either variable (empty, or t_ads pinned at t_ads_max) or every candidate failed. Under
+the budget's hard cap (`nomad_search`) at most `max_evaluations` candidates are evaluated,
+exactly that many when the budget ends the search, for any block size. Closed-loop plan Sec. 2.3.
 """
 function search_decision(
         pool::WorkerPool, settings::ControllerSettings, evaluate::Function, tau::Real, t_solve::Real,
@@ -243,7 +247,7 @@ function search_decision(
     # A box without width in either variable (the last decision point, where tau + t_solve
     # reaches t_ads_max) leaves nothing to search: no plan, the plan in force continues.
     first(box.t_ads) < last(box.t_ads) && first(box.P_I) < last(box.P_I) ||
-        return SearchResult{V}(nothing, false, feed, rows, 0, 0)
+        return SearchResult{V}(nothing, false, feed, rows, 0, 0, 0)
     (; t_ads_nominal, P_I_nominal, t_ads_scale, P_I_scale) = settings
     to_decision = (x::AbstractVector) -> CycleDecision{V}(t_ads_nominal + x[1] * t_ads_scale, P_I_nominal + x[2] * P_I_scale)
     lower = [(first(box.t_ads) - t_ads_nominal) / t_ads_scale, (first(box.P_I) - P_I_nominal) / P_I_scale]
@@ -269,9 +273,10 @@ function search_decision(
         return outputs, ok
     end
     outcome = nomad_search(evaluate_block, start, lower, upper, settings.nomad)
-    isempty(outcome.x) && return SearchResult{V}(nothing, false, feed, rows, outcome.status, merit(rows, settings.Pu_min))
+    isempty(outcome.x) &&
+        return SearchResult{V}(nothing, false, feed, rows, outcome.status, merit(rows, settings.Pu_min), outcome.refused)
     return SearchResult{V}(
-        to_decision(outcome.x), !outcome.feasible, feed, rows, outcome.status, merit(rows, settings.Pu_min),
+        to_decision(outcome.x), !outcome.feasible, feed, rows, outcome.status, merit(rows, settings.Pu_min), outcome.refused,
     )
 end
 

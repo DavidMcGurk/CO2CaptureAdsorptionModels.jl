@@ -195,7 +195,7 @@ criteria read (cycle 1's are chosen so that reading it changes every one of them
 - cycles: Pu 0.875, 0.9375; residual ratios 0.5, 0.25 and 0, 1 + 2^-30 (the last within
   the bound only through B_fp); stops (t_ads, P_I) (16 s, 20 kPa), (16 s, 22 kPa): one
   change; one stop at the upper bound, one merged; one below Pu_min = 0.9.
-- decisions (2 and 3): candidates 5, 6 | 2, 3, 1 (largest 6); failed 1, 0 | 0, 3, 0;
+- decisions (2 and 3): candidates 8, 6 | 2, 3, 1 (largest 8); failed 1, 0 | 0, 3, 0;
   one infeasible-mode decision (cycle 2, point 1); one refused plan, not for t_solve;
   failed candidates that are setter refusals (CandidateRefused): 2.
 - predictions against cycles: cycle 2 from point 2 (Pu off by 2^-6), cycle 3 from point 1
@@ -218,27 +218,34 @@ function clr_loop_run(;
         ),
     ]
     decisions = [
-        clr_decision(1, 1, 4.0; plan = (c1_t_ads, 20000.0), predicted = (0.25, 0.5, 0.0, 0.5), infeasible = true, candidates = 8, failed = 1, causal = false),
+        clr_decision(1, 1, 4.0; plan = (c1_t_ads, 20000.0), predicted = (0.25, 0.5, 0.0, 0.5), infeasible = true, candidates = 10, failed = 1, causal = false),
         clr_decision(1, 2, 8.0; status = "refused", reason = CLR_T_SOLVE, plan = (9.0, 20000.0), predicted = (0.5, 0.5, 0.0, 0.5), candidates = 2),
-        clr_decision(2, 1, 4.0; plan = (17.0, 21000.0), predicted = (0.875, 0.75, 0.0625, 0.8), infeasible = true, candidates = 5, failed = 1),
+        clr_decision(2, 1, 4.0; plan = (17.0, 21000.0), predicted = (0.875, 0.75, 0.0625, 0.8), infeasible = true, candidates = 8, failed = 1),
         clr_decision(2, 2, 8.0; status = c2p2_status, reason = c2p2_reason, plan = (16.0, 20000.0), predicted = (0.890625, 0.75, 0.0625, 0.8125), candidates = 6),
         clr_decision(3, 1, 4.0; plan = (16.0, c3_P_I), predicted = (0.9375, 0.5, 0.1875, 0.6875), candidates = 2),
         clr_decision(3, 2, 8.0; status = "none", infeasible = "", candidates = 3, failed = 3),
         clr_decision(3, 3, 12.0; status = "refused", reason = CLR_BOUND, plan = (21.0, 22000.0), predicted = (0.9375, 0.5, 0.0, 0.5), candidates = 1),
     ]
     candidates = [
-        # Cycle 1, point 1 (infeasible): the chosen candidate, six better ones within δ, a setter refusal.
+        # Cycle 1, point 1 (infeasible): the chosen candidate, eight better ones within δ, a setter refusal.
         clr_candidate(1, 1, 4.0; Pu = 0.25, Re_omega = 0.5);
-        [clr_candidate(1, 1, 4.0; Pu = 0.25, Re_omega = 0.625, plan = (15.0 + j, 20000.0)) for j in 1:6];
+        [clr_candidate(1, 1, 4.0; Pu = 0.25, Re_omega = 0.625, plan = (15.0 + j, 20000.0)) for j in 1:8];
         clr_candidate(1, 1, 4.0; reason = CLR_SETTER);
         [clr_candidate(1, 2, 8.0; Pu = 0.5, Re_omega = 0.5) for _ in 1:2];
         # Cycle 2, point 1 (infeasible, chosen Pu 0.875, Re_omega 0.8): one candidate above
         # and one below within δ = 0.0015 of its Pu, one below outside it, a setter refusal.
+        # The band counts distinct plans (scaled separation above 1e-6, scales 5 s and
+        # 5 kPa): the exact repeats of the chosen plan and of (15 s, 20.5 kPa), and a copy of
+        # the latter 1e-10 s away, are the same plans; the setter refusal at (15 s, 20.5 kPa),
+        # listed before its success, is not in the band; (15 s, 20 kPa) shares its t_ads only.
         clr_candidate(2, 1, 4.0; Pu = 0.875, Re_omega = 0.8, plan = (17.0, 21000.0));
-        clr_candidate(2, 1, 4.0; Pu = 0.876, Re_omega = 0.8125);
-        clr_candidate(2, 1, 4.0; Pu = 0.874, Re_omega = 0.84375);
+        clr_candidate(2, 1, 4.0; Pu = 0.876, Re_omega = 0.8125, plan = (15.0, 20000.0));
+        clr_candidate(2, 1, 4.0; reason = CLR_SETTER, plan = (15.0, 20500.0));
+        clr_candidate(2, 1, 4.0; Pu = 0.874, Re_omega = 0.84375, plan = (15.0, 20500.0));
         clr_candidate(2, 1, 4.0; Pu = 0.873, Re_omega = 0.9);
-        clr_candidate(2, 1, 4.0; reason = CLR_SETTER);
+        clr_candidate(2, 1, 4.0; Pu = 0.874, Re_omega = 0.84375, plan = (15.0, 20500.0));
+        clr_candidate(2, 1, 4.0; Pu = 0.875, Re_omega = 0.8, plan = (17.0, 21000.0));
+        clr_candidate(2, 1, 4.0; Pu = 0.874, Re_omega = 0.84375, plan = (15.0 + 1.0e-10, 20500.0));
         [clr_candidate(2, 2, 8.0; Pu = 0.890625, Re_omega = 0.8125) for _ in 1:6];
         [clr_candidate(3, 1, 4.0; Pu = 0.9375, Re_omega = 0.6875) for _ in 1:2];
         clr_candidate(3, 2, 8.0; reason = CLR_INCOMPLETE);
@@ -401,7 +408,7 @@ The fabricated results root, shared by the tests below: the pilot's phase A runs
 r6 (cluster, array job 7001 tasks 1-3) and r7 (Mac), with r2 r6's outputs but for its
 time-stamped files and memory; r7 r6's but for cycle 1's and cycle 3's decisions and
 cycle 3's Pu, beta and evacuation energy; r2b r2's with a plan refused for t_solve after
-the warm-up; r9 r6's without an end time; W21b stand-ins with budgets 6 and 5; an array
+the warm-up; r9 r6's without an end time; W21b stand-ins with budgets 8 and 7; an array
 manifest of 8 GiB per task; a sacct export, array_check directory and backup log, each
 passing and failing. `(; root, work)`.
 """
@@ -424,8 +431,8 @@ function clr_fabricated()
             maxrss = 2^32 + 2^31, slurm = (7001, 4), stamp = 50.0,
         )
         clr_fabricate(root, "closed_loop_r9", clr_loop_run(); maxrss = 2^32, slurm = (7001, 5), finished = false)
-        clr_timed_run(root, "decision_timing_w21b", 6)
-        clr_timed_run(root, "decision_timing_w21b_5", 5)
+        clr_timed_run(root, "decision_timing_w21b", 8)
+        clr_timed_run(root, "decision_timing_w21b_7", 7)
         manifest = joinpath(work, "closed_loop_pilot.toml")
         write(manifest, "seed = 1\n\n[job]\nmemory_bytes = 8589934592\nwalltime_s = 43200\n")
         sacct = (codes::AbstractVector) -> begin
@@ -497,10 +504,10 @@ end
     # CP7 (r7, r6): cycle 2's plans equal, cycle 3's differ in P_I only (cycle 1's, which
     # differ in t_ads, are the warm-up).
     @test status["CP7"] == ("reported", "3")
-    # CP8: the largest number of candidates per decision after the warm-up is 6 (cycle 1
-    # has 8), the budget of W21b's stand-in run 6.
+    # CP8: the largest number of candidates per decision after the warm-up is 8 (cycle 1
+    # has 10), the budget of W21b's stand-in run 8.
     cp8 = only(r for r in criteria if r["criterion"] == "CP8 (real time)")
-    @test (cp8["status"], cp8["value"], cp8["limit"]) == ("pass", "6", "6")
+    @test (cp8["status"], cp8["value"], cp8["limit"]) == ("pass", "8", "8")
     @test status["CP8"][1] == "reported"
     # CP9 over r5 and r6: means after the warm-up Pu 0.84375, 0.90625; Re 0.5, 0.6875;
     # Re_omega 0.5, 0.75; sample SD with n - 1 = 1.
@@ -524,7 +531,7 @@ end
     r6 = rows["r6"]
     expected = Dict(
         "cycles_used" => "2", "decisions" => "5", "decisions_per_cycle_mean" => s(5 / 2), "decisions_per_cycle_min" => "2",
-        "decisions_per_cycle_max" => "3", "candidates_mean" => s(17 / 5), "candidates_max" => "6", "failed_mean" => s(4 / 5),
+        "decisions_per_cycle_max" => "3", "candidates_mean" => s(20 / 5), "candidates_max" => "8", "failed_mean" => s(4 / 5),
         "failed_max" => "3", "decision_time_mean_s" => s(7.125 / 5), "decision_time_max_s" => "2.25", "threads_max" => "1",
         "infeasible_decisions" => "1", "upper_bound_stops" => "1", "merged_stops" => "1", "decision_changes" => "1",
         "refused_plans" => "1", "setter_refusals" => "2", "cycles_below_Pu_min" => "1", "prediction_cycles" => "2",
@@ -539,8 +546,9 @@ end
     r5 = rows["r5"]
     @test (r5["decisions"], r5["cycles_below_Pu_min"], r5["decision_changes"], r5["prediction_cycles"]) == ("0", "2", "0", "0")
     @test (r5["candidates_max"], r5["decision_time_mean_s"], r5["inventory_error_gas_CO2_max_mol"]) == ("", "", "")
-    # The δ band of question 7, two-sided: the chosen Pu 0.875 with 0.876 and 0.874 inside
-    # it, 0.873 outside; the best Re_omega inside 0.84375.
+    # The δ band of question 7, two-sided, of distinct plans: the chosen Pu 0.875 with 0.876
+    # and 0.874 inside it, 0.873 outside; the repeats and the near copy are not counted;
+    # the best Re_omega inside 0.84375.
     band = only(r for r in clr_rows(directory, "delta_band.csv") if r["id"] == "r6")
     @test (band["cycle"], band["point"], band["Pu"], band["Re_omega"]) == ("2", "1", "0.875", "0.8")
     @test (band["band_candidates"], band["band_best_Re_omega"], band["gap_Re_omega"]) == ("3", "0.84375", s(0.84375 - 0.8))
@@ -570,7 +578,7 @@ end
         joinpath(work, "closed_loop_report_failing.toml"), runs;
         inputs = Dict{String, Any}(
             "array_manifest" => manifest, "array_check" => "array_check_fail", "sacct_export" => "sacct_fail.txt",
-            "backup_log" => "backup_fail.log", "timed_budget_run" => "decision_timing_w21b_5",
+            "backup_log" => "backup_fail.log", "timed_budget_run" => "decision_timing_w21b_7",
         ),
         # B_fp below r6's 2^-50 mol over its bound; half the memory request; 1 % of 72 h.
         criteria = Dict{String, Any}("b_fp_mol" => 1.0e-16, "memory_fraction" => 0.5, "qos_fraction" => 0.01),
@@ -597,7 +605,7 @@ end
     # r2, r2b (48, 32 s each) and r6 (40, 24 s): 224 / 6 s per cycle × 250 against 2592 s;
     # r9 is incomplete.
     @test status["CP6"] == ("fail", s(224 / 6 * 250))
-    @test status["CP8 (real time)"] == ("fail", "6")
+    @test status["CP8 (real time)"] == ("fail", "8")
     # Not configured here: CP7's and CP9's runs.
     @test status["CP7"][1] == "not evaluated"
     @test all(name -> status[name][1] == "not evaluated", ("CP9 (SD Pu)", "CP9 (SD Re)", "CP9 (SD Re_omega)"))

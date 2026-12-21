@@ -155,13 +155,13 @@ end
     row = (block::Int, t_ads::Float64, Pu::Float64) -> CandidateRow{Float64}(block, t_ads, 47600.0, true, Pu, 0.89, -0.004, 0.887, "")
     failed = CandidateRow{Float64}(2, 112.69, 47600.0, false, NaN, NaN, NaN, NaN, "IncompleteSegment")
     decision = CycleDecision{Float64}(112.69, 47600.0)
-    search = (rows::Vector) -> SearchResult{Float64}(decision, false, nothing, rows, 0, 1)
+    search = (rows::Vector) -> SearchResult{Float64}(decision, false, nothing, rows, 0, 1, 0)
     # As r7's cycle 1, point 7: one decision in blocks 1 and 3, the same prediction.
     duplicated = search([row(1, 112.69, 0.8995), failed, row(2, 112.29, 0.9001), row(3, 112.69, 0.8995)])
     @test call_sandbox(sandbox, :chosen_candidate, duplicated) === duplicated.rows[1]
     single = search([row(1, 112.29, 0.9), row(2, 112.69, 0.8995)])
     @test call_sandbox(sandbox, :chosen_candidate, single) === single.rows[2]
-    @test call_sandbox(sandbox, :chosen_candidate, SearchResult{Float64}(nothing, false, nothing, [row(1, 112.69, 0.8995)], 0, 1)) === nothing
+    @test call_sandbox(sandbox, :chosen_candidate, SearchResult{Float64}(nothing, false, nothing, [row(1, 112.69, 0.8995)], 0, 1, 0)) === nothing
     @test_throws "differ" call_sandbox(sandbox, :chosen_candidate, search([row(1, 112.69, 0.8995), row(3, 112.69, 0.8996)]))
     @test_throws "no successful candidate row" call_sandbox(sandbox, :chosen_candidate, search([failed, row(1, 112.29, 0.9)]))
 end

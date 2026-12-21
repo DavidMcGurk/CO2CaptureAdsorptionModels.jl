@@ -1,5 +1,6 @@
-# Test CL24 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W30): the wrapper of NOMAD's
-# C interface on synthetic problems, no simulation. Expected values come from the
+# Tests CL24, CL31 and CL32 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W30; CL31 and
+# CL32 from PR B's test list, the hard cap): the wrapper of NOMAD's C interface on synthetic
+# problems, no simulation. Expected values come from the
 # evaluator itself (each recorded output against the function at its point), from the
 # record (the chosen point is the best of the evaluated points) and from determinism.
 # The objective and constraint are scaled by 1e6 so that NOMAD's 6-decimal transfer of
@@ -66,7 +67,34 @@ Whether two outcomes are equal field by field with `isequal` (bitwise for the fl
 function same_outcome(a::NomadOutcome, b::NomadOutcome)
     same_evaluation = (e::NomadEvaluation, f::NomadEvaluation) -> all(name -> isequal(getfield(e, name), getfield(f, name)), fieldnames(NomadEvaluation))
     return a.status == b.status && isequal(a.x, b.x) && isequal(a.outputs, b.outputs) && a.feasible == b.feasible &&
+        a.refused == b.refused &&
         length(a.evaluations) == length(b.evaluations) && all(k -> same_evaluation(a.evaluations[k], b.evaluations[k]), eachindex(a.evaluations))
+end
+
+"""
+    counting_evaluator(evaluate::Function, sizes::AbstractVector{Int}) -> Function
+
+`evaluate`, pushing the number of points of each call to `sizes` first.
+"""
+function counting_evaluator(evaluate::Function, sizes::AbstractVector{Int})
+    return function (points::AbstractMatrix)
+        push!(sizes, size(points, 2))
+        return evaluate(points)
+    end
+end
+
+"""
+    capped_settings(budget::Integer, block_size::Integer) -> NomadSettings
+
+The settings of CL31 and CL32: the budget and block size given, frame 0.5, minimum mesh
+1e-12 (below any size these budgets reach, so the budget ends the search), ORTHO N+1 QUAD,
+seed 7.
+"""
+function capped_settings(budget::Integer, block_size::Integer)
+    return NomadSettings(;
+        max_evaluations = budget, initial_frame_size = [0.5, 0.5], min_mesh_size = [1.0e-12, 1.0e-12],
+        direction_type = "ORTHO N+1 QUAD", seed = 7, block_size,
+    )
 end
 
 """
@@ -120,7 +148,11 @@ end
         outcome = nomad_search(block_evaluator(free; fails = near), x0, lower, upper, settings)
         @test any(e -> !e.ok, outcome.evaluations)
         @test !near(outcome.x)
-        @test only(filter(e -> e.x == outcome.x, outcome.evaluations)).ok
+        # NOMAD may evaluate the chosen point more than once (r7 of the pilot: 158 repeats);
+        # no copy is pinned, every copy must agree (decision (a) of 2026-12-19).
+        copies = filter(e -> e.x == outcome.x, outcome.evaluations)
+        @test !isempty(copies) && all(e -> e.ok, copies)
+        @test all(e -> e.outputs == [quadratic_objective(outcome.x), free(outcome.x)], copies)
     end
 
     @testset "(d) feasible: the chosen point is the record's best feasible point, with our own outputs" begin
@@ -129,11 +161,14 @@ end
         outcome = nomad_search(block_evaluator(cut), x0, lower, upper, settings)
         @test outcome.feasible
         feasible = filter(e -> e.ok && e.outputs[2] <= 0, outcome.evaluations)
-        chosen = only(filter(e -> e.ok && e.x == outcome.x, outcome.evaluations))
-        @test outcome.outputs === chosen.outputs && chosen.outputs[2] <= 0
+        copies = filter(e -> e.x == outcome.x, outcome.evaluations)
+        @test !isempty(copies) && all(e -> e.ok, copies)
+        @test all(e -> e.outputs == [quadratic_objective(outcome.x), cut(outcome.x)], copies)
+        # The outcome's outputs are a record entry, not NOMAD's six-decimal copy.
+        @test any(e -> outcome.outputs === e.outputs, copies) && outcome.outputs[2] <= 0
         # NOMAD compares outputs after the C interface's six-decimal transfer (CPP L586), so the
         # chosen point is the best within 1e-6 of the objective, not always the exact argmin.
-        @test chosen.outputs[1] <= minimum(e -> e.outputs[1], feasible) + 1.0e-6
+        @test outcome.outputs[1] <= minimum(e -> e.outputs[1], feasible) + 1.0e-6
         @test outcome.outputs == [quadratic_objective(outcome.x), cut(outcome.x)]
         # Precondition: the outputs carry more than six decimals, so NOMAD's copy would differ.
         @test round(outcome.outputs[1]; digits = 6) != outcome.outputs[1]
@@ -143,10 +178,12 @@ end
         never = (x::AbstractVector) -> 1.0e6 * (1 + (x[1] - 0.3)^2 + (x[2] + 0.2)^2)
         outcome = nomad_search(block_evaluator(never), x0, lower, upper, settings)
         @test !outcome.feasible
-        chosen = only(filter(e -> e.ok && e.x == outcome.x, outcome.evaluations))
-        @test outcome.outputs === chosen.outputs
+        copies = filter(e -> e.x == outcome.x, outcome.evaluations)
+        @test !isempty(copies) && all(e -> e.ok, copies)
+        @test all(e -> e.outputs == [quadratic_objective(outcome.x), never(outcome.x)], copies)
+        @test any(e -> outcome.outputs === e.outputs, copies)
         # As in (d): least violation within the six-decimal transfer of the constraint (CPP L586).
-        @test chosen.outputs[2] <= minimum(e -> e.outputs[2], filter(e -> e.ok, outcome.evaluations)) + 1.0e-6
+        @test outcome.outputs[2] <= minimum(e -> e.outputs[2], filter(e -> e.ok, outcome.evaluations)) + 1.0e-6
     end
 
     @testset "(d') a violation below the six-decimal transfer stays a violation: never chosen as feasible [CI failure of 2026-12-19, decision (a)]" begin
@@ -197,8 +234,80 @@ end
         @test !isempty(outcome.evaluations) && all(e -> !e.ok, outcome.evaluations)
     end
 
+    @testset "(k) a point sent twice in one block and again in the next: every copy recorded ok, each the function at the point [decision (a) of 2026-12-19]" begin
+        # The synthetic searches above evaluate no point twice, so the repeats are sent directly.
+        cut = (x::AbstractVector) -> 1.0e6 * (x[1] - 0.1)
+        repeated, other = [0.25, -0.4], [-0.5, 0.75]
+        context = CO2CaptureAdsorptionModels.NomadContext(block_evaluator(cut), 4)
+        for block in ([repeated, repeated], [repeated, other])
+            k, n = length(block), 2
+            x, out, count_eval, eval_ok = reduce(vcat, block), zeros(2 * k), fill(false, k), fill(false, k)
+            GC.@preserve x out count_eval eval_ok begin
+                CO2CaptureAdsorptionModels.evaluate_block!(context, k, n, pointer(x), pointer(out), pointer(count_eval), pointer(eval_ok))
+            end
+        end
+        copies = filter(e -> e.x == repeated, context.record)
+        @test context.failure === nothing && length(context.record) == 4 && length(copies) == 3
+        @test all(e -> e.ok, copies)
+        @test all(e -> e.outputs == [quadratic_objective(repeated), cut(repeated)], copies)
+    end
+
     @testset "(i) a different search in between leaves the reference unchanged" begin
         nomad_search(block_evaluator((x::AbstractVector) -> 1.0e6 * (x[1] - 0.1)), x0, lower, upper, NomadSettings(; base..., seed = 11))
         @test same_outcome(nomad_search(block_evaluator(free), x0, lower, upper, settings), reference)
     end
+end
+
+@testset "CL31: the hard cap: points evaluated = record = budget for any block size, the tail of a block refused and not recorded, a block past the budget a failure [PR B, B4; NOMAD EvaluatorControl.cpp:1340-1347, 1673, 2418]" begin
+    x0, lower, upper = [0.0, 0.0], [-1.0, -1.0], [1.0, 1.0]
+    # Feasible for a <= -0.1, so x0 is infeasible: a test input on which NOMAD's blocks
+    # cross the budget (the preconditions below check it).
+    cut = (x::AbstractVector) -> 1.0e6 * (x[1] + 0.1)
+    refused_total = Ref(0)
+    for (budget, block) in ((9, 4), (10, 4), (20, 4), (7, 3), (6, 1))
+        @testset "budget $budget, blocks of $block" begin
+            sizes = Int[]
+            outcome = nomad_search(counting_evaluator(block_evaluator(cut), sizes), x0, lower, upper, capped_settings(budget, block))
+            @test sum(sizes) == length(outcome.evaluations) == budget
+            @test all(>=(1), sizes)
+            @test 0 <= outcome.refused <= block - 1
+            block == 1 && @test outcome.refused == 0
+            refused_total[] += outcome.refused
+        end
+    end
+    # Precondition: some case refused the tail of a block, so the cap was exercised.
+    @test refused_total[] >= 1
+
+    @testset "(f) a block arriving with the record at the budget: failure stored, every point failed and counted, the evaluator not called" begin
+        sizes = Int[]
+        context = CO2CaptureAdsorptionModels.NomadContext(counting_evaluator(block_evaluator(cut), sizes), 2)
+        foreach(_ -> push!(context.record, NomadEvaluation([0.0, 0.0], [1.0, -1.0], true, 1)), 1:2)
+        k, n = 3, 2
+        x, out, count_eval, eval_ok = zeros(n * k), zeros(2 * k), fill(false, k), fill(true, k)
+        GC.@preserve x out count_eval eval_ok begin
+            CO2CaptureAdsorptionModels.evaluate_block!(context, k, n, pointer(x), pointer(out), pointer(count_eval), pointer(eval_ok))
+        end
+        @test context.failure !== nothing && occursin("budget of 2", sprint(showerror, first(context.failure)))
+        @test all(count_eval) && !any(eval_ok) && all(isnan, out)
+        @test isempty(sizes) && length(context.record) == 2
+    end
+end
+
+@testset "CL32: the cap leaves NOMAD's path unchanged: a budget inside a block gives the first evaluations of budget 40 on CL31's problem [PR B, B4; MAX_BB_EVAL only a stop, EvaluatorControl.cpp:1673]" begin
+    x0, lower, upper = [0.0, 0.0], [-1.0, -1.0], [1.0, 1.0]
+    cut = (x::AbstractVector) -> 1.0e6 * (x[1] + 0.1)
+    sizes = Int[]
+    large = nomad_search(counting_evaluator(block_evaluator(cut), sizes), x0, lower, upper, capped_settings(40, 4))
+    # NOMAD fills a block only from its queue, so where its blocks end depends on the
+    # platform (budget 10 ends a block on CI's Linux runner, not on macOS). The budget is
+    # the smallest b >= 10 that falls strictly inside a block of the budget-40 path.
+    ends = cumsum(sizes)
+    inside = filter(b -> !(b in ends), 10:(last(ends) - 1))
+    @test !isempty(inside)
+    budget = first(inside)
+    small = nomad_search(block_evaluator(cut), x0, lower, upper, capped_settings(budget, 4))
+    # Precondition: the smaller run refused the tail of a block.
+    @test small.refused >= 1
+    @test length(small.evaluations) == budget && length(large.evaluations) >= budget
+    @test all(k -> all(name -> isequal(getfield(small.evaluations[k], name), getfield(large.evaluations[k], name)), fieldnames(NomadEvaluation)), 1:budget)
 end

@@ -314,7 +314,8 @@ end
 
 What the report reads from the config.toml of a closed-loop run directory: `training`,
 the `mpc_training_settings` of its plant tables (as `closed_loop_settings` reads them, so
-that a `full_state` config is read too), its `rung` and `estimator` kinds and `Pu_min`.
+that a `full_state` config is read too), its `rung` and `estimator` kinds, `Pu_min` and
+the controller's scales `t_ads_scale` (s) and `P_I_scale` (Pa).
 """
 function run_config(directory::AbstractString)
     config = TOML.parsefile(joinpath(directory, "config.toml"))
@@ -323,6 +324,7 @@ function run_config(directory::AbstractString)
     return (;
         training = CLOSED_LOOP.TRAINING.mpc_training_settings(plant), rung = String(config["rung"]["kind"]),
         estimator = String(config["estimator"]["kind"]), Pu_min = Float64(config["controller"]["Pu_min"]),
+        t_ads_scale = Float64(config["controller"]["t_ads_scale"]), P_I_scale = Float64(config["controller"]["P_I_scale"]),
     )
 end
 
@@ -438,23 +440,55 @@ function runs_row(s::NamedTuple, job_memory::Any)
 end
 
 """
+    SAME_PLAN_SCALED -> Float64
+
+1e-6: two successful candidates of one decision are the same plan when both their t_ads
+and their P_I differ by at most this in the scaled variables (`[controller] t_ads_scale`
+and `P_I_scale`). NOMAD evaluates some plans twice, exactly, or up to 2.5e-11 apart in
+the scaled variables (up to about 35,000 ulps of t_ads), and distinct plans of one
+decision lie 4.5e-3 or more apart, so 1e-6 lies decades from both (r2, r6 and r7 of
+phase A; closed-loop plan Sec. 4, W29, CP8's δ band, where the run directories are named).
+"""
+const SAME_PLAN_SCALED = 1.0e-6
+
+"""
+    distinct_plans(rows::AbstractVector, t_ads_scale::Real, P_I_scale::Real) -> Vector
+
+The candidates.csv `rows` without repeated plans: each row is compared, in the given
+order, with the rows kept before it, and dropped if both its t_ads (s) and its P_I (Pa)
+are within `SAME_PLAN_SCALED` of one of theirs in the scaled variables (`t_ads_scale`
+s, `P_I_scale` Pa).
+"""
+function distinct_plans(rows::AbstractVector, t_ads_scale::Real, P_I_scale::Real)
+    same = (a::AbstractDict, b::AbstractDict) ->
+    abs(number(a, "t_ads_s") - number(b, "t_ads_s")) / t_ads_scale <= SAME_PLAN_SCALED &&
+        abs(number(a, "P_I_Pa") - number(b, "P_I_Pa")) / P_I_scale <= SAME_PLAN_SCALED
+    kept = eltype(rows)[]
+    for row in rows
+        any(k -> same(row, k), kept) || push!(kept, row)
+    end
+    return kept
+end
+
+"""
     delta_band_rows(s::NamedTuple, delta::Real) -> Vector{Vector{Any}}
 
 Question 7's band for each infeasible-mode decision after the warm-up of a complete run
-`s` with a chosen candidate: the successful candidates of the same decision whose
-predicted Pu is within `delta` (1) of the chosen one's on either side, the best predicted
-Re_omega among them and its gap to the chosen one's (decisions.csv). Rows of
-`DELTA_BAND_HEADER`.
+`s` with a chosen candidate: the distinct plans (`distinct_plans`, with the run's scales)
+among the successful candidates of the same decision whose predicted Pu is within `delta`
+(1) of the chosen one's on either side, the best predicted Re_omega among them and its
+gap to the chosen one's (decisions.csv). Rows of `DELTA_BAND_HEADER`.
 """
 function delta_band_rows(s::NamedTuple, delta::Real)
     rows = Vector{Any}[]
     for d in s.decisions
         (d["infeasible"] == "true" && !isempty(d["Pu"])) || continue
         Pu, Re_omega = number(d, "Pu"), number(d, "Re_omega")
-        band = [
-            number(c, "Re_omega") for c in s.candidates
+        within = [
+            c for c in s.candidates
                 if (c["cycle"], c["point"]) == (d["cycle"], d["point"]) && c["ok"] == "true" && abs(number(c, "Pu") - Pu) <= delta
         ]
+        band = [number(c, "Re_omega") for c in distinct_plans(within, s.info.t_ads_scale, s.info.P_I_scale)]
         best = largest(band)
         push!(rows, Any[s.id, d["cycle"], d["point"], Pu, Re_omega, length(band), best, best === missing ? missing : best - Re_omega])
     end

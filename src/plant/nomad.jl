@@ -9,7 +9,8 @@
     NomadSettings
 
 The settings of one NOMAD search, all config values: `max_evaluations`, the evaluation
-budget (MAX_BB_EVAL; NOMAD may exceed it within the last block); `initial_frame_size`
+budget (MAX_BB_EVAL; a hard cap: the wrapper refuses the points of a block beyond it,
+`evaluate_block!`); `initial_frame_size`
 and `min_mesh_size`, one entry per variable in its scaled unit (INITIAL_FRAME_SIZE,
 MIN_MESH_SIZE; the minimum is set on the mesh, since NOMAD maps a stop on the mesh size to
 its status 1 and a stop on the frame size to none, GH MainStep.cpp getRunFlag); `direction_type`, the poll directions (DIRECTION_TYPE); `seed` (SEED,
@@ -67,8 +68,9 @@ end
 
 The result of `nomad_search`: NOMAD's return `status` (header NomadStdCInterface.h:81-93),
 the chosen point `x`, its `outputs` as the evaluator returned them (not NOMAD's copy,
-which the C interface rounds to six decimals), whether it is `feasible`, and every
-`evaluation` in block order.
+which the C interface rounds to six decimals), whether it is `feasible`, every
+`evaluation` in block order, and the number of points `refused` by the cap (the tail of
+the block that reached the budget, neither evaluated nor recorded).
 """
 struct NomadOutcome
     status::Int
@@ -76,21 +78,31 @@ struct NomadOutcome
     outputs::Vector{Float64}
     feasible::Bool
     evaluations::Vector{NomadEvaluation}
+    refused::Int
 end
 
 """
     NomadContext
 
 The state shared with the C callbacks during one search: the `evaluate` function, the
-evaluation `record`, the number of blocks so far and the first exception the evaluator
-threw (with its backtrace), after which no point is evaluated.
+evaluation `record`, the evaluation `budget`, the number of blocks so far, the number of
+points `refused` by the cap, and the first exception (with its backtrace) that the
+evaluator threw or the cap raised, after which no point is evaluated.
+
+    NomadContext(evaluate::Any, budget::Integer) -> NomadContext
+
+A fresh context: empty record, no block, nothing refused, no failure.
 """
 mutable struct NomadContext
     const evaluate::Any
     const record::Vector{NomadEvaluation}
+    const budget::Int
     blocks::Int
+    refused::Int
     failure::Any
 end
+
+NomadContext(evaluate::Any, budget::Integer) = NomadContext(evaluate, NomadEvaluation[], budget, 0, 0, nothing)
 
 """
     NOMAD_TRANSFER_RESOLUTION
@@ -114,38 +126,60 @@ transferred_constraint(c::Real) = c > 0 ? max(c, NOMAD_TRANSFER_RESOLUTION) : c
 """
     evaluate_block!(context::NomadContext, k::Integer, n::Integer, x::Ptr{Cdouble}, out::Ptr{Cdouble}, count_eval::Ptr{Bool}, eval_ok::Ptr{Bool}) -> Nothing
 
-Evaluates the `k` points of `n` inputs at `x` (point after point) with the context's
-evaluator and writes the 2 outputs of each point to `out`, its success to `eval_ok` and
-`true` to `count_eval`, each at the point's own position, so the result does not depend
-on the order in which the evaluator computed them. An exception is stored in the context
-and every point of this and later blocks is returned as failed; nothing is thrown into C.
+Evaluates the first m = min(`k`, budget - recorded) of the `k` points of `n` inputs at `x`
+(point after point) with the context's evaluator and writes the 2 outputs of each point to
+`out`, its success to `eval_ok` and `true` to `count_eval`, each at the point's own
+position, so the result does not depend on the order in which the evaluator computed them.
+The hard cap: the k - m points of the tail are refused (returned failed, NaN, and counted;
+not recorded; added to the context's `refused`), and the evaluator never sees them. NOMAD
+counts every point with `count_eval` true and sends a block only while its count is below
+MAX_BB_EVAL (NOMAD 4.5.1 src/Eval/EvaluatorControl.cpp:1340-1347), so m >= 1 for every
+block it sends, and it stops once the record reaches the budget (EvaluatorControl.cpp:1673,
+2418). A block that arrives with the record already at the budget breaks that contract: it
+is stored as the context's failure, and its points are returned failed and counted, the
+evaluator not called. An exception of the evaluator is stored in the context and every
+point of this and later blocks is returned as failed. Nothing is thrown into C.
 """
 function evaluate_block!(
         context::NomadContext, k::Integer, n::Integer, x::Ptr{Cdouble}, out::Ptr{Cdouble}, count_eval::Ptr{Bool},
         eval_ok::Ptr{Bool},
     )
     context.blocks += 1
-    points = [unsafe_load(x, (i - 1) * n + j) for j in 1:n, i in 1:k]
-    outputs, ok = fill(NaN, 2, k), fill(false, k)
+    m = min(k, context.budget - length(context.record))
+    if m < 1
+        message = "NOMAD sent a block of $k points with the record already at the budget of $(context.budget) evaluations"
+        context.failure === nothing && (context.failure = (ErrorException(message), backtrace()))
+        for i in 1:k
+            unsafe_store!(out, NaN, 2 * (i - 1) + 1)
+            unsafe_store!(out, NaN, 2 * (i - 1) + 2)
+            unsafe_store!(eval_ok, false, i)
+            unsafe_store!(count_eval, true, i)
+        end
+        return nothing
+    end
+    context.refused += k - m
+    points = [unsafe_load(x, (i - 1) * n + j) for j in 1:n, i in 1:m]
+    outputs, ok = fill(NaN, 2, m), fill(false, m)
     if context.failure === nothing
         try
             returned_outputs, returned_ok = context.evaluate(points)
-            size(returned_outputs) == (2, k) && length(returned_ok) == k ||
-                error("the evaluator returned outputs of size $(size(returned_outputs)) and $(length(returned_ok)) flags for $k points")
+            size(returned_outputs) == (2, m) && length(returned_ok) == m ||
+                error("the evaluator returned outputs of size $(size(returned_outputs)) and $(length(returned_ok)) flags for $m points")
             # Converted here, inside the guard, so that a value of another type never fails below, in NOMAD's C frames.
             outputs, ok = convert(Matrix{Float64}, returned_outputs), convert(Vector{Bool}, returned_ok)
         catch exception
             context.failure = (exception, catch_backtrace())
-            outputs, ok = fill(NaN, 2, k), fill(false, k)
+            outputs, ok = fill(NaN, 2, m), fill(false, m)
         end
     end
     for i in 1:k
-        # A failed point passes NaN, which NOMAD cannot parse as an output; the record keeps the evaluator's values.
-        unsafe_store!(out, ok[i] ? outputs[1, i] : NaN, 2 * (i - 1) + 1)
-        unsafe_store!(out, ok[i] ? transferred_constraint(outputs[2, i]) : NaN, 2 * (i - 1) + 2)
-        unsafe_store!(eval_ok, ok[i], i)
+        # A failed or refused point passes NaN, which NOMAD cannot parse as an output; the record keeps the evaluator's values.
+        evaluated = i <= m && ok[i]
+        unsafe_store!(out, evaluated ? outputs[1, i] : NaN, 2 * (i - 1) + 1)
+        unsafe_store!(out, evaluated ? transferred_constraint(outputs[2, i]) : NaN, 2 * (i - 1) + 2)
+        unsafe_store!(eval_ok, evaluated, i)
         unsafe_store!(count_eval, true, i)
-        push!(context.record, NomadEvaluation(points[:, i], outputs[:, i], ok[i], context.blocks))
+        i <= m && push!(context.record, NomadEvaluation(points[:, i], outputs[:, i], ok[i], context.blocks))
     end
     return nothing
 end
@@ -283,13 +317,21 @@ runAttributes:41), feasible if h < H_MIN + 1e-13 (GH src/Eval/Eval.cpp L143; ART
 Util/defines.hpp:113). Outputs reach NOMAD rounded to six decimals (`std::to_string`, CPP
 L586), so the chosen point's outputs are read from the evaluation record, and a positive
 constraint below 1e-6 is handed over as 1e-6 (`transferred_constraint`) so that NOMAD
-never reads a violation as feasible; objectives within 1e-6 of each other tie. If no
+never reads a violation as feasible; objectives within 1e-6 of each other tie. The budget
+is a hard cap (`evaluate_block!`): the evaluator sees at most `max_evaluations` points,
+exactly that many when the budget ends the search, and the points of a block beyond it
+are refused and counted in `refused`. NOMAD's path up to the budget is the one it takes
+without the cap, since MAX_BB_EVAL only stops it (EvaluatorControl.cpp:1673, 2418; its
+other use, the MAX_EVAL default, is for granular variables only,
+EvaluatorControlGlobalParameters.cpp:139-165). NOMAD may evaluate the chosen point more
+than once; its outputs are those of its first successful record entry. If no
 evaluation succeeded, `x` and the outputs are empty. NOMAD's cache and random-number
 generator are process-wide (ART RNG.hpp:218-223, CacheBase.hpp:113) and reset after each
 solve (GH MainStep.cpp L1063-1091), so one search must not overlap another. Sources: CPP =
 GH interfaces/CInterface/NomadStdCInterface.cpp and GH = github.com/bbopt/nomad at tag
 v.4.5.1; ART = the installed `NOMAD_jll` 4.5.1+0 artifact's include/. An
-exception from `evaluate` is rethrown after the solve; an error for a NOMAD status of
+exception from `evaluate`, or the cap's failure for a block past the budget, is rethrown
+after the solve; an error for a NOMAD status of
 -7 or -8 (wrong parameters, evaluation error). `ArgumentError`, before NOMAD is called,
 naming the values for inconsistent dimensions, a lower bound not below the upper one,
 or `x0` outside the box. Closed-loop plan Sec. 2.3, step 1b.
@@ -309,7 +351,7 @@ function nomad_search(
     all(lower .<= x0 .<= upper) || throw(
         ArgumentError("x0 = $x0 lies outside " * join(("[$(lower[j]), $(upper[j])]" for j in 1:n), " x ")),
     )
-    context = NomadContext(evaluate, NomadEvaluation[], 0, nothing)
+    context = NomadContext(evaluate, settings.max_evaluations)
     single = @cfunction(nomad_single, Bool, (Cint, Ptr{Cdouble}, Cint, Ptr{Cdouble}, Ptr{Bool}, Ptr{Cvoid}))
     block = @cfunction(
         nomad_block, Cvoid, (Cint, Cint, Ptr{Cdouble}, Cint, Ptr{Cdouble}, Ptr{Bool}, Ptr{Bool}, Ptr{Cvoid})
@@ -348,8 +390,8 @@ function nomad_search(
         throw(exception)
     end
     status in (-7, -8) && error("NOMAD returned status $status (header NomadStdCInterface.h:81-93)")
-    isempty(chosen) && return NomadOutcome(status, Float64[], Float64[], false, context.record)
+    isempty(chosen) && return NomadOutcome(status, Float64[], Float64[], false, context.record, context.refused)
     k = findfirst(e -> e.ok && e.x == chosen, context.record)
     k === nothing && error("NOMAD's solution $chosen is not among the successful evaluations")
-    return NomadOutcome(status, chosen, context.record[k].outputs, feasible, context.record)
+    return NomadOutcome(status, chosen, context.record[k].outputs, feasible, context.record, context.refused)
 end
