@@ -1,0 +1,43 @@
+# Smoke config of experiments/gp_fit.jl. Test GF1 (test/gp_models.jl) replaces batch,
+# run_list, runs_root and split with fixture paths under mktempdir().
+seed = 20261221
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+batch = "fixture/batch.toml"
+run_list = "fixture/run_list.toml"
+runs_root = "fixture/runs"
+split = "fixture/split.toml"
+physics = ""
+state_source = "full_state"
+
+[model]
+kind = "M1"
+output = "Pu"
+inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed"]
+inducing = 4
+samples_per_cycle = 1
+optimise_inducing = false
+fit_runs = "fitting"
+score_runs = "validation"
+
+[fit]
+g_abstol = 1.0e-6
+iterations = 50
+jitter = 1.0e-8           # relative to the kernel variance (D025)
+rho_threshold = 0.1       # plan question 13
+flat_tolerance = 1.0e-8   # plan question 13
+flat_share = 0.01         # plan question 13
+restarts = 2              # L-BFGS starts (D029)
+start_spread = 2.0        # uniform offsets of the other starts, unconstrained scale (D029)
+coverage_levels = [0.5, 0.9, 0.95]
+
+[initial]                 # standardised units
+variance = 1.0
+weight = 1.0
+noise_variance = 0.1
+rho = 1.0
+beta_2 = 0.0

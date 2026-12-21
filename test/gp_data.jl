@@ -331,3 +331,22 @@ end
         @test (b["class"], b["plant"], b["policy"], b["cycles"], b["samples"]) == ("test", "mild1", "space_filling", "3", "14")
     end
 end
+
+@testset "GD14: each sample carries the previous cycle's Pu and decision [PSE GP plan question 14]" begin
+    mktempdir() do parent
+        list = write_gp_run_list(
+            joinpath(parent, "run_list.toml"), [gp_run_entry("mpc_train_fx_training_r1", "training", "nominal", "feedback")],
+        )
+        entries = read_run_list(list)
+        dir = write_gp_run(parent, "run", "mpc_train_fx_training_r1-r1", gp_standard_points(4, 1))
+        for s in gp_samples(gp_run_info(dir, entries))
+            k = s.cycle - 1
+            @test (s.Pu_previous, s.t_ads_previous_s, s.P_I_previous_Pa) == (0.8 + 0.01 * k, 60.0 + k, 50_000.0 + 100 * k)
+        end
+        # The first cycle after the warm-up takes the last warm-up cycle as its previous one;
+        # with cycle 1 missing from cycles.csv, cycle 2's previous cycle is absent.
+        gap = write_gp_run(parent, "gap", "mpc_train_fx_training_r1-r1", gp_standard_points(4, 1); cycles = [2, 3, 4])
+        m = gd_message(() -> gp_samples(gp_run_info(gap, entries)))
+        @test occursin("gap", m) && occursin("cycle 1", m)
+    end
+end

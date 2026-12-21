@@ -9,7 +9,10 @@ the specs in `docs/specs/`; departures from a cited method are logged in
 module CO2CaptureAdsorptionModels
 
 using Dates: Dates, DateTime, UTC, now
-using LinearAlgebra: BLAS
+using ForwardDiff: ForwardDiff
+using LinearAlgebra: BLAS, I, PosDefException, Symmetric, cholesky, diag, dot, eigen, tr
+import Optim
+using SpecialFunctions: erf, erfinv
 import Mocca
 using NOMAD_jll: NOMAD_jll
 using SHA: sha256
@@ -50,6 +53,10 @@ include("plant/nomad.jl")
 include("plant/controller.jl")
 include("plant/state_io.jl")
 include("gp/data.jl")
+include("gp/sparse.jl")
+include("gp/models.jl")
+include("gp/metrics.jl")
+include("gp/inputs.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -118,5 +125,10 @@ export iteration_error, iteration_error_small, one_third_check
 # PSE Gaussian processes: the data layer (docs/plans/pse-gaussian-processes.md, Sec. 11.1).
 export GPRunEntry, GPRunInfo, GPSample, read_run_list, gp_run_info, gp_samples, thin_samples, sample_keys_csv
 export validation_split, in_band, decision_states, run_orders, learning_curve_cycles
+# PSE Gaussian processes: the sparse GP, the four models, metrics, selection and evaluators (Sec. 11.2).
+export SEKernel, NARGPKernel, kernel_value, kernel_matrix, exact_log_marginal, exact_predict, collapsed_bound
+export sparse_predict, collapsed_bound_gradient, gp_objective_gradient, GPFit, GPParameters, fit_gp, predict_gp, gp_objective, gp_unpack, gp_parameter_count
+export rho_determination, normal_cdf, normal_quantile, margin, coverage, nlpd, empirical_quantile, run_bootstrap
+export gp_input_matrix, gp_output, read_physics, physics_vector, forward_selection, choose_inducing_count, gp_evaluator
 
 end

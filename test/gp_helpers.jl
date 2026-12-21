@@ -192,6 +192,7 @@ function gp_sample(
     return GPSample(
         String(run_id), Int(cycle), Int(point), String(label), 10.0 * point - 20.0, Float64(y_feed), 0.1 + point / 1000,
         1.0 + cycle, 50.0 + cycle, 300.0 + cycle, 298.0 + cycle, 60.0 + cycle, 50_000.0 + 100 * cycle,
-        0.8 + 0.01 * cycle, 0.7 + 0.01 * cycle, 0.001 * cycle,
+        0.8 + 0.01 * cycle, 0.7 + 0.01 * cycle, 0.001 * cycle, 0.8 + 0.01 * (cycle - 1), 60.0 + cycle - 1,
+        50_000.0 + 100 * (cycle - 1),
     )
 end

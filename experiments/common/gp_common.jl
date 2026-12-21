@@ -1,0 +1,193 @@
+# Shared parts of the PSE Gaussian-process experiments (experiments/gp_fit.jl,
+# experiments/gp_selection.jl; docs/plans/pse-gaussian-processes.md, Secs. 3-7): the
+# config tables, the runs of the launch with their split, the thinned fitting samples and
+# inducing inputs, and the validation scores. Paths in a config are relative to the
+# repository root or absolute.
+using CO2CaptureAdsorptionModels
+using StableRNGs: StableRNG
+using TOML: TOML
+
+Base.include(@__MODULE__, joinpath(@__DIR__, "execution.jl"))
+
+const GP_TOP = ("seed", "execution", "inputs", "model", "fit", "initial")
+const GP_INPUTS_TABLE = ("batch", "run_list", "runs_root", "split", "physics", "state_source")
+const GP_MODEL = ("kind", "output", "inputs", "inducing", "samples_per_cycle", "optimise_inducing", "fit_runs", "score_runs")
+const GP_FIT = ("g_abstol", "iterations", "jitter", "rho_threshold", "flat_tolerance", "flat_share", "restarts", "start_spread", "coverage_levels")
+const GP_INITIAL = ("variance", "weight", "noise_variance", "rho", "beta_2")
+
+"""
+    gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}) -> AbstractDict
+
+The table `name` of a config, refusing a missing table, a missing entry or an unknown one.
+"""
+function gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}})
+    haskey(config, name) || throw(ArgumentError("config: no [$name] table"))
+    table = config[name]
+    unknown = setdiff(keys(table), entries)
+    isempty(unknown) || throw(ArgumentError("config [$name]: unknown entries $(sort!(collect(unknown)))"))
+    absent = setdiff(entries, keys(table))
+    isempty(absent) || throw(ArgumentError("config [$name]: missing entries $(sort!(collect(absent)))"))
+    return table
+end
+
+"""
+    gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractString}} = ()) -> NamedTuple
+
+The checked config of a fit: `inputs`, `model`, `fit` (with the initial values as
+`initial`), `execution`. Refuses unknown top-level entries other than `extra`, an
+unknown model kind or output, `optimise_inducing = true` (plan question 11: the joint
+optimisation is not implemented), `samples_per_cycle` below 1, `fit_runs` other than
+fitting or training and `score_runs` other than validation or test, and a physics table
+missing for M2-M4.
+"""
+function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractString}} = ())
+    unknown = setdiff(keys(config), (GP_TOP..., extra...))
+    isempty(unknown) || throw(ArgumentError("config: unknown entries $(sort!(collect(unknown)))"))
+    CO2CaptureAdsorptionModels.config_seed(config)
+    inputs = gp_table(config, "inputs", GP_INPUTS_TABLE)
+    model = gp_table(config, "model", GP_MODEL)
+    fit = gp_table(config, "fit", GP_FIT)
+    initial = gp_table(config, "initial", GP_INITIAL)
+    kind = Symbol(model["kind"])
+    kind in CO2CaptureAdsorptionModels.GP_KINDS || throw(ArgumentError("config [model]: kind $(model["kind"]) unknown"))
+    model["output"] in CO2CaptureAdsorptionModels.GP_OUTPUTS || throw(ArgumentError("config [model]: output $(model["output"]) unknown"))
+    model["optimise_inducing"] === false ||
+        throw(ArgumentError("config [model]: optimise_inducing = true is not implemented (plan question 11)"))
+    model["samples_per_cycle"] >= 1 || throw(ArgumentError("config [model]: samples_per_cycle must be at least 1"))
+    model["fit_runs"] in ("fitting", "training") || throw(ArgumentError("config [model]: fit_runs is fitting or training"))
+    model["score_runs"] in ("validation", "test") || throw(ArgumentError("config [model]: score_runs is validation or test"))
+    kind == :M1 || !isempty(inputs["physics"]) || throw(ArgumentError("config [inputs]: model $kind needs a physics table"))
+    settings = (;
+        initial = Dict{String, Float64}(k => Float64(v) for (k, v) in initial), g_abstol = Float64(fit["g_abstol"]),
+        iterations = Int(fit["iterations"]), jitter = Float64(fit["jitter"]), rho_threshold = Float64(fit["rho_threshold"]),
+        flat_tolerance = Float64(fit["flat_tolerance"]), flat_share = Float64(fit["flat_share"]),
+        restarts = Int(fit["restarts"]), start_spread = Float64(fit["start_spread"]),
+    )
+    return (; inputs, model, kind, fit = settings, coverage_levels = Float64.(fit["coverage_levels"]), execution = execution_settings(config))
+end
+
+"""
+    gp_path(path::AbstractString, repository::AbstractString) -> String
+
+`path` if absolute, otherwise relative to `repository`.
+"""
+gp_path(path::AbstractString, repository::AbstractString) = isabspath(path) ? String(path) : joinpath(repository, path)
+
+"""
+    gp_launch_runs(inputs::AbstractDict, repository::AbstractString) -> NamedTuple
+
+The runs named by the batch file, matched to the run list (`gp_run_info`), and the split
+file's stems: `infos`, `fitting`, `validation`, `test` (sets of stems). Throws if a run's
+stem is in no split set.
+"""
+function gp_launch_runs(inputs::AbstractDict, repository::AbstractString)
+    entries = read_run_list(gp_path(inputs["run_list"], repository))
+    batch = TOML.parsefile(gp_path(inputs["batch"], repository))
+    root = gp_path(inputs["runs_root"], repository)
+    infos = [gp_run_info(joinpath(root, basename(m["run_directory"])), entries) for m in batch["members"]]
+    split = TOML.parsefile(gp_path(inputs["split"], repository))
+    sets = (; fitting = Set(split["fitting"]), validation = Set(split["validation"]), test = Set(split["test"]))
+    for i in infos
+        any(s -> i.stem in s, sets) || throw(ArgumentError("run $(i.run_id): stem $(i.stem) is in no set of the split"))
+    end
+    return (; infos, sets...)
+end
+
+"""
+    gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet) -> Vector
+
+The samples (`gp_samples`) of the runs whose stems are in `stems`, runs in the order of
+`infos`.
+"""
+gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet) =
+    reduce(vcat, (gp_samples(i) for i in infos if i.stem in stems); init = GPSample{Float64}[])
+
+"""
+    gp_physics(samples::AbstractVector{<:GPSample}, table::Union{Nothing, AbstractDict}, kind::Symbol, output::AbstractString) -> Union{Nothing, Vector{Float64}}
+
+The physics prediction of `output` for each sample, `nothing` for M1.
+"""
+function gp_physics(samples::AbstractVector{<:GPSample}, table::Union{Nothing, AbstractDict}, kind::Symbol, output::AbstractString)
+    kind == :M1 && return nothing
+    return physics_vector(samples, table, output)
+end
+
+"""
+    gp_score(fit::GPFit, samples::AbstractVector{<:GPSample}, physics::Union{Nothing, Vector{Float64}}, output::AbstractString, levels::AbstractVector{<:Real}) -> NamedTuple
+
+Per run of `samples`: NLPD and coverage at each of `levels` (plan Sec. 6) of the fitted
+model's predictions of `output`. Returns `rows` (run_id, n, nlpd, coverage...) and
+`mean_nlpd`, the mean over runs of the per-run NLPD.
+"""
+function gp_score(
+        fit::GPFit, samples::AbstractVector{<:GPSample}, physics::Union{Nothing, Vector{Float64}}, output::AbstractString,
+        levels::AbstractVector{<:Real},
+    )
+    X = gp_input_matrix(samples, fit.inputs)
+    y = gp_output(samples, output)
+    p = predict_gp(fit, X, physics)
+    rows = Vector{Any}[]
+    for run in unique(s.run_id for s in samples)
+        idx = findall(s -> s.run_id == run, samples)
+        push!(rows, vcat(Any[run, length(idx), nlpd(y[idx], p.mean[idx], p.sd[idx])], [coverage(y[idx], p.mean[idx], p.sd[idx], c) for c in levels]))
+    end
+    return (; rows, mean_nlpd = sum(r[3] for r in rows) / length(rows))
+end
+
+"""
+    gp_fit_once(settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample}, physics_table::Union{Nothing, AbstractDict}, rng::StableRNG) -> NamedTuple
+
+Thin `fitting` to `samples_per_cycle` per cycle, draw `m` inducing rows from the thinned
+samples and the optimiser's restart points (all from `rng`, in that order) and fit the configured model with inputs
+`inputs_used`. Returns `fit`, the `thinned` samples and the `inducing` indices.
+"""
+function gp_fit_once(
+        settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample},
+        physics_table::Union{Nothing, AbstractDict}, rng::StableRNG,
+    )
+    thinned = thin_samples(fitting, settings.model["samples_per_cycle"], rng)
+    m <= length(thinned) || throw(ArgumentError("$m inducing inputs asked, $(length(thinned)) fitting samples"))
+    inducing = sort!(CO2CaptureAdsorptionModels.shuffled_indices(length(thinned), rng)[1:m])
+    output = settings.model["output"]
+    X = gp_input_matrix(thinned, inputs_used)
+    f = gp_physics(thinned, physics_table, settings.kind, output)
+    fit = fit_gp(settings.kind, inputs_used, X, f, gp_output(thinned, output), inducing, settings.fit, rng)
+    return (; fit, thinned, inducing)
+end
+
+"""
+    gp_csv(header::AbstractVector{<:AbstractString}, rows::AbstractVector) -> String
+
+CSV text with `header` and one line per row (values written with `string`).
+"""
+gp_csv(header::AbstractVector{<:AbstractString}, rows::AbstractVector) =
+    join(vcat([join(header, ",")], [join(string.(r), ",") for r in rows]), "\n") * "\n"
+
+"""
+    gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real) -> Dict{String, Any}
+
+The TOML record of a fit: model, output, inputs, standardisation, the unconstrained and
+named parameters (beta_2 in the output's units, as kennedy2001's; also standardised), the
+optimiser's outcome, the rho criterion (M3, M4), the jitter and the
+fit time in s.
+"""
+function gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real)
+    p, s = fit.parameters, fit.standardisation
+    record = Dict{String, Any}(
+        "kind" => string(fit.kind), "output" => settings.model["output"], "inputs" => fit.inputs, "jitter" => fit.jitter,
+        "params" => fit.params, "noise_variance" => p.sigma2, "rho" => p.rho, "beta_2" => (1 - p.rho) * s.y_mean + s.y_std * p.beta_2,
+        "beta_2_standardised" => p.beta_2,
+        "x_mean" => s.x_mean, "x_std" => s.x_std, "y_mean" => s.y_mean, "y_std" => s.y_std, "converged" => fit.converged,
+        "iterations" => fit.iterations, "gradient_norm" => fit.gradient_norm,
+        "start_bounds" => [isfinite(b) ? b : "-Inf" for b in fit.start_bounds], "best_start" => fit.best_start, "fit_seconds" => Float64(seconds),
+        "inducing" => length(fit.inducing), "samples" => size(fit.Z, 1),
+    )
+    if fit.rho_criterion !== nothing
+        c = fit.rho_criterion
+        record["rho_criterion"] = Dict{String, Any}(
+            "rho_in_flat" => c.rho_in_flat, "not_maximum" => c.not_maximum, "se_rho" => isnan(c.se_rho) ? "NaN" : c.se_rho,
+            "poorly_determined" => c.poorly_determined, "fixed" => c.fixed,
+        )
+    end
+    return record
+end
