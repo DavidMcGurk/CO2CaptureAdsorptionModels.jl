@@ -664,7 +664,8 @@ end
     @test gp_configs == joinpath.(
         "experiments", "configs",
         [
-            joinpath("gp", "fit_smoke.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
+            joinpath("gp", "fit_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
+            joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
             "gp_dataset_report.toml", "gp_dataset_report_smoke.toml",
         ],
     )
