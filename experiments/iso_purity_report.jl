@@ -9,7 +9,9 @@
 #
 # Outputs: map.csv (Sec. 10), cells.csv (one row per cell and target: status, the line's
 # point, its M6 magnitudes and flag, whether it was a candidate and chosen), criteria.csv
-# (criterion, target, status, value, limit, detail), pair.csv (override minus departures of
+# (criterion, target, status, value, limit, detail), diagnostics.csv and jumps.csv (the
+# diagnostics of the amendment of 2026-12-22, reported with no criterion: per node and
+# target, and per node of each M3 pair), pair.csv (override minus departures of
 # the pair's steady Pu, Re, E_T and productivity, with both run IDs and the productivity
 # basis) and inputs.toml (run IDs, the values used, and the SHA-256 of the tracked files read). Times in s, pressures in Pa, Pu, Re, y_feed and
 # the flow factor 1, E_T in J kg⁻¹, productivity in mol m⁻³ s⁻¹.
@@ -41,6 +43,11 @@ const CELLS_HEADER = [
     "recovery_step", "max_Pu_decrease", "max_Re_increase", "m6_threshold", "non_monotone", "candidate", "chosen",
 ]
 const CRITERIA_HEADER = ["criterion", "target", "status", "value", "limit", "detail"]
+const DIAGNOSTICS_HEADER = [
+    "node", "y_feed", "flow_factor", "target", "target_purity", "P_I_level", "t_ads_s", "Re", "Re_shortfall",
+    "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above", "at_frontier",
+]
+const JUMPS_HEADER = ["target", "node", "neighbour", "P_I_level", "neighbour_P_I_level", "continuity_cost"]
 const PAIR_HEADER = ["quantity", "unit", "difference", "override_run", "departures_run", "productivity_basis"]
 # Plan Sec. 2.1, "Productivity": basis M5 (a), with a basis column, until decision 8 of
 # docs/plans/haghpanah2013-reproduction.md.
@@ -560,6 +567,228 @@ function target_choices(grid::NamedTuple, target::Integer, nominal::NamedTuple, 
 end
 
 """
+    re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple) -> NamedTuple{(:Re_shortfall, :level, :t_ads)}
+
+How far the map's Re at a node lies below its best recorded feasible point: among the
+recorded evaluations passing M1 (`m1_ok`) with purity at least `target_purity` (1), on the
+node's P_I `lines` (`node_grid`) whose status for target `target` is not `stopped_M1`, the
+one of highest Re, an exact tie going to the lower P_I, then the lower t_ads. Returns
+`Re_shortfall` (1), its Re minus the map's `choice.Re` (`node_choice`), floored at 0, and
+its `level` and `t_ads` (s). Every field is `nothing` at an unreachable node, at a node
+without a point (`choice.no_point`) and where no evaluation qualifies. Reported, with no
+criterion.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+function re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple)
+    empty = (; Re_shortfall = nothing, level = nothing, t_ads = nothing)
+    (choice.no_point || choice.unreachable === true) && return empty
+    feasible = [
+        merge(e, (; level = l.level)) for l in lines if get(l.summaries[target], "status", nothing) != "stopped_M1"
+            for e in l.evaluations if e.m1_ok && e.purity >= target_purity
+    ]
+    isempty(feasible) && return empty
+    best = feasible[argmax([(e.recovery, -e.P_I, -e.t_ads) for e in feasible])]
+    return (; Re_shortfall = max(best.recovery - choice.Re, zero(best.recovery)), best.level, best.t_ads)
+end
+
+"""
+    re_increase_feasible(line::NamedTuple, t_ads::Real) -> Real
+
+The largest Re_b − Re_a (1) over the recorded evaluations passing M1 (`m1_ok`) of the
+chosen P_I `line` (`node_grid`) with `t_ads` ≤ t_a < t_b, `t_ads` (s) the chosen point's:
+an Re rise at or above the chosen t_ads, where a larger t_ads would have raised Re. 0 when
+Re does not rise there or there is no pair (`line_monotonicity` at threshold 0). Reported,
+with no criterion.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+function re_increase_feasible(line::NamedTuple, t_ads::Real)
+    above = [e for e in line.evaluations if e.m1_ok && e.t_ads >= t_ads]
+    return line_monotonicity(above, 0.0).max_Re_increase
+end
+
+"""
+    points_above(line::NamedTuple, t_ads::Real) -> Int
+
+The number of recorded evaluations passing M1 (`m1_ok`) on the chosen P_I `line`
+(`node_grid`) at a t_ads above `t_ads` (s), the chosen point's. Reported, with no
+criterion.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+points_above(line::NamedTuple, t_ads::Real) = count(e -> e.m1_ok && e.t_ads > t_ads, line.evaluations)
+
+"""
+    at_frontier(lines::AbstractVector, target::Integer, level::Integer) -> Bool
+
+Whether the chosen P_I `level` of a node is not its top level and the node's next level up
+(`lines`, `node_grid`) has status `infeasible_in_bounds` for target `target`: the chosen
+level set by the t_ads box's ceiling. Reported, with no criterion; M5 counts only points
+exactly on a box end.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+function at_frontier(lines::AbstractVector, target::Integer, level::Integer)
+    above = findfirst(l -> l.level == level + 1, lines)
+    return above !== nothing && get(lines[above].summaries[target], "status", nothing) == "infeasible_in_bounds"
+end
+
+"""
+    node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple) -> NamedTuple
+
+The diagnostics of one node for target `target` (purity target `target_purity`, 1) from its
+P_I `lines` (`node_grid`) and map entry `choice` (`node_choice`): `Re_shortfall` with
+`best_level` and `best_t_ads` (s) (`re_shortfall`); `Re_increase_feasible` on the chosen
+line (`re_increase_feasible`), `nothing` where `Re_shortfall` is; `points_above`; and
+`at_frontier`, `nothing` at an unreachable node, whose level is its highest-Pu point and
+not one set by the t_ads ceiling. Every field is `nothing` at a node without a point.
+"""
+function node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple)
+    if choice.no_point
+        return (;
+            Re_shortfall = nothing, best_level = nothing, best_t_ads = nothing, Re_increase_feasible = nothing,
+            points_above = nothing, at_frontier = nothing,
+        )
+    end
+    shortfall = re_shortfall(lines, target, target_purity, choice)
+    line = lines[findfirst(l -> l.level == choice.level, lines)]
+    return (;
+        shortfall.Re_shortfall, best_level = shortfall.level, best_t_ads = shortfall.t_ads,
+        Re_increase_feasible = shortfall.Re_shortfall === nothing ? nothing : re_increase_feasible(line, choice.t_ads),
+        points_above = points_above(line, choice.t_ads),
+        at_frontier = choice.unreachable ? nothing : at_frontier(lines, target, choice.level),
+    )
+end
+
+"""
+    continuity_cost(lines::AbstractVector, target::Integer, Re::Real, neighbour_level::Integer) -> Union{Nothing, Real}
+
+The Re (1) a node of an M3 pair would give up to come within one P_I level of its
+neighbour: the node's map `Re` minus the best Re among its candidates (`line_candidate` of
+its P_I `lines` for target `target`) whose level is within one of `neighbour_level`, the
+neighbour's chosen level; `nothing` when it has no such candidate. Reported, with no
+criterion.
+
+Ref: [mpc-official-runs plan, Sec. 3.7 M3, amendment 2026-12-22]
+"""
+function continuity_cost(lines::AbstractVector, target::Integer, Re::Real, neighbour_level::Integer)
+    near = [c for c in (line_candidate(l, target) for l in lines) if c !== nothing && abs(c.level - neighbour_level) <= 1]
+    isempty(near) && return nothing
+    return Re - maximum(c.Re for c in near)
+end
+
+"""
+    jump_rows(grid::NamedTuple, choices::AbstractDict) -> Vector{Vector{Any}}
+
+The rows of jumps.csv: per target (none for a pending one) and M3 flagged pair
+(`jump_flags`), one row for each of its two nodes: target, node, neighbour, the node's and
+the neighbour's chosen P_I levels and the node's `continuity_cost` (1), empty where it has
+none. `choices`: target index => `target_choices`.
+
+Ref: [mpc-official-runs plan, Sec. 3.7 M3, amendment 2026-12-22]
+"""
+function jump_rows(grid::NamedTuple, choices::AbstractDict)
+    rows = Vector{Any}[]
+    for target in 1:2
+        (target == 2 && grid.pending) && continue
+        nodes = choices[target].nodes
+        for (a, b) in choices[target].jumps.pairs, (k, neighbour) in ((a, b), (b, a))
+            level, neighbour_level = nodes[k].level, nodes[neighbour].level
+            cost = continuity_cost(grid.lines[k], target, nodes[k].Re, neighbour_level)
+            push!(rows, Any["t$target", node_label(k...), node_label(neighbour...), level, neighbour_level, cost])
+        end
+    end
+    return rows
+end
+
+"""
+    diagnostic_rows(grid::NamedTuple, choices::AbstractDict) -> Vector{Vector{Any}}
+
+The rows of diagnostics.csv in (y_feed, flow_factor) order, per node the targets in
+order: node, y_feed, flow_factor, target, its purity target (1), the map's chosen P_I
+level, t_ads (s) and Re, then `node_diagnostics`: Re_shortfall (1) with the best point's
+P_I level and t_ads (s), Re_increase_feasible (1), points_above and at_frontier; empty
+where a field does not apply. A pending target has its purity target "pending" and
+nothing else. `choices`: target index => `target_choices`.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+function diagnostic_rows(grid::NamedTuple, choices::AbstractDict)
+    rows = Vector{Any}[]
+    for i in eachindex(grid.y_axis), j in eachindex(grid.f_axis), target in 1:2
+        head = Any[node_label(i, j), grid.y_axis[i], grid.f_axis[j], "t$target"]
+        if target == 2 && grid.pending
+            push!(rows, [head; Any["pending"]; fill(nothing, length(DIAGNOSTICS_HEADER) - length(head) - 1)])
+            continue
+        end
+        c = choices[target].nodes[(i, j)]
+        d = node_diagnostics(grid.lines[(i, j)], target, grid.targets[target], c)
+        push!(
+            rows, [
+                head;
+                Any[
+                    grid.targets[target], c.level, c.t_ads, c.Re, d.Re_shortfall, d.best_level, d.best_t_ads,
+                    d.Re_increase_feasible, d.points_above, d.at_frontier,
+                ]
+            ],
+        )
+    end
+    return rows
+end
+
+"""
+    diagnostic_criteria_rows(grid::NamedTuple, choices::AbstractDict) -> Vector{Vector{Any}}
+
+The rows criteria.csv adds after M1-M6, per target, both with status "reported" and no
+limit (`node_diagnostics`): `at_frontier`, value the number of nodes at the frontier, the
+detail naming them; `Re_shortfall`, value the largest Re_shortfall (1, empty where no node
+has one), the detail naming the nodes that reach it with their best point's P_I level and
+t_ads (s) when it is above 0. A pending target's rows are "not evaluated".
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+"""
+function diagnostic_criteria_rows(grid::NamedTuple, choices::AbstractDict)
+    rows = Vector{Any}[]
+    keys_ = [(i, j) for i in eachindex(grid.y_axis) for j in eachindex(grid.f_axis)]
+    names = (ks::AbstractVector) -> isempty(ks) ? "none" : join([node_label(k...) for k in ks], " ")
+    for target in 1:2
+        t = "t$target"
+        if target == 2 && grid.pending
+            for m in ("at_frontier", "Re_shortfall")
+                push!(rows, Any[m, t, "not evaluated", nothing, nothing, "the second target was pending"])
+            end
+            continue
+        end
+        nodes = choices[target].nodes
+        d = Dict(k => node_diagnostics(grid.lines[k], target, grid.targets[target], nodes[k]) for k in keys_)
+        frontier = [k for k in keys_ if d[k].at_frontier === true]
+        push!(
+            rows, Any[
+                "at_frontier", t, "reported", length(frontier), nothing,
+                "chosen P_I level below a level infeasible_in_bounds (set by the t_ads box ceiling) at: $(names(frontier))",
+            ],
+        )
+        with_shortfall = [k for k in keys_ if d[k].Re_shortfall !== nothing]
+        largest = isempty(with_shortfall) ? nothing : maximum(d[k].Re_shortfall for k in with_shortfall)
+        detail = if largest === nothing
+            "no node with a reachable point"
+        elseif largest > 0
+            "largest at: " * join(
+                [
+                    "$(node_label(k...)) (best recorded feasible point at P_I level $(d[k].best_level) t_ads $(d[k].best_t_ads) s)"
+                        for k in with_shortfall if d[k].Re_shortfall == largest
+                ], " ",
+            )
+        else
+            "no node has a recorded feasible point above its map Re"
+        end
+        push!(rows, Any["Re_shortfall", t, "reported", largest, nothing, detail])
+    end
+    return rows
+end
+
+"""
     map_rows(grid::NamedTuple, choices::AbstractDict) -> Vector{Vector{Any}}
 
 The rows of map.csv (plan Sec. 10) in (y_feed, flow_factor) order: node, y_feed,
@@ -666,9 +895,10 @@ evaluated" when its inputs are absent, never "pass"):
 - M5: "reported"; value the share of the nodes with a point that are on a box bound.
 - M6: value the nodes whose chosen line is flagged; detail those and the count of
   flagged lines.
-A pending target's rows are all "not evaluated".
+A pending target's rows are all "not evaluated". After the M1-M6 rows of both targets,
+the diagnostics' rows (`diagnostic_criteria_rows`).
 
-Ref: [mpc-official-runs plan, Sec. 3.7 criteria M1-M6, amendment 2026-12-19]
+Ref: [mpc-official-runs plan, Sec. 3.7 criteria M1-M6, amendment 2026-12-19; amendment 2026-12-22]
 """
 function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTuple)
     rows = Vector{Any}[]
@@ -741,7 +971,7 @@ function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTu
             ],
         )
     end
-    return rows
+    return append!(rows, diagnostic_criteria_rows(grid, choices))
 end
 
 """
@@ -857,6 +1087,8 @@ function main(
     pair = pair_rows(members.override, members.departures)
     cells_text = csv_text(CELLS_HEADER, cell_rows(grid, choices))
     criteria_text = csv_text(CRITERIA_HEADER, criteria_rows(grid, choices, nominal))
+    diagnostics_text = csv_text(DIAGNOSTICS_HEADER, diagnostic_rows(grid, choices))
+    jumps_text = csv_text(JUMPS_HEADER, jump_rows(grid, choices))
     pair_text = csv_text(PAIR_HEADER, pair)
     entries = Dict{String, Any}(
         "c2a_check" => members.batch.id, "c2a_batch" => get(members.batch.record, "batch", ""),
@@ -876,6 +1108,8 @@ function main(
     write_output(run, "map.csv", map_csv_text(basename(run.directory), members.batch, map_rows(grid, choices)))
     write_output(run, "cells.csv", cells_text)
     write_output(run, "criteria.csv", criteria_text)
+    write_output(run, "diagnostics.csv", diagnostics_text)
+    write_output(run, "jumps.csv", jumps_text)
     write_output(run, "pair.csv", pair_text)
     write_output(run, "inputs.toml", inputs)
     finish_run(run)
