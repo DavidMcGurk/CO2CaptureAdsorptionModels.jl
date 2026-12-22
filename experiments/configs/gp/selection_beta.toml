@@ -1,0 +1,51 @@
+# Forward selection of the inputs and of m for the M1 GP of output beta (docs/plans/pse-gaussian-processes.md,
+# questions 12 to 14). Paths are relative to the repository root.
+seed = 20261221
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+split = "experiments/configs/gp/split.toml"
+physics = ""
+state_source = "full_state"
+
+[model]
+kind = "M1"
+output = "beta"
+inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "v_feed_m_s"]
+inducing = 250
+samples_per_cycle = 1
+optimise_inducing = false
+fit_runs = "fitting"
+score_runs = "validation"
+
+[fit]
+g_abstol = 1.0e-6
+iterations = 500
+jitter = 1.0e-8           # relative to the kernel variance (D025)
+rho_threshold = 0.1       # plan question 13
+flat_tolerance = 1.0e-8   # plan question 13
+flat_share = 0.01         # plan question 13
+restarts = 3              # L-BFGS starts (D029); 3 chosen by the user, 2026-12-22
+start_spread = 2.0        # uniform offsets of the other starts, unconstrained scale (D029)
+coverage_levels = [0.5, 0.9, 0.95]
+
+[initial]                 # standardised units
+variance = 1.0
+weight = 1.0
+noise_variance = 0.1
+rho = 1.0
+beta_2 = 0.0
+
+[selection]
+base = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "v_feed_m_s"]
+candidates = [["N_bed_CO2_mol"], ["T_mean_K"], ["T_w_mean_K"], ["Pu_previous"], ["t_ads_previous_s", "P_I_previous_Pa"]]
+threshold = 0.01            # nats per sample (plan question 14)
+selection_inducing = 250
+inducing_counts = [250, 500, 1000]  # the plan's set
+inducing_tolerance = 0.01   # nats per sample (plan question 14)
