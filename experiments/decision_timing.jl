@@ -66,13 +66,6 @@ function decision_timing_settings(config::AbstractDict, repository::AbstractStri
     path = joinpath(repository, design)
     isfile(path) || throw(ArgumentError("[decision_timing] design = $(repr(design)) is not a file of the repository"))
     t_solve_launch = Float64(TOML.parsefile(path)["timing"]["t_solve"])
-    search = closed.controller.nomad
-    search.max_evaluations % search.block_size == 0 || throw(
-        ArgumentError(
-            "[controller.search] max_evaluations = $(search.max_evaluations) must be a multiple of block_size = " *
-                "$(search.block_size), so that every timed decision evaluates the whole budget",
-        ),
-    )
     return (; closed..., discarded, repeats, design, t_solve_launch)
 end
 
@@ -174,8 +167,8 @@ function main(config_path::AbstractString)
             )
             length(search.rows) == n.max_evaluations || throw(
                 ArgumentError(
-                    "decision $repeat evaluated $(length(search.rows)) candidates, not the budget $(n.max_evaluations): " *
-                        "the search must be forced to its whole budget",
+                    "decision $repeat evaluated $(length(search.rows)) candidates, not the budget $(n.max_evaluations) " *
+                        "(NOMAD status $(search.status)): the search must be forced to its whole budget",
                 ),
             )
         end

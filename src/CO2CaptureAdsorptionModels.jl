@@ -41,6 +41,7 @@ include("plant/model.jl")
 # SegmentRecord only inside function bodies.
 include("plant/ledger.jl")
 include("plant/inventory.jl")
+include("plant/mapping.jl")
 include("plant/timing.jl")
 include("plant/measurement.jl")
 include("plant/feed.jl")
@@ -97,13 +98,14 @@ export step_duration, step_grid, segment_steps, segment_stage
 export CycleNumerics, CycleModel, cycle_model, advance, advance_to, IncompleteSegment
 export SegmentRecord, Ledger, ledger_moles, segment_ledger, combine, cycle_outcome
 export bed_inventory, mean_temperatures, balance_residual, balance_bound
+export restriction_weights, bed_energy, wall_energy, restrict_state, pressure_gap
 export DecisionTiming, single_decision_timing, no_decision_timing, check_timing, earliest_stop, next_decision_time
 export check_closed_loop_timing, check_causal
 export PredictedCycle, CyclePrediction, predict_cycle
 export NomadSettings, NomadEvaluation, NomadOutcome, nomad_search
 export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, search_decision, CandidateRefused
 export predicted_outcome, ClosedLoopPolicy, initial_closed_loop_state, end_cycle, decision_seed
-export Estimator, NoCorrection, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate
+export Estimator, NoCorrection, FullState, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate
 export PlanRecord, admit_plan, latest_accepted, plan_in_force, merge_boundaries, resolve_stop
 export MeasurementSet, Measurement, MeasurementSeries, signal_names, measure, measurement_series
 export FeedTrajectory, constant_feed, table_feed, feed_at, hold_times, segment_feed, FeedDesign

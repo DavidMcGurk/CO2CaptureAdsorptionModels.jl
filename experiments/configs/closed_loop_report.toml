@@ -8,7 +8,8 @@
 # results/; r7 by the launcher on the Mac at 4520429. The report refuses a name that is not
 # a directory of the results root. The array check records failed = true because it also
 # counts the abandoned 65a3662 attempt's directories, which carry the same batch name; the
-# report shows that failure as it stands. Phase B adds r1, r3, r4 and r8-r10.
+# report shows that failure as it stands. Phase B has its own report,
+# experiments/configs/closed_loop_report_phase_b.toml.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report simulates nothing.

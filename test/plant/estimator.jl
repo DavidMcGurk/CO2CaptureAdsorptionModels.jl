@@ -1,6 +1,6 @@
-# Tests CL5, CL7-CL9 and CL26 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W25): the
-# NoCorrection estimator, its inputs at decision points and cycle ends, against the
-# driver's own runs. On models of the shared fixture's type (N = 10 plant, N = 5
+# Tests CL4, CL5, CL7-CL9 and CL26 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W25;
+# PR B for CL4): the NoCorrection and FullState estimators, their inputs at decision
+# points and cycle ends, against the driver's own runs. On models of the shared fixture's type (N = 10 plant, N = 5
 # controller in CL8). Every time, decision and feed value below is a test input, not a
 # design value. Nothing is written.
 using CO2CaptureAdsorptionModels
@@ -244,4 +244,45 @@ end
     end
     @test occursin("the input's first piece starts at step ads, 2.0 s; the estimator is at step press, 0.0 s", message)
     @test isempty(rows)
+end
+
+@testset "CL4: FullState: the estimate is restrict_state of the input's plant state, its head the plant's ledger; an input without a state is refused; it starts from the given state [closed-loop plan Sec. 2.2; D2 MAP-6]" begin
+    (; p, state0, revision) = driver_fixtures()
+    (; max_dt, first_dt, min_dt, nonlinear_tolerance) = PLANT_NUMERICS
+    controller = cycle_model(p; ncells = 5, max_dt, first_dt, min_dt, nonlinear_tolerance, simulator = :fresh, bounds = plant_bounds(p))
+    estimator = FullState(controller)
+    start = restrict_state(controller, state0)
+    position = CyclePosition(1, :press, 0.0)
+    est = initial_estimator_state(estimator, start, position)
+    @testset "initial_estimator_state returns the given start at a cycle's start, with an empty head" begin
+        @test est.state === start && est.position == position
+        @test all(iszero, est.head.n) && all(iszero, est.head.E) && all(iszero, est.head.duration)
+        @test_throws ArgumentError initial_estimator_state(estimator, start, CyclePosition(1, :ads, 2.0))
+    end
+    @testset "at a decision point: the observation's state and ledger pass; the estimate maps the state" begin
+        observation = revision.policy_state[2]
+        @test observation.state !== nothing
+        input = estimator_input(observation, estimator)
+        @test input.state === observation.state && input.ledger === observation.ledger
+        controller_state, new_est = estimate(estimator, est, input)
+        @test new_est === controller_state
+        @test bitwise_equal(controller_state.state, restrict_state(controller, observation.state))
+        @test controller_state.state.devices === nothing
+        @test controller_state.position == observation.position
+        @test controller_state.head === observation.ledger
+    end
+    @testset "at a cycle's end: the cycle-end state and the cycle's ledger pass" begin
+        (; record, position) = revision
+        input = cycle_end_input(record, position, estimator)
+        end_point = record.points[findlast(q -> q.label === :cycle_end, record.points)]
+        @test input.state === end_point.state && input.ledger === record.ledger
+        @test input.position == position
+        controller_state, _ = estimate(estimator, est, input)
+        @test bitwise_equal(controller_state.state, restrict_state(controller, end_point.state))
+        @test controller_state.head === record.ledger
+    end
+    @testset "an input without a plant state is refused" begin
+        input = estimator_input(revision.policy_state[2], NoCorrection(controller))
+        @test_throws ArgumentError estimate(estimator, est, input)
+    end
 end

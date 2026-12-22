@@ -133,10 +133,9 @@ end
         end
     end
 
-    @testset "refusals before any run directory: another rung or estimator; a budget not a multiple of the block size" begin
+    @testset "refusals before any run directory: another rung or estimator; an unknown entry" begin
         for (name, change, expected) in (
                 ("the nominal rung", (parsed::AbstractDict) -> parsed["rung"]["kind"] = "nominal", "replanning"),
-                ("a budget of 9 with blocks of 4", (parsed::AbstractDict) -> parsed["controller"]["search"]["max_evaluations"] = 9, "multiple of block_size"),
                 ("an unknown [decision_timing] entry", (parsed::AbstractDict) -> parsed["decision_timing"]["extra"] = 1, "extra"),
             )
             @testset "$name" begin
@@ -145,5 +144,12 @@ end
                 @test isempty(readdir(root))
             end
         end
+    end
+
+    @testset "a budget of 9 with blocks of 4 accepted: under the hard cap every decision evaluates the budget for any block size [PR B, B7]" begin
+        parsed = TOML.parsefile(dt_config((parsed::AbstractDict) -> parsed["controller"]["search"]["max_evaluations"] = 9))
+        @test dt_refusal(() -> call_sandbox(shared_sandbox(DT_SCRIPT), :decision_timing_settings, parsed, pkgdir(CO2CaptureAdsorptionModels))) == ""
+        accepted = call_sandbox(shared_sandbox(DT_SCRIPT), :decision_timing_settings, parsed, pkgdir(CO2CaptureAdsorptionModels))
+        @test (accepted.controller.nomad.max_evaluations, accepted.controller.nomad.block_size) == (9, 4)
     end
 end

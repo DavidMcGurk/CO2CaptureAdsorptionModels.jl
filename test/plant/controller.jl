@@ -1,6 +1,7 @@
-# Tests CL3, CL10-CL15 and CL23 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W26): the
-# physics-only controller. CL10-CL13 and CL23 use synthetic candidate functions of
-# (t_ads, P_I) with closed-form optima and no simulation; CL3, CL14 and CL15 run the
+# Tests CL3, CL10-CL15, CL23 and CL33 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W26;
+# CL33 from PR B's test list, the hard cap): the physics-only controller. CL10-CL13 and CL23 use synthetic candidate functions of
+# (t_ads, P_I) with closed-form optima and no simulation; CL3, CL14 (with FullState in
+# PR B) and CL15 run the
 # controller inside the driver on the N = 10 fixture. Every number is a test input, not a
 # design value. Nothing is written.
 using CO2CaptureAdsorptionModels
@@ -44,14 +45,14 @@ function bowl(d::CycleDecision; t_star::Real = 80.0, P_star::Real = 45000.0, pur
 end
 
 """
-    controller_settings(; seed::Integer = 5, max_evaluations::Integer = 300, block_size::Integer = 4) -> ControllerSettings
+    controller_settings(; seed::Integer = 5, max_evaluations::Integer = 300, block_size::Integer = 4, min_mesh_size::Real = 1.0e-6) -> ControllerSettings
 
 The test settings: Pu_min 0.9, omega 0.7, nominal (63 s, 53 kPa), scales 20 s and 20 kPa,
-NOMAD's frame 0.5 and minimum mesh 1e-6 in the scaled variables.
+NOMAD's frame 0.5 and minimum mesh `min_mesh_size` (1e-6 by default) in the scaled variables.
 """
-function controller_settings(; seed::Integer = 5, max_evaluations::Integer = 300, block_size::Integer = 4)
+function controller_settings(; seed::Integer = 5, max_evaluations::Integer = 300, block_size::Integer = 4, min_mesh_size::Real = 1.0e-6)
     nomad = NomadSettings(;
-        max_evaluations, initial_frame_size = [0.5, 0.5], min_mesh_size = [1.0e-6, 1.0e-6],
+        max_evaluations, initial_frame_size = [0.5, 0.5], min_mesh_size = [min_mesh_size, min_mesh_size],
         direction_type = "ORTHO N+1 QUAD", seed, block_size,
     )
     return ControllerSettings(; Pu_min = 0.9, omega = 0.7, t_ads_nominal = 63.0, P_I_nominal = 53000.0, t_ads_scale = 20.0, P_I_scale = 20000.0, nomad)
@@ -147,9 +148,28 @@ end
     @testset "merit agrees with NOMAD's choice" begin
         result = synthetic_search(bowl)
         best = result.rows[result.merit_index]
-        chosen = only(filter(r -> r.ok && (r.t_ads, r.P_I) == (result.decision.t_ads, result.decision.P_I), result.rows))
-        @test chosen.Re_omega >= best.Re_omega - 1.0e-6
+        # Every copy of the chosen plan (NOMAD may evaluate it more than once) agrees and
+        # equals the candidate function at it (decision (a) of 2026-12-19).
+        copies = filter(r -> (r.t_ads, r.P_I) == (result.decision.t_ads, result.decision.P_I), result.rows)
+        expected = bowl(result.decision)
+        @test !isempty(copies) && all(r -> r.ok, copies)
+        @test all(r -> (r.Pu, r.Re, r.beta, r.Re_omega) == (expected.Pu, expected.Re, expected.beta, expected.Re + 0.7 * expected.beta), copies)
+        @test first(copies).Re_omega >= best.Re_omega - 1.0e-6
     end
+end
+
+@testset "CL33: under the hard cap search_decision evaluates exactly its budget, 9 with blocks of 4 on 3 workers, on CL10 (ii)'s problem [PR B, B4]" begin
+    # CL10 (ii)'s bowl with its purity cut: a test input on which a block crosses the budget
+    # (the precondition below checks it; the uncut bowl at this seed does not cross it).
+    calls = Threads.Atomic{Int}(0)
+    cut = (d::CycleDecision) -> bowl(d; purity = (d::CycleDecision) -> 0.8 + 0.002 * (d.t_ads - 60))
+    counted = (d::CycleDecision) -> (Threads.atomic_add!(calls, 1); cut(d))
+    result = synthetic_search(counted; workers = 3, settings = controller_settings(; max_evaluations = 9, block_size = 4, min_mesh_size = 1.0e-12))
+    # Precondition: the tail of a block was refused, so the cap acted.
+    @test result.refused >= 1
+    @test length(result.rows) == 9
+    @test calls[] == 9
+    @test result.merit_index in 1:9
 end
 
 @testset "CL11: failed candidates are recorded and excluded; no plan when all fail; 3 workers [closed-loop plan Sec. 2.3]" begin
@@ -223,10 +243,33 @@ end
         search = only(policy_state.searches)
         @test search.decision !== nothing
         @test (record.decision.t_ads, record.decision.P_I) == (search.decision.t_ads, search.decision.P_I)
-        chosen = only(filter(r -> r.ok && (r.t_ads, r.P_I) == (search.decision.t_ads, search.decision.P_I), search.rows))
+        copies = filter(r -> (r.t_ads, r.P_I) == (search.decision.t_ads, search.decision.P_I), search.rows)
         realised = cycle_outcome(record.ledger, p)
-        @test (chosen.Pu, chosen.Re, chosen.beta) === (realised.Pu, realised.Re, realised.beta)
-        @test chosen.Re_omega === realised.Re + 0.7 * realised.beta
+        @test !isempty(copies) && all(r -> r.ok, copies)
+        @test all(r -> (r.Pu, r.Re, r.beta) === (realised.Pu, realised.Re, realised.beta), copies)
+        @test all(r -> r.Re_omega === realised.Re + 0.7 * realised.beta, copies)
+    finally
+        close(pool)
+    end
+end
+
+@testset "CL14 (FullState): matched closed loop with FullState, the chosen candidate's prediction against the realised Pu, Re and beta reported [closed-loop plan Sec. 2.3; parent Sec. 2.1 item 9]" begin
+    (; p, feed) = driver_inputs()
+    timing = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap = 2.0^-6)
+    pool = WorkerPool(() -> plant_model(), 1)
+    try
+        settings = ControllerSettings(;
+            Pu_min = 0.9, omega = 0.7, t_ads_nominal = p.operating.t_ads, P_I_nominal = p.operating.P_I, t_ads_scale = 4.0, P_I_scale = 20000.0,
+            nomad = NomadSettings(; max_evaluations = 12, initial_frame_size = [0.5, 0.5], min_mesh_size = [1.0e-3, 1.0e-3], direction_type = "ORTHO N+1 QUAD", seed = 3, block_size = 4),
+        )
+        policy = ClosedLoopPolicy(FullState(plant_model()), pool, settings, timing, driver_inputs().model.bounds, p.operating)
+        (; record, policy_state) = closed_loop_cycle(policy, timing, constant_feed(feed))
+        search = only(policy_state.searches)
+        # Reported, no assertion on the difference (closed-loop plan Sec. 4, CL14).
+        @test search.decision !== nothing
+        chosen = first(filter(r -> r.ok && (r.t_ads, r.P_I) == (search.decision.t_ads, search.decision.P_I), search.rows))
+        realised = cycle_outcome(record.ledger, p)
+        @info "CL14 (FullState): chosen minus realised: Pu $(chosen.Pu - realised.Pu), Re $(chosen.Re - realised.Re), beta $(chosen.beta - realised.beta)"
     finally
         close(pool)
     end

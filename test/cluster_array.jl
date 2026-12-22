@@ -267,16 +267,16 @@ end
 end
 
 """
-    fabricated_run(root::AbstractString, label::AbstractString, batch::AbstractString; commit::AbstractString, dirty::Bool = false, finished::Bool = true) -> String
+    fabricated_run(root::AbstractString, label::AbstractString, batch::AbstractString; commit::AbstractString, dirty::Bool = false, finished::Bool = true, name::AbstractString = "stub_" * label) -> String
 
-A run directory `<root>/stub_<label>` with a provenance record as a member of `batch`
-would write it, recording `commit`, `dirty` and, if `finished`, an `end_time`. Return it.
+A run directory `<root>/<name>` with a provenance record as a member of `batch` would
+write it, recording `commit`, `dirty` and, if `finished`, an `end_time`. Return it.
 """
 function fabricated_run(
         root::AbstractString, label::AbstractString, batch::AbstractString;
-        commit::AbstractString, dirty::Bool = false, finished::Bool = true,
+        commit::AbstractString, dirty::Bool = false, finished::Bool = true, name::AbstractString = "stub_" * label,
     )
-    directory = mkpath(joinpath(root, "stub_" * label))
+    directory = mkpath(joinpath(root, name))
     record = Dict{String, Any}(
         "commit" => commit, "dirty" => dirty, "on_origin_main" => false, "seed" => 1,
         "start_time" => "2026-12-11T00:00:00.000Z", "run_label" => label, "batch" => batch,
@@ -286,7 +286,7 @@ function fabricated_run(
     return directory
 end
 
-@testset "TD13: array_check flags complete, unfinished, other-commit, dirty and missing members as the launcher's batch check does, and writes the resubmission list [MPC plan Sec. 2.13; experiments/launch.jl]" begin
+@testset "TD13: array_check flags unfinished, dirty and missing members as the launcher's batch check does on the run directories at its own commit, lists the others without counting them, and writes the resubmission list [MPC plan Sec. 2.13; experiments/launch.jl; PR B item B8]" begin
     sandbox = script_sandbox("array_check.jl")
     launcher = launcher_sandbox()
     repository = array_repository(mktempdir())
@@ -296,7 +296,7 @@ end
     root = mktempdir()
     fabricated_run(root, "stub_a-r1", batch; commit)
     fabricated_run(root, "stub_a-r2", batch; commit, finished = false)
-    fabricated_run(root, "stub_a-r3", batch; commit = "f"^40)
+    other = fabricated_run(root, "stub_a-r3", batch; commit = "f"^40)
     fabricated_run(root, "stub_a-r4", batch; commit, dirty = true)
     # stub_a-r5 has no run directory. A run of another batch with r5's label is not its.
     fabricated_run(root, "stub_a-r5", "array_other"; commit)
@@ -305,25 +305,41 @@ end
     record = TOML.parsefile(joinpath(directory, "batch.toml"))
     problems = get(record, "problems", String[])
 
-    # The launcher's own check on the same run directories.
+    # The expected list is built from the launcher's functions on the run directories split
+    # by commit: array_check keeps those at its own commit (B8). The launcher's batch check
+    # counts every directory, so the two checks differ on other-commit directories: the
+    # launcher flags stub_a-r3 for its commit, array_check finds no directory of it at HEAD.
     directories = call_sandbox(launcher, :member_run_directories, root, batch)
+    recorded_commit = (d::AbstractString) -> TOML.parsefile(joinpath(d, "provenance.toml"))["commit"]
+    at_head = Dict(label => filter(d -> recorded_commit(d) == commit, found) for (label, found) in directories)
     expected = String[]
     records = Dict{String, Any}()
+    launcher_problems = String[]
+    launcher_records = Dict{String, Any}()
     for k in 1:5
-        member = Dict{String, Any}("label" => "stub_a-r$k", "exitcode" => 0, "termsignal" => 0)
-        provenance, found = call_sandbox(launcher, :member_outcome!, member, directories)
+        member = Dict{String, Any}("label" => "stub_a-r$k")
+        provenance, found = Base.invokelatest(sandbox_global(launcher, :member_directory!), member, at_head; commit)
         append!(expected, found)
         provenance === nothing || (records[member["label"]] = provenance)
+        launcher_member = Dict{String, Any}("label" => "stub_a-r$k", "exitcode" => 0, "termsignal" => 0)
+        provenance, found = call_sandbox(launcher, :member_outcome!, launcher_member, directories)
+        append!(launcher_problems, found)
+        provenance === nothing || (launcher_records[launcher_member["label"]] = provenance)
     end
     append!(expected, call_sandbox(launcher, :batch_problems, commit, records))
+    append!(launcher_problems, call_sandbox(launcher, :batch_problems, commit, launcher_records))
     @test problems == expected
+    @test any(problem -> occursin("stub_a-r3", problem) && occursin("is not the batch's commit", problem), launcher_problems)
+    @test problems != launcher_problems
     @test get(record, "failed", nothing) === true
     @test get(record, "commit", nothing) == commit
     @test get(record, "batch", nothing) == batch
+    @test realpath.(get(record, "other_commit_directories", String[])) == [realpath(other)]
 
     @test length(problems) == 4
     @testset "$label: $reason" for (label, reason) in (
-            ("stub_a-r2", "end_time"), ("stub_a-r3", "commit"), ("stub_a-r4", "dirty"), ("stub_a-r5", "0 run directories"),
+            ("stub_a-r2", "end_time"), ("stub_a-r3", "0 run directories at commit $commit"), ("stub_a-r4", "dirty"),
+            ("stub_a-r5", "0 run directories at commit $commit"),
         )
         @test count(problem -> occursin(label, problem) && occursin(reason, problem), problems) == 1
     end
@@ -337,6 +353,7 @@ end
     @test realpath(members[1]["run_directory"]) == realpath(joinpath(root, "stub_stub_a-r1"))
     @test members[1]["commit"] == commit && members[1]["dirty"] === false && haskey(members[1], "end_time")
     @test !haskey(members[2], "end_time")
+    @test !haskey(members[3], "run_directory")
     @test !haskey(members[5], "run_directory")
 
     # Every member complete: the batch passes and nothing is to be resubmitted.
@@ -348,7 +365,90 @@ end
     clean_record = TOML.parsefile(joinpath(clean, "batch.toml"))
     @test get(clean_record, "failed", nothing) === false
     @test isempty(get(clean_record, "problems", ["missing"]))
+    @test isempty(get(clean_record, "other_commit_directories", ["missing"]))
     @test read(joinpath(clean, "resubmit.txt"), String) == "\n"
+end
+
+@testset "CL27: array_check matches run directories by its own commit: one label at HEAD and at another commit, a label only at another commit, a replay of phase A's two attempts [closed-loop harness, PR B item B8; LS 2026-12-20]" begin
+    sandbox = script_sandbox("array_check.jl")
+    repository = array_repository(mktempdir())
+    check(manifest::AbstractString, results::AbstractString) =
+        in_test_git(() -> Base.invokelatest(sandbox_global(sandbox, :check_array), manifest; repository, root = results), results)
+
+    @testset "(i) one label at HEAD and at another commit: the HEAD directory chosen, the other listed, no problem" begin
+        path = manifest_file(sandbox, repository, [("stub.jl", "stub_a.toml", 1)])
+        commit = test_git(repository, ["rev-parse", "HEAD"])
+        batch = call_sandbox(sandbox, :array_batch_name, path)
+        root = mktempdir()
+        head = fabricated_run(root, "stub_a-r1", batch; commit, name = "at_head")
+        other = fabricated_run(root, "stub_a-r1", batch; commit = "f"^40, name = "at_other")
+        record = TOML.parsefile(joinpath(check(path, root), "batch.toml"))
+        @test get(record, "failed", nothing) === false
+        @test get(record, "problems", ["missing"]) == String[]
+        @test get(record, "resubmit", nothing) == Int[]
+        @test realpath(only(get(record, "members", []))["run_directory"]) == realpath(head)
+        @test realpath.(get(record, "other_commit_directories", String[])) == [realpath(other)]
+    end
+
+    @testset "(ii) a label only at another commit: a problem naming the commit, resubmitted" begin
+        path = manifest_file(sandbox, repository, [("stub.jl", "stub_a.toml", 1)])
+        commit = test_git(repository, ["rev-parse", "HEAD"])
+        batch = call_sandbox(sandbox, :array_batch_name, path)
+        root = mktempdir()
+        other = fabricated_run(root, "stub_a-r1", batch; commit = "f"^40)
+        directory = check(path, root)
+        record = TOML.parsefile(joinpath(directory, "batch.toml"))
+        @test get(record, "failed", nothing) === true
+        problems = get(record, "problems", String[])
+        @test length(problems) == 1 && occursin("stub_a-r1", only(problems)) && occursin("0 run directories at commit $commit", only(problems))
+        @test get(record, "resubmit", nothing) == [1]
+        @test read(joinpath(directory, "resubmit.txt"), String) == "1\n"
+        @test realpath.(get(record, "other_commit_directories", String[])) == [realpath(other)]
+    end
+
+    @testset "(iii) phase A replay: three labels at an earlier commit A and at B = HEAD: clean" begin
+        path = manifest_file(sandbox, repository, [("stub.jl", "stub_a.toml", 3)])
+        commit_a = test_git(repository, ["rev-parse", "HEAD~1"])
+        commit_b = test_git(repository, ["rev-parse", "HEAD"])
+        batch = call_sandbox(sandbox, :array_batch_name, path)
+        root = mktempdir()
+        others = String[]
+        for k in 1:3
+            push!(others, fabricated_run(root, "stub_a-r$k", batch; commit = commit_a, name = "attempt_a_r$k"))
+            fabricated_run(root, "stub_a-r$k", batch; commit = commit_b, name = "attempt_b_r$k")
+        end
+        record = TOML.parsefile(joinpath(check(path, root), "batch.toml"))
+        @test commit_a != commit_b
+        @test get(record, "failed", nothing) === false
+        @test get(record, "problems", ["missing"]) == String[]
+        @test get(record, "resubmit", nothing) == Int[]
+        @test sort!(realpath.(get(record, "other_commit_directories", String[]))) == sort!(realpath.(others))
+    end
+end
+
+# A stub member that names its run directory after its batch and label, so that two
+# batches of the same config can share one results root (CL28).
+const BATCHED_STUB_SCRIPT = replace(STUB_SCRIPT, "\"stub_\" * label" => "\"stub_\" * ENV[\"CCAM_BATCH\"] * \"_\" * label")
+
+@testset "CL28: two launcher batches of one config at two commits in one results root are both clean and have distinct batch names [experiments/launch.jl main; src/runs.jl; regression guard for PR B item B8]" begin
+    @test BATCHED_STUB_SCRIPT != STUB_SCRIPT
+    launcher = launcher_sandbox()
+    repository = launcher_repository(mktempdir())
+    write(joinpath(repository, "stub_batched.jl"), BATCHED_STUB_SCRIPT)
+    test_git(repository, ["add", "stub_batched.jl"])
+    test_git(repository, ["commit", "-q", "-m", "batched stub"])
+    config = write_batch_config(batch_config([("stub_batched.jl", "stub_a.toml", 2)]))
+    root = mktempdir()
+    first_batch = launch(launcher, config, repository, root)
+    write(joinpath(repository, "second.txt"), "second commit\n")
+    test_git(repository, ["add", "second.txt"])
+    test_git(repository, ["commit", "-q", "-m", "second commit"])
+    second_batch = launch(launcher, config, repository, root)
+    records = [TOML.parsefile(joinpath(b, "batch.toml")) for b in (first_batch, second_batch)]
+    @test [get(r, "failed", nothing) for r in records] == [false, false]
+    @test [get(r, "problems", ["missing"]) for r in records] == [String[], String[]]
+    @test records[1]["commit"] != records[2]["commit"]
+    @test records[1]["batch"] != records[2]["batch"]
 end
 
 @testset "W14: check_array writes a retry manifest of exactly the flagged members, under the next free <stem>_retry<n>, and none when all are complete [MPC plan Sec. 2.13; resubmission option (b), 2026-12-11]" begin

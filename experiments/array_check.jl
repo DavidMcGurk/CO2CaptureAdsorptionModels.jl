@@ -1,8 +1,10 @@
 # End-of-batch check of a cluster job array (MPC plan Sec. 2.13, W14), in place of the
 # launcher's, since array tasks have no launcher around them. For an array manifest
 # (experiments/common/array_manifest.jl) and a results root it finds each member's run
-# directory by the batch name `array_<manifest stem>` and its label, checks it with the
-# launcher's own functions and writes a run directory
+# directory by the batch name `array_<manifest stem>`, its label and the check's own commit
+# (HEAD of the clone; a directory of the same batch at another commit, such as an earlier
+# attempt's, is listed but not counted), checks it with the launcher's own functions and
+# writes a run directory
 # `array_check_<manifest stem>_<stamp>_<commit>/` with `batch.toml`, `resubmit.txt` and,
 # if a member needs resubmitting, a retry manifest `<stem>_retry<n>.toml` of exactly those
 # members, to be copied beside the manifest, committed and submitted as its own array:
@@ -58,17 +60,45 @@ function retry_file_name(manifest_path::AbstractString)
 end
 
 """
+    commit_directories(directories::AbstractDict, commit::AbstractString) -> Tuple{Dict{String, Vector{String}}, Vector{String}}
+
+`directories` (run directories by label, as `member_run_directories` returns them) split
+by the `commit` their provenance records: those at `commit`, by label, and the others,
+sorted.
+"""
+function commit_directories(directories::AbstractDict, commit::AbstractString)
+    at_commit = Dict{String, Vector{String}}()
+    others = String[]
+    for (label, found) in directories
+        for directory in found
+            if get(TOML.parsefile(joinpath(directory, "provenance.toml")), "commit", nothing) == commit
+                push!(get!(at_commit, label, String[]), directory)
+            else
+                push!(others, directory)
+            end
+        end
+    end
+    return at_commit, sort!(others)
+end
+
+"""
     check_array(manifest_path::AbstractString; repository::AbstractString = package_root(), root::AbstractString = results_root()) -> String
 
 Check the members of the manifest at `manifest_path` (`read_array_manifest`) against the
 run directories in `root` and return the check's run directory, made in `root` with
 `start_run` (the manifest is its config). Each member's run directory is found as the
-launcher finds it (`member_run_directories`, `member_directory!`), and the records are
-checked with the launcher's `batch_problems` against the commit of `repository`; exit
-codes are not known here (Slurm's accounting has them).
+launcher finds it (`member_run_directories`, `member_directory!`), among the run
+directories whose provenance records the check's own commit, the HEAD of `repository`
+(`commit_directories`); the others are listed, not counted, so that an earlier attempt of
+the same batch at another commit is no problem, and a member without a directory at that
+commit is a problem naming the commit. The launcher's batch check, which runs one batch
+from one commit, counts every directory. The records are checked with the launcher's
+`batch_problems` against the same commit; exit codes are not known here (Slurm's
+accounting has them).
 
 `batch.toml` holds `commit`, `batch`, `failed`, `problems` (the directory problems in
-member order, then those of `batch_problems`, as the launcher orders them), `resubmit`
+member order, then those of `batch_problems`, as the launcher orders them),
+`other_commit_directories` (the batch's run directories at another commit, sorted), `resubmit`
 (the array indices of the members with a problem) and one `[[members]]` table per member
 with its `index`, `label`, `script`, `config`, `replicate`, its `run_directory` if it has
 exactly one, and the `commit`, `dirty`, `on_origin_main` and `end_time` that its
@@ -91,7 +121,7 @@ function check_array(
     run = start_run("array_check_" * splitext(basename(manifest_path))[1], manifest_path; root, repository)
     commit = TOML.parsefile(joinpath(run.directory, "provenance.toml"))["commit"]
 
-    directories = member_run_directories(root, batch)
+    directories, other_commit = commit_directories(member_run_directories(root, batch), commit)
     problems = String[]
     records = Dict{String, Any}()
     tables = Dict{String, Any}[]
@@ -101,7 +131,7 @@ function check_array(
             "index" => index, "label" => member.label, "script" => relpath(member.script, repository),
             "config" => relpath(member.config, repository), "replicate" => member.replicate,
         )
-        provenance, found = member_directory!(table, directories)
+        provenance, found = member_directory!(table, directories; commit)
         append!(problems, found)
         if provenance !== nothing
             records[member.label] = provenance
@@ -117,7 +147,7 @@ function check_array(
     failed = !isempty(problems)
     summary = Dict{String, Any}(
         "commit" => commit, "batch" => batch, "failed" => failed, "problems" => problems,
-        "resubmit" => resubmit, "members" => tables,
+        "other_commit_directories" => other_commit, "resubmit" => resubmit, "members" => tables,
     )
     if !isempty(resubmit)
         parsed = TOML.parsefile(manifest_path)

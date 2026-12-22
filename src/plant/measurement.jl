@@ -90,8 +90,11 @@ end
 
 The cell (1 to `N`) of a column of length `L` (m) in `N` equal cells that contains the
 position `z` (m) in [0, `L`]: cell j spans ((j - 1) L/N, j L/N], and z = 0 is in cell 1.
+The computed quotient N z / L can round above N at z = L for some L; the cell is then N,
+since z lies in [0, L] (D2 MEAS-4, question 7 (a)).
+Ref: [plant-interface derivation part 2, MEAS-4; question 7 (a)]
 """
-cell_containing(z::Real, L::Real, N::Integer) = max(1, ceil(Int, N * z / L))
+cell_containing(z::Real, L::Real, N::Integer) = min(Int(N), max(1, ceil(Int, N * z / L)))
 
 """
     centre_profile(values::AbstractVector{<:Real}, L::Real, z::Real, name::AbstractString) -> Real

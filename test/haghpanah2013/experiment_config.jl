@@ -338,6 +338,9 @@ end
     omega_configs = String[]
     omega_data = String[]
     mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
+    closed_loop_generated = Dict(
+        "configs" => String[], "decision_timing" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[],
+    )
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
@@ -348,17 +351,24 @@ end
         # closed_loop_settings, the batch by the launcher, the manifest by its reader, the run
         # list against the configs beside it.
         if occursin(joinpath("configs", "closed_loop", ""), file)
+            name = relpath(file, root)
             if haskey(config, "phases")
                 @test launcher_loaded && !isempty(withenv(() -> call_sandbox(launcher, :batch_plan, config, root), TEST_GIT_ENV...))
+                push!(closed_loop_generated["batches"], name)
             elseif haskey(config, "job") && haskey(config, "members")
                 @test !isempty(withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...).members)
+                push!(closed_loop_generated["manifests"], name)
             elseif basename(file) == "run_list.toml"
                 stems = sort!([splitext(f)[1] for f in readdir(dirname(file)) if startswith(f, "closed_loop_")])
                 @test sort!([entry["stem"] for entry in config["runs"]]) == stems
+                push!(closed_loop_generated["run_lists"], name)
             elseif startswith(basename(file), "decision_timing")
                 @test decision_timing_loaded && call_sandbox(decision_timing, :decision_timing_settings, config, root) isa NamedTuple
+                push!(closed_loop_generated["decision_timing"], name)
             else
+                # Phase B's full_state configs need closed_loop_settings to accept full_state (PR B item B2).
                 @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
+                push!(closed_loop_generated["configs"], name)
             end
             continue
         end
@@ -675,8 +685,24 @@ end
             "mpc_training_report_smoke.toml",
         ],
     )
-    # W29 of the closed-loop plan: the pilot report config and its smoke config.
-    @test closed_loop_report_configs == joinpath.("experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_smoke.toml"])
+    # W29 of the closed-loop plan: the pilot report configs of phase A and phase B (PR B item
+    # B12) and the smoke config.
+    @test closed_loop_report_configs == joinpath.(
+        "experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_phase_b.toml", "closed_loop_report_smoke.toml"],
+    )
+    # W28 of the closed-loop plan: the generated sets of phase A (pilot; with the Mac batch and
+    # W21b's config) and phase B (PR B item B10; cluster runs only, so no batch file).
+    pilot_set = joinpath("experiments", "configs", "closed_loop", "pilot")
+    phase_b_set = joinpath("experiments", "configs", "closed_loop", "phase_b")
+    @test closed_loop_generated["configs"] == [
+        joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
+        joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")])
+    ]
+    @test closed_loop_generated["decision_timing"] == [joinpath(pilot_set, "decision_timing_pilot.toml")]
+    @test closed_loop_generated["batches"] == [joinpath(pilot_set, "batch", "closed_loop_pilot.toml")]
+    @test closed_loop_generated["manifests"] ==
+        [joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml"), joinpath(pilot_set, "cluster", "closed_loop_pilot.toml")]
+    @test closed_loop_generated["run_lists"] == [joinpath(phase_b_set, "run_list.toml"), joinpath(pilot_set, "run_list.toml")]
     @test sort(pr2_report_configs) == joinpath.(
         "experiments", "configs",
         sort([name * suffix for name in ("omega_report", "iso_purity_report", "controller_model_report") for suffix in (".toml", "_smoke.toml")]),
