@@ -692,10 +692,11 @@ end
             "mpc_training_report_smoke.toml",
         ],
     )
-    # W29 of the closed-loop plan: the pilot report configs of phase A and phase B (PR B item
-    # B12) and the smoke config.
+    # W29 of the closed-loop plan: the pilot report configs of phase A, phase B (PR B item B12)
+    # and phase B's check run r12, and the smoke config.
     @test closed_loop_report_configs == joinpath.(
-        "experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_phase_b.toml", "closed_loop_report_smoke.toml"],
+        "experiments", "configs",
+        ["closed_loop_report.toml", "closed_loop_report_phase_b.toml", "closed_loop_report_phase_b_check.toml", "closed_loop_report_smoke.toml"],
     )
     # W28 of the closed-loop plan: the generated sets of phase A (pilot; with the Mac batch and
     # W21b's config), phase B (PR B item B10; cluster runs only, so no batch file) and phase B's

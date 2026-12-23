@@ -1,0 +1,54 @@
+# Report of phase B's check run r12 (docs/plans/mpc-closed-loop-harness.md, Sec. 5, "Phase
+# B's check run r12"; W29): criteria CP1-CP9 of Sec. 5 from r12's run directory (r3 with the
+# nominal plant, FullState; on the cluster, one array:
+# experiments/configs/closed_loop/phase_b_check/cluster/closed_loop_phase_b_check.toml).
+# One report per array (W29 reads one array manifest, one array check and one sacct export);
+# r3 and r11, which r12 is compared with, are in phase B's report,
+# experiments/configs/closed_loop_report_phase_b.toml.
+# Run: julia --project experiments/closed_loop_report.jl experiments/configs/closed_loop_report_phase_b_check.toml
+#
+# r12 (2026-12-23): cluster array 723714 at c805df8, task 1, copied back into results/ (file
+# hashes checked against the cluster). The sacct export is the second one of the array, in
+# the -P form the report reads. CP4 (determinism), CP7 (Mac against cluster) and CP9 (sizing,
+# two or more runs) are not evaluated: [determinism], [machines] and [sizing] are absent.
+seed = 1   # recorded in the provenance; nothing draws from it
+
+# Julia and BLAS threads (A2b W7): the report simulates nothing.
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Inputs that the run directories do not hold; each is optional, and a criterion whose
+# input is absent is "not evaluated".
+# array_manifest: r12's array manifest (repository path); CP5 reads [job] memory_bytes.
+# array_check: the run directory of experiments/array_check.jl for that manifest (CP1).
+# sacct_export: `sacct -j <array job> -P --format=JobID,State,ExitCode > <file>` (CP1).
+# backup_log: the results backup's log, ~/Library/Logs/ccam-results-backup.log (CP1).
+# timed_budget_run: W21b's kept run directory, whose t_solve phase B and r12 use
+#   (tools/closed_loop_t_solve.toml); CP8's real-time check reads its config's
+#   [controller.search] max_evaluations.
+# Paths other than array_manifest are relative to the results root or absolute.
+[inputs]
+array_manifest = "experiments/configs/closed_loop/phase_b_check/cluster/closed_loop_phase_b_check.toml"
+array_check = "array_check_closed_loop_phase_b_check_20261223T162707.418Z_c805df8"
+sacct_export = "sacct_closed_loop_phase_b_check_723714_parsable.txt"
+backup_log = "/Users/david/Library/Logs/ccam-results-backup.log"
+timed_budget_run = "decision_timing_20261219T180655.039Z_65a3662"
+
+# As phase A's report.
+[criteria]
+b_fp_mol = 1.0e-12                   # CP2: INV-6 with B_fp = 1e-12 mol
+memory_fraction = 0.75               # CP5: as P7
+cost_cycles = 250                    # CP6: the parent's run length, a stand-in
+cost_rungs = ["replanning", "single"]  # CP6: the rungs with an estimator, by [rung] kind
+cost_machine = "cluster"             # CP6: the QOS is the cluster's
+qos_walltime_s = 259200.0            # CP6: 72 h QOS limit
+qos_fraction = 0.5                   # CP6: at most half of it
+delta_Pu = 0.0015                    # CP8: question 7's band, PROVISIONAL
+
+# The one run: its ID in the plan's Sec. 5, the machine, and its run directory in the
+# results root.
+[[runs]]
+id = "r12"
+machine = "cluster"
+directory = "closed_loop_20261223T094232.042Z_c805df8"
