@@ -36,14 +36,14 @@ The UKF is the estimation baseline of the January study (setup-todo, Estimation)
 
 **Cost.** 361 propagations per update. The only figures are scratch (mpc-bench-3, not citable): about 0.4 s per update on 10 threads, 2.7 s on one core. Each decision point adds its updates since the previous one to the decision's time, which W21c measures; if the update cost does not fit, k (question 4) or the worker count are the levers.
 
-**Deviations.** Logged with W32 as D024 onwards, each a stated choice: estimation in transformed variables; the measurement vector of changing size with its availability mask; Q added in transformed variables; head from the central point; bound moves (the D006 revision, with W18).
+**Deviations.** Logged with W32 as new entries, numbered from the next free one in `docs/deviations.md`, each a stated choice: estimation in transformed variables; the measurement vector of changing size with its availability mask; Q added in transformed variables; head from the central point; bound moves (the D006 revision, with W18).
 
 ## 3. Code to write
 
 | # | Item | Functions | Depends on |
 |---|---|---|---|
 | W31 | `src/plant/ukf.jl`: generic core on vectors, propagation and measurement as callables | `UnscentedWeights`, `sigma_points`, `unscented_predict`, `unscented_update`, masked update | spec verified (Sat 26) |
-| W32 | `src/plant/estimator.jl`: `UnscentedFilter` (holds the shared pool), propagating with the shared segmentation helper of W18 (`propagate`); each sigma-point job returns its own `BoundCounts`, and the update merges them with `merge_counts` in item order after `run_jobs` (src/plant/controller.jl:159-172), skipping failed points | `UnscentedFilter`, `initial_estimator_state`, `estimate` | W18 (`propagate`, `move_into_bounds`), W31 |
+| W32 | `src/plant/estimator.jl`: `UnscentedFilter` (holds the shared pool), propagating with the shared segmentation helper of W18 (`propagate`); each sigma-point job returns its own `BoundCounts`, and the update merges them with `merge_counts` in item order after `run_jobs` (src/plant/controller.jl:159-172); a failed point stops the update (UF8), so no counts are merged | `UnscentedFilter`, `initial_estimator_state`, `estimate` | W18 (`propagate`, `move_into_bounds`), W31 |
 | W33 | noise settings | `FilterNoise` (Q, R, P_0 in the transformed variables' units), checks naming value and unit | question 5 |
 | W34 | harness: `[estimator] kind = "ukf"`, `[estimator.ukf]`; filter columns in `estimates.csv`, `decision_timing.csv` | reader branches | W27, W32 |
 
@@ -59,11 +59,12 @@ Prefix UF. Fast tier on the N = 10 fixture with an N = 5 controller unless marke
 | UF4 | CL5 for the UKF: plant state and ledger poisoned | every output bitwise equal | harness Sec. 2.2 | `estimator_input` passes the ledger |
 | UF5 | 1 and 3 workers, points finishing out of order | estimate bitwise equal | determinism | results in completion order |
 | UF6 | Masking with a hand-made availability pattern | update dimension and excluded count by hand | Sec. 2 | mask from the plant's flags only |
-| UF7 | Sigma points around a state with cells on every bound | the moved-value counts by hand; the setter accepts the result | Sec. 2, question 24 (ii) | logit of the wrong component |
+| UF7 | Sigma points around a state with cells on every bound | covered by PI34 (W18): the moved-value counts by hand, the refusing setter accepts the result; no second test | Sec. 2, question 24 (ii) | logit of the wrong component |
 | UF8 | One propagation throws `IncompleteSegment` | the update stops; the error names the sigma index and time in s; estimator state unchanged | Sec. 2 | failure dropped and the update continued |
 | UF9 | Inventory from the sigma points; with P = 0 equal to the mean's within the bound above | by hand for a two-point example | parent Sec. 2.10 | inventory of the mean used |
 | UF10 | `@inferred`; Float32 and BigFloat for W31 | own type returned | julia-code rules | a Float64 literal |
 | UF11 | Smoke closed loop with the UKF (N = 10 plant, N = 5 controller, 2 cycles), twice in two roots | outputs complete; byte-identical except timing and provenance files | experiment rules | one output not written |
+| UF12 | An update with bound moves at several sigma points, with 1 and 2 workers | the merged `BoundCounts` equal with 1 and 2 workers, merged in item order | determinism; Sec. 2 | one `BoundCounts` shared by the jobs |
 
 UF1–UF2 and UF10 are written before the spec is verified and run once it is; UF3 and UF11 add about 2–4 minutes to the fast tier (61 sigma points at N = 5), measured and reported.
 

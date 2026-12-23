@@ -2,7 +2,7 @@
 # work list approved on 2026-12-21): the 6N independent state and its inverse, the
 # filter's transforms, the move of a state into Mocca's bounds by Mocca's restart_state
 # with its counts, and the first-error order of the default checks (PI33 extended,
-# PI34 restated, PI42-PI48). PI35 and PI36 (propagate) are not in this round. On the
+# PI34 restated, PI42-PI48). PI35 and PI36 (propagate) are in test/plant/estimator.jl. On the
 # N = 10 test model of test/plant/fixtures.jl; nothing is written.
 using CO2CaptureAdsorptionModels
 using Mocca: Mocca

@@ -1,10 +1,11 @@
 # Tests CL4, CL5, CL7-CL9 and CL26 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W25;
 # PR B for CL4): the NoCorrection and FullState estimators, their inputs at decision
-# points and cycle ends, against the driver's own runs. On models of the shared fixture's type (N = 10 plant, N = 5
+# points and cycle ends, against the driver's own runs. PI35 and PI36 of
+# docs/plans/mpc-interface-and-training-data.md (W18, restated for pieces): propagate. On models of the shared fixture's type (N = 10 plant, N = 5
 # controller in CL8). Every time, decision and feed value below is a test input, not a
 # design value. Nothing is written.
 using CO2CaptureAdsorptionModels
-using CO2CaptureAdsorptionModels: snap_to_grid
+using CO2CaptureAdsorptionModels: advance_until, snap_to_grid
 using Test
 
 @isdefined(driver_fixtures) || include("driver_helpers.jl")
@@ -284,5 +285,112 @@ end
     @testset "an input without a plant state is refused" begin
         input = estimator_input(revision.policy_state[2], NoCorrection(controller))
         @test_throws ArgumentError estimate(estimator, est, input)
+    end
+end
+
+@testset "PI35: propagate over pieces is the per-piece advance_until calls, ends snapped as the controller's (D012), bit for bit; an input not at the position is refused before simulating [plan Sec. 2.10, W18; determinism; D012]" begin
+    (; p, d, feed, states) = driver_inputs()
+    o = p.operating
+    fx = plant_fixtures()
+    grid = cumsum(fx.steps[2].timesteps)
+    start = PlantState(states[2].bed)
+    @test start.devices === nothing
+    at = CyclePosition(1, :ads, 0.0)
+    held = FeedInput(0.12, 0.9 * o.v_feed)
+    piece = (step::Symbol, t_start::Real, t_end::Real, f::FeedInput) -> InputPiece{Float64}(step, t_start, t_end, d, f)
+    # The hand-written sequence: advance_until on a second model of the fixture, ends as written.
+    function by_hand(ends::AbstractVector{<:Tuple})
+        model = plant_model()
+        state, position, records = start, at, SegmentRecord[]
+        for (t_end, f) in ends
+            state, position, record = advance_until(model, state, position, t_end, d, f)
+            push!(records, record)
+        end
+        return state, position, records
+    end
+    function check(pieces::AbstractVector, ends::AbstractVector{<:Tuple})
+        state, position, records = propagate(plant_model(), start, at, pieces)
+        hand_state, hand_position, hand_records = by_hand(ends)
+        @test identical(state, hand_state)
+        @test position == hand_position
+        @test length(records) == length(hand_records)
+        @test all(k -> identical(records[k], hand_records[k]), eachindex(hand_records))
+        return nothing
+    end
+    # 4.0 s and 6.0 s are points of the fixture's adsorption grid; 4.3 s is not.
+    @test 4.0 in grid && 6.0 in grid && !(4.3 in grid)
+
+    @testset "(a) one piece inside a step" begin
+        check([piece(:ads, 0.0, 4.0, feed)], [(4.0, feed)])
+        # Type-stable, records included (julia-code rules).
+        @test (@inferred propagate(plant_model(), start, at, [piece(:ads, 0.0, 2.0, feed)]))[3] isa Vector{SegmentRecord{Float64}}
+    end
+    @testset "(b) a piece ending at its step's end, then a piece in the next step" begin
+        check([piece(:ads, 0.0, o.t_ads, feed), piece(:bd, 0.0, 3.0, feed)], [(o.t_ads, feed), (3.0, feed)])
+    end
+    @testset "(c) a piece ending off the controller grid ends at the grid point before it" begin
+        check([piece(:ads, 0.0, 4.3, feed)], [(4.0, feed)])
+    end
+    @testset "(d) a piece ending at or before the current time is merged into the next" begin
+        check(
+            [piece(:ads, 0.0, 4.0, feed), piece(:ads, 4.0, 4.3, feed), piece(:ads, 4.3, 6.0, held)],
+            [(4.0, feed), (6.0, held)],
+        )
+    end
+    @testset "(e) a first piece not at the position: refused, naming both, before any ministep" begin
+        rows = NamedTuple[]
+        model = plant_model(; post_ministep_hook = recording_hook(rows))
+        for (bad, named) in (
+                (piece(:ads, 2.0, 4.0, feed), "the input's first piece starts at step ads, 2.0 s; the estimator is at step ads, 0.0 s"),
+                (piece(:bd, 0.0, 3.0, feed), "the input's first piece starts at step bd, 0.0 s; the estimator is at step ads, 0.0 s"),
+            )
+            message = try
+                propagate(model, start, at, [bad])
+                ""
+            catch exception
+                exception isa ArgumentError || rethrow()
+                exception.msg
+            end
+            @test occursin(named, message)
+        end
+        @test isempty(rows)
+        # Positive control: the hook records the ministeps of an accepted input.
+        propagate(model, start, at, [piece(:ads, 0.0, 2.0, feed)])
+        @test !isempty(rows)
+    end
+end
+
+@testset "PI36: measure on the states propagate returns equals the driver's measurement series at the same run times [plan Sec. 2.10, W18; determinism]" begin
+    (; p, d, feed, state0, measurements) = driver_inputs()
+    o = p.operating
+    start = PlantState(state0.bed)
+    @test start.devices === nothing
+    at = CyclePosition(1, :press, 0.0)
+    # The driver over one cycle with recording points at 2, 4 and 6 s of adsorption, so that
+    # its segments end where the pieces below end.
+    recording = [2.0, 4.0, 6.0]
+    _, _, _, record = run_cycle(
+        plant_model(), start, at, NominalPolicy(), Any[];
+        timing = no_decision_timing(; min_gap = 2.0^-6), feed = constant_feed(feed), t_run = 0.0, measurements,
+        recording, state_access = true,
+    )
+    series = only(filter(s -> s.step === :ads, record.measurements))
+    # The pressurisation piece's end is no sample time of the driver (every 2 s), so the
+    # comparison is at the adsorption pieces' ends.
+    @test !(o.t_press in only(filter(s -> s.step === :press, record.measurements)).t)
+    pieces = [
+        InputPiece{Float64}(:press, 0.0, o.t_press, d, feed);
+        [InputPiece{Float64}(:ads, t - 2.0, t, d, feed) for t in recording]
+    ]
+    model = plant_model()
+    state, position = start, at
+    for (k, t) in enumerate(recording)
+        # The first call also covers pressurisation.
+        state, position, _ = propagate(model, state, position, k == 1 ? pieces[1:2] : pieces[(k + 1):(k + 1)])
+        @test position == CyclePosition(1, :ads, t)
+        column = only(findall(==(t), series.t))
+        m = measure(measurements, state, :ads, feed)
+        @test isequal(m.values, series.values[:, column])
+        @test m.available == series.available[:, column]
     end
 end

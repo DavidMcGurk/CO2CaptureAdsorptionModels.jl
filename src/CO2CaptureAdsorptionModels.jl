@@ -111,7 +111,7 @@ export BoundCounts, merge_counts, move_into_bounds
 export NomadSettings, NomadEvaluation, NomadOutcome, nomad_search
 export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, search_decision, CandidateRefused
 export predicted_outcome, ClosedLoopPolicy, initial_closed_loop_state, end_cycle, decision_seed
-export Estimator, NoCorrection, FullState, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate
+export Estimator, NoCorrection, FullState, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate, propagate
 export PlanRecord, admit_plan, latest_accepted, plan_in_force, merge_boundaries, resolve_stop
 export MeasurementSet, Measurement, MeasurementSeries, signal_names, measure, measurement_series
 export FeedTrajectory, constant_feed, table_feed, feed_at, hold_times, segment_feed, FeedDesign
