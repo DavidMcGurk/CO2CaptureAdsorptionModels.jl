@@ -188,26 +188,28 @@ function controller_end(model::CycleModel, piece::InputPiece)
 end
 
 """
-    estimate(estimator::NoCorrection, estimator_state::ControllerState, input::EstimatorInput; segment_hook::Any = nothing) -> Tuple{ControllerState, ControllerState}
+    propagate(model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece}; segment_hook::Any = nothing) -> Tuple{PlantState, CyclePosition, Vector{<:SegmentRecord}}
 
-The controller state after advancing the estimator's model from `estimator_state`
-through the input pieces, one `advance_until` segment per piece under the piece's
-decision and measured feed, each to `controller_end` of the piece; a piece whose end
-falls at or before the model's current time is merged into the next, whose feed then
-applies from there. The head is the cycle's ledger folded segment by segment from zero,
-restarted at each cycle's start. `segment_hook`, if given, is called with each segment
-record. The new controller state is also the estimator's new state. `ArgumentError`,
-before anything is simulated, if the first piece does not start at the estimator's
-position (the step and the controller-grid point of its start); the errors of
-`advance_until`. Closed-loop plan Sec. 2.2.
+The state and position after advancing `model` from `state` at `position` through
+`pieces`, one `advance_until` segment per piece under the piece's decision and measured
+feed, each to `controller_end` of the piece, and the segment records in order. A piece
+whose end falls at or before the current time is merged into the next, whose feed then
+applies from there. Every segment starts through the refusing `set_state`, so a state
+with a value outside Mocca's bounds is refused, not moved (a filter's sigma point goes
+through `move_into_bounds` first). `segment_hook`, if given, is called with each segment
+record. With no pieces, the inputs are returned unchanged with no records. `ArgumentError`,
+before anything is simulated, if the first piece does not start at `position` (the step
+and the controller-grid point of its start); the errors of `advance_until`. Closed-loop
+plan Sec. 2.2; filter plan's shared segmentation helper.
 """
-function estimate(
-        estimator::NoCorrection, estimator_state::ControllerState, input::EstimatorInput; segment_hook::Any = nothing,
+function propagate(
+        model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece};
+        segment_hook::Any = nothing,
     )
-    model = estimator.model
-    (; state, position, head) = estimator_state
-    isempty(input.pieces) && return estimator_state, estimator_state
-    first_piece = first(input.pieces)
+    isempty(pieces) && return state, position, SegmentRecord{typeof(position.elapsed)}[]
+    first_piece = first(pieces)
+    # The records' number type, known from the arguments, as advance_to builds it.
+    records = SegmentRecord{record_type(model, first_piece.decision, first_piece.feed, position.elapsed, first_piece.t_end)}[]
     start = iszero(first_piece.t_start) ? first_piece.t_start : snap_to_grid(first_piece.t_start, model.numerics)
     first_piece.step === position.step && start == position.elapsed || throw(
         ArgumentError(
@@ -215,14 +217,35 @@ function estimate(
                 "the estimator is at step $(position.step), $(with_unit(position.elapsed, "s"))",
         ),
     )
-    for piece in input.pieces
+    for piece in pieces
         t_end = controller_end(model, piece)
         t_end > position.elapsed || continue
-        if position.step === :press && iszero(position.elapsed)
-            head = Ledger(zero(head.n), zero(head.E), zero(head.duration))
-        end
         state, position, record = advance_until(model, state, position, t_end, piece.decision, piece.feed)
         segment_hook === nothing || segment_hook(record)
+        push!(records, record)
+    end
+    return state, position, records
+end
+
+"""
+    estimate(estimator::NoCorrection, estimator_state::ControllerState, input::EstimatorInput; segment_hook::Any = nothing) -> Tuple{ControllerState, ControllerState}
+
+The controller state after advancing the estimator's model from `estimator_state`
+through the input pieces by `propagate`. The head is the cycle's ledger folded segment by
+segment from zero, restarted at each segment that starts a cycle (`:press` at zero).
+`segment_hook`, if given, is called with each segment record. The new controller state is
+also the estimator's new state. The errors of `propagate`. Closed-loop plan Sec. 2.2.
+"""
+function estimate(
+        estimator::NoCorrection, estimator_state::ControllerState, input::EstimatorInput; segment_hook::Any = nothing,
+    )
+    model = estimator.model
+    (; state, position, head) = estimator_state
+    state, position, records = propagate(model, state, position, input.pieces; segment_hook)
+    for record in records
+        if record.step === :press && iszero(record.t_start)
+            head = Ledger(zero(head.n), zero(head.E), zero(head.duration))
+        end
         head = combine(head, segment_ledger(model, record))
     end
     controller = ControllerState(state, position, head)

@@ -145,6 +145,10 @@ const FAST_GROUPS = [
         "plant/estimator.jl",
         "plant/nomad.jl",
         "plant/controller.jl",
+        # W18 (stage 3): the independent state, the filter's transforms and the move into
+        # Mocca's bounds with its counts (PI33 extended, PI34, PI42-PI48), on the N = 10
+        # test model of plant/fixtures.jl.
+        "plant/transforms.jl",
     ],
     # Experiments whose smoke runs reuse none of smoke.jl's.
     "experiments" => [
