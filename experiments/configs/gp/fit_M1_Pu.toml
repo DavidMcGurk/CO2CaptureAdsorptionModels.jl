@@ -28,7 +28,7 @@ score_runs = "test"
 
 [fit]
 g_abstol = 1.0e-6
-iterations = 500
+iterations = 2000         # L-BFGS cap; raised from 500 by the user, 2026-12-23 (Re and Pu reached 500 unconverged)
 jitter = 1.0e-8           # relative to the kernel variance (D025)
 rho_threshold = 0.1       # plan question 13
 flat_tolerance = 1.0e-8   # plan question 13
