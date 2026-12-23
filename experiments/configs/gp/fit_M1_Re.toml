@@ -1,0 +1,45 @@
+# Headline M1 fit of output Re (docs/plans/pse-gaussian-processes.md, question 4 (a) and Sec. 6):
+# refitted on all 104 training runs, scored on the 34 test runs. Inputs and inducing count
+# from the kept selection run results/gp_selection_20261222T082003.541Z_4136e91/chosen.toml (questions 12 to 14).
+# Paths are relative to the repository root.
+seed = 20261223
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+split = "experiments/configs/gp/split.toml"
+physics = ""
+state_source = "full_state"
+
+[model]
+kind = "M1"
+output = "Re"
+inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "v_feed_m_s", "t_ads_previous_s", "P_I_previous_Pa", "Pu_previous", "N_bed_CO2_mol", "T_w_mean_K", "T_mean_K"]
+inducing = 1000
+samples_per_cycle = 1
+optimise_inducing = false
+fit_runs = "training"
+score_runs = "test"
+
+[fit]
+g_abstol = 1.0e-6
+iterations = 500
+jitter = 1.0e-8           # relative to the kernel variance (D025)
+rho_threshold = 0.1       # plan question 13
+flat_tolerance = 1.0e-8   # plan question 13
+flat_share = 0.01         # plan question 13
+restarts = 3              # L-BFGS starts (D029); 3 chosen by the user, 2026-12-22
+start_spread = 2.0        # uniform offsets of the other starts, unconstrained scale (D029)
+coverage_levels = [0.5, 0.9, 0.95, 0.99]  # plan Sec. 6: 0.5, 0.9, 0.95 and 1 - alpha for alpha = 0.01, 0.05, 0.10
+
+[initial]                 # standardised units
+variance = 1.0
+weight = 1.0
+noise_variance = 0.1
+rho = 1.0
+beta_2 = 0.0
