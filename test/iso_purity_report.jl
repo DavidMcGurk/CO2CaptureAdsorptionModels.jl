@@ -339,7 +339,7 @@ end
         ipr_c2a(results)
         run_dir = ipr_report(results)
         @test dirname(run_dir) == abspath(results)
-        for name in ("map.csv", "cells.csv", "criteria.csv", "pair.csv", "inputs.toml", "provenance.toml", "config.toml")
+        for name in ("map.csv", "cells.csv", "criteria.csv", "diagnostics.csv", "jumps.csv", "pair.csv", "inputs.toml", "provenance.toml", "config.toml")
             @test isfile(joinpath(run_dir, name))
         end
 
@@ -420,6 +420,58 @@ end
         @test parse(Float64, criteria[("M5", "t1")]["value"]) == 7 / 9
         @test occursin("y3_f3", criteria[("M1", "t1")]["detail"])
 
+        # Diagnostics (amendment 2026-12-22 of Sec. 3.7), from the construction. Re_shortfall:
+        # at y1_f1 level 1's t* point lies 2^-21 above the chosen level 2's; at y2_f1 the
+        # chosen line's upper end (Pu 0.95) lies 2^-19 above t*; empty at y3_f3 for t1
+        # (unreachable); elsewhere 0 at the map's point. Re_increase_feasible: y2_f1's rise
+        # of 2^-19 from t* to the upper end, else 0. points_above: the upper end, except at
+        # y3_f3, chosen there. at_frontier: y3_f3 only, level 3 infeasible_in_bounds for both
+        # targets, and empty for t1, where y3_f3 is unreachable. jumps.csv: the M3 pair y3_f1-y3_f2, each node's candidates within one level
+        # of its neighbour's at best one step of Re (2^-7) below its own.
+        @test [c["criterion"] * " " * c["target"] for c in ipr_csv(joinpath(run_dir, "criteria.csv"))] == [
+            ["$m t$n" for n in 1:2 for m in ("M1", "M2", "M3", "M4", "M5", "M6")];
+            ["$m t$n" for n in 1:2 for m in ("at_frontier", "Re_shortfall")]
+        ]
+        @test readlines(joinpath(run_dir, "diagnostics.csv"))[1] ==
+            "node,y_feed,flow_factor,target,target_purity,P_I_level,t_ads_s,Re,Re_shortfall,best_P_I_level,best_t_ads_s,Re_increase_feasible,points_above,at_frontier"
+        diagnostics = ipr_csv(joinpath(run_dir, "diagnostics.csv"))
+        @test [(d["node"], d["target"]) for d in diagnostics] == [("y$(i)_f$(j)", "t$n") for i in 1:3 for j in 1:3 for n in 1:2]
+        for target in 1:2
+            t = "t$target"
+            expected = ipr_expected(target)
+            for d in filter(d -> d["target"] == t, diagnostics)
+                node, e = d["node"], expected[d["node"]]
+                @test parse(Float64, d["target_purity"]) == IPR_TARGETS[target]
+                @test (d["P_I_level"], parse(Float64, d["t_ads_s"]), parse(Float64, d["Re"])) == (string(e.level), e.t_ads, e.Re)
+                shortfall, best_level, best_t, increase = if node == "y3_f3" && target == 1
+                    ("", "", "", "")
+                elseif node == "y1_f1"
+                    (2.0^-21, "1", ipr_t_star(1, 1), 0.0)
+                elseif node == "y2_f1"
+                    (2.0^-19, "1", IPR_T_BOX[2], 2.0^-19)
+                else
+                    (0.0, string(e.level), e.t_ads, 0.0)
+                end
+                @test (shortfall == "" ? d["Re_shortfall"] == "" : parse(Float64, d["Re_shortfall"]) == shortfall)
+                @test (best_level == "" ? d["best_P_I_level"] == "" : d["best_P_I_level"] == best_level)
+                @test (best_t == "" ? d["best_t_ads_s"] == "" : parse(Float64, d["best_t_ads_s"]) == best_t)
+                @test (increase == "" ? d["Re_increase_feasible"] == "" : parse(Float64, d["Re_increase_feasible"]) == increase)
+                @test d["points_above"] == (node == "y3_f3" ? "0" : "1")
+                @test d["at_frontier"] == (node == "y3_f3" && target == 1 ? "" : string(node == "y3_f3"))
+            end
+            frontier_count = target == 1 ? 0 : 1
+            @test criteria[("at_frontier", t)]["status"] == "reported" && criteria[("at_frontier", t)]["value"] == string(frontier_count)
+            @test occursin("y3_f3", criteria[("at_frontier", t)]["detail"]) == (frontier_count == 1)
+            @test criteria[("Re_shortfall", t)]["status"] == "reported"
+            @test parse(Float64, criteria[("Re_shortfall", t)]["value"]) == 2.0^-19
+            @test occursin("y2_f1", criteria[("Re_shortfall", t)]["detail"]) && !occursin("y1_f1", criteria[("Re_shortfall", t)]["detail"])
+        end
+        @test readlines(joinpath(run_dir, "jumps.csv"))[1] == "target,node,neighbour,P_I_level,neighbour_P_I_level,continuity_cost"
+        jumps = ipr_csv(joinpath(run_dir, "jumps.csv"))
+        @test [(j["target"], j["node"], j["neighbour"], j["P_I_level"], j["neighbour_P_I_level"]) for j in jumps] ==
+            [(t, a, b, la, lb) for t in ("t1", "t2") for (a, b, la, lb) in (("y3_f1", "y3_f2", "1", "3"), ("y3_f2", "y3_f1", "3", "1"))]
+        @test all(j -> parse(Float64, j["continuity_cost"]) == IPR_RE_STEP, jumps)
+
         # pair.csv: override minus departures of the steady rows, differences only (amendment 2026-12-19).
         lines = readlines(joinpath(run_dir, "pair.csv"))
         @test first(lines) == "quantity,unit,difference,override_run,departures_run,productivity_basis"
@@ -463,6 +515,12 @@ end
         @test criteria[("M1", "t1")]["value"] == "1"
         @test occursin("y1_f3", criteria[("M1", "t1")]["detail"])
         @test all(c -> c["status"] == "not evaluated", [criteria[(m, "t2")] for m in ("M1", "M2", "M3", "M4", "M5", "M6")])
+        @test all(c -> c["status"] == "not evaluated", [criteria[(m, "t2")] for m in ("at_frontier", "Re_shortfall")])
+        # A pending target's diagnostics rows hold the node, the target and "pending" only.
+        diagnostics = filter(d -> d["target"] == "t2", ipr_csv(joinpath(run_dir, "diagnostics.csv")))
+        @test length(diagnostics) == 9
+        @test all(d -> d["target_purity"] == "pending" && all(c -> d[c] == "", ("P_I_level", "Re_shortfall", "points_above", "at_frontier")), diagnostics)
+        @test all(j -> j["target"] == "t1", ipr_csv(joinpath(run_dir, "jumps.csv")))
         m = read_uss_map(joinpath(run_dir, "map.csv"))
         @test m.pending == ["t2"]
         @test_throws ArgumentError map_lookup(m, IPR_Y[1], IPR_F[1])
@@ -496,6 +554,13 @@ end
         end
         cells = ipr_csv(joinpath(run_dir, "cells.csv"))
         @test all(c -> c["chosen"] == "false", filter(c -> c["node"] == "y1_f2", cells))
+        # The node without a point has every diagnostic empty.
+        diagnostics = filter(d -> d["node"] == "y1_f2", ipr_csv(joinpath(run_dir, "diagnostics.csv")))
+        @test length(diagnostics) == 2
+        @test all(
+            d -> all(c -> d[c] == "", ("P_I_level", "t_ads_s", "Re", "Re_shortfall", "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above", "at_frontier")),
+            diagnostics,
+        )
         refusal = try
             read_uss_map(joinpath(run_dir, "map.csv"))
             ""

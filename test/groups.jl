@@ -51,6 +51,8 @@ const FAST_GROUPS = [
         "report_inputs.jl",
         "uss_map.jl",
         "iso_purity_report.jl",
+        # The map's diagnostics (amendment 2026-12-22 of the plan's Sec. 3.7; IP9).
+        "iso_purity_diagnostics.jl",
         "controller_model_report.jl",
         # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
         "omega_report.jl",
