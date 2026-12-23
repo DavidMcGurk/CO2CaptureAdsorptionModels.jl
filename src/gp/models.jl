@@ -345,12 +345,46 @@ function fit_gp(
         end
         criterion = (; c..., fixed)
     end
-    p = gp_unpack(kind, fit.params, size(X, 2))
+    return restore_gp_fit(
+        kind, inputs, s, fit.params, settings.jitter, X, f, y, inducing;
+        fit.converged, fit.iterations, fit.gradient_norm, start_bounds = fit.bounds, best_start = fit.best, rho_criterion = criterion,
+    )
+end
+
+"""
+    restore_gp_fit(kind::Symbol, inputs::AbstractVector{<:AbstractString}, s::GPStandardisation, params::AbstractVector{<:Real}, jitter::Real, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}; converged::Bool, iterations::Integer, gradient_norm::Real, start_bounds::AbstractVector{<:Real}, best_start::Integer, rho_criterion::Union{Nothing, NamedTuple}) -> GPFit
+
+The fit of model `kind` with fitted unconstrained `params` (standardised units; layout
+of `gp_parameter_count`), standardisation `s` and `jitter` (dimensionless, relative to
+the kernel variance, D025) on training inputs `X` (columns `inputs`, each in its own SI
+unit), physics predictions `f` (M2-M4) and outputs `y` (both in the output's unit),
+inducing rows `inducing` (distinct rows of `X`): the standardised kernel inputs, the
+target (y, or for M3, M4 the residual y - (rho f + beta_2)) and the factors for
+prediction, without optimising. Assumes `s` is `gp_standardisation(X, y)` of the same
+`X` and `y`, as `fit_gp` gives it and as the run directory of a fit records it. The
+keywords are the optimiser's record, kept as given. `fit_gp` ends with it;
+`experiments/gp_evaluate.jl` restores a fit from its run directory with it.
+Ref: [titsias2009, Eqs. (6), (10); U1]
+"""
+function restore_gp_fit(
+        kind::Symbol, inputs::AbstractVector{<:AbstractString}, s::GPStandardisation, params::AbstractVector{<:Real}, jitter::Real,
+        X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer};
+        converged::Bool, iterations::Integer, gradient_norm::Real, start_bounds::AbstractVector{<:Real}, best_start::Integer,
+        rho_criterion::Union{Nothing, NamedTuple},
+    )
+    length(inputs) == size(X, 2) || throw(ArgumentError("$(length(inputs)) input names for $(size(X, 2)) columns"))
+    allunique(inducing) && all(i -> 1 <= i <= size(X, 1), inducing) ||
+        throw(ArgumentError("inducing indices must be distinct rows of the training set"))
+    Xstd, fstd = standardised(s, X, f)
+    ystd = (y .- s.y_mean) ./ s.y_std
+    Z = gp_design(kind, Xstd, fstd)
+    Zm = Z[inducing, :]
+    p = gp_unpack(kind, params, size(X, 2))
     r = collect(Float64, gp_target(kind, ystd, fstd, p))
-    F = sparse_factors(p.kernel, p.sigma2, Z, r, Zm; settings.jitter)
+    F = sparse_factors(p.kernel, p.sigma2, Z, r, Zm; jitter)
     return GPFit(
-        kind, Float64(settings.jitter), String.(inputs), s, fit.params, p, Z, r, Zm, collect(Int, inducing), F,
-        fit.converged, fit.iterations, fit.gradient_norm, fit.bounds, fit.best, criterion,
+        kind, Float64(jitter), String.(inputs), s, collect(Float64, params), p, Z, r, Zm, collect(Int, inducing), F,
+        converged, Int(iterations), Float64(gradient_norm), collect(Float64, start_bounds), Int(best_start), rho_criterion,
     )
 end
 
