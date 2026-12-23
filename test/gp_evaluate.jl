@@ -32,7 +32,7 @@ Call the function `name` of `sandbox` with `args`.
 """
 gv_call(sandbox::Module, name::Symbol, args::Any...) = Base.invokelatest(Base.invokelatest(getglobal, sandbox, name), args...)
 
-const GV_GROUPS = Dict("nominal" => ["nominal"], "mild" => ["mild1", "mild2", "mild3", "mild4"], "severe" => ["severe1", "severe2"])
+const GV_GROUPS = Dict("nominal" => ["nominal"], "mild" => ["mild1", "mild2", "mild3", "mild4"], "severe" => ["severe1", "severe2", "severe3", "severe4"])
 
 @testset "GV1: a fit restored from its parameters predicts as the fit in memory [construction; titsias2009, Eqs. (6), (10)]" begin
     rng = StableRNG(51)
@@ -173,12 +173,12 @@ end
     @test (rows[2].n, rows[2].runs, rows[2].mean_error, rows[2].rmse) == (1, 1, -0.5, 0.5)
 end
 
-@testset "GV5: plant groups nominal, mild (mild1-4), severe (severe1-2) [plan Sec. 6]" begin
-    plants = ["nominal", "mild1", "mild4", "severe2", "nominal", "mild2"]
+@testset "GV5: plant groups nominal, mild (mild1-4), severe (severe1-4) [plan Sec. 6]" begin
+    plants = ["nominal", "mild1", "mild4", "severe2", "nominal", "mild2", "severe4"]
     groups = [plant_group(p, GV_GROUPS) for p in plants]
-    @test groups == ["nominal", "mild", "mild", "severe", "nominal", "mild"]
-    @test (count(==("nominal"), groups), count(==("mild"), groups), count(==("severe"), groups)) == (2, 3, 1)
-    @test_throws ArgumentError plant_group("severe3", GV_GROUPS)
+    @test groups == ["nominal", "mild", "mild", "severe", "nominal", "mild", "severe"]
+    @test (count(==("nominal"), groups), count(==("mild"), groups), count(==("severe"), groups)) == (2, 3, 2)
+    @test_throws ArgumentError plant_group("severe5", GV_GROUPS)
     @test_throws ArgumentError plant_group("mild1", Dict("a" => ["mild1"], "b" => ["mild1"]))
 end
 
