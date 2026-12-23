@@ -13,8 +13,10 @@
 #   with fields t_ads, P_I, Re, Pu, resolution (|recovery_step| or nothing), level.
 # - `line_monotonicity(evaluations, threshold) -> (; max_Pu_decrease, max_Re_increase,
 #   flagged)`, evaluations with fields t_ads, purity, recovery.
-# - `node_choice(lines, target, nominal, scales, t_box, P_box) -> NamedTuple` (t_ads, P_I,
-#   Re, Pu, Re_resolution, level, unreachable, on_bound, non_monotone, ...), lines with
+# - `node_choice(lines, target, nominal, scales, t_box, P_box) -> NamedTuple` (point,
+#   threshold, line_flags, candidates, tie_set, window), `point` a `MapPoint` (level, t_ads,
+#   P_I, Re, Pu, Re_resolution, and the Bool flags unreachable, on_bound, non_monotone) or
+#   `nothing` at a node without a point (amendment 2026-12-23), lines with
 #   fields level, P_I, run_id, summaries (target<i>.toml as Dicts), evaluations
 #   (evaluations.csv rows: evaluation, t_ads, P_I, purity, recovery, converged, fallback, m1_ok).
 # - `main(config_path; root, inputs_root = root, repository)`: reads the runs under
@@ -238,7 +240,7 @@ end
         line(2, 50000.0, "infeasible_in_bounds", [ipr_evaluation(40.0, 0.75, 0.9; P_I = 50000.0), ipr_evaluation(80.0, 0.875, 0.8125; P_I = 50000.0)]),
         line(3, 55000.0, "infeasible_in_bounds", [ipr_evaluation(40.0, 0.7, 0.9; P_I = 55000.0), ipr_evaluation(80.0, 0.8, 0.8; P_I = 55000.0)]),
     ]
-    r = ipr(:node_choice, lines, 1, nominal, scales, t_box, P_box)
+    r = ipr(:node_choice, lines, 1, nominal, scales, t_box, P_box).point
     # The highest recorded Pu over all lines: level 2 at the upper end.
     @test (r.level, r.t_ads, r.P_I, r.Pu, r.Re) == (2, 80.0, 50000.0, 0.875, 0.8125)
     @test r.unreachable === true
@@ -252,15 +254,16 @@ end
     evaluations = [ipr_evaluation(t, p, re) for (t, p, re) in ((40.0, 0.8, 0.875), (59.5, 0.89, 0.75 + 2.0^-20), (60.0, 0.9, 0.75), (80.0, 0.95, 0.5))]
     stopped = line(1, 45000.0, "stopped_M1", [ipr_evaluation(40.0, 0.95, 0.99; P_I = 45000.0, ok = false)])
     reachable = [stopped, (; level = 2, P_I = 50000.0, run_id = "run2", summaries = [found, found], evaluations)]
-    r = ipr(:node_choice, reachable, 1, nominal, scales, t_box, P_box)
+    r = ipr(:node_choice, reachable, 1, nominal, scales, t_box, P_box).point
     @test (r.level, r.t_ads, r.unreachable, r.Re_resolution) == (2, 60.0, false, 2.0^-20)
-    # Every line stopped: no point, reported (M1 failed at the node), not refused; every
-    # field of the point and every flag empty.
+    # Flags fixed by the construction: (60 s, 50000 Pa) inside the box; Re falls and Pu
+    # rises with t_ads on the line.
+    @test (r.on_bound, r.non_monotone) === (false, false)
+    # Every line stopped: no point, reported (M1 failed at the node), not refused; the
+    # point is absent as a whole.
     r = ipr(:node_choice, [stopped], 1, nominal, scales, t_box, P_box)
-    @test r.no_point === true
-    @test all(f -> getfield(r, f) === nothing, (:t_ads, :P_I, :Re, :Pu, :Re_resolution, :level, :unreachable, :on_bound, :non_monotone))
+    @test r.point === nothing
     @test isempty(r.candidates)
-    @test ipr(:node_choice, reachable, 1, nominal, scales, t_box, P_box).no_point === false
 end
 
 @testset "IP3 (e) evaluations failing M1 feed neither the unreachable rule nor M6 [mpc-official-runs plan, Sec. 3.7 M1, M6]" begin
@@ -285,18 +288,15 @@ end
     ]
     r = ipr(:node_choice, lines, 1, nominal, scales, t_box, P_box)
     # The highest Pu among the evaluations that pass M1: level 2 at the upper end.
-    @test (r.level, r.t_ads, r.P_I, r.Pu, r.Re) == (2, 80.0, 50000.0, 0.875, 0.8125)
-    @test r.unreachable === true
+    @test (r.point.level, r.point.t_ads, r.point.P_I, r.point.Pu, r.point.Re) == (2, 80.0, 50000.0, 0.875, 0.8125)
+    @test r.point.unreachable === true
     # Without the failing evaluation, level 2's Pu rises and Re falls with t_ads: no flag at threshold 0.
     @test r.threshold == 0
-    @test r.non_monotone === false
+    @test r.point.non_monotone === false
     @test (r.line_flags[2].max_Re_increase, r.line_flags[2].max_Pu_decrease) == (0.0, 0.0)
-    @test r.no_point === false
     # A node whose only evaluations fail M1 has no point: reported, not refused.
     failing = [line(1, 45000.0, [ipr_evaluation(40.0, 0.7, 0.9; P_I = 45000.0, ok = false)])]
-    r = ipr(:node_choice, failing, 1, nominal, scales, t_box, P_box)
-    @test r.no_point === true
-    @test (r.t_ads, r.level, r.unreachable, r.non_monotone) === (nothing, nothing, nothing, nothing)
+    @test ipr(:node_choice, failing, 1, nominal, scales, t_box, P_box).point === nothing
 end
 
 @testset "IP5 (a) M6 on Re: any two recorded evaluations, by more than the resolution [mpc-official-runs plan, Sec. 3.7 M6]" begin
@@ -425,15 +425,17 @@ end
         # chosen line's upper end (Pu 0.95) lies 2^-19 above t*; empty at y3_f3 for t1
         # (unreachable); elsewhere 0 at the map's point. Re_increase_feasible: y2_f1's rise
         # of 2^-19 from t* to the upper end, else 0. points_above: the upper end, except at
-        # y3_f3, chosen there. at_frontier: y3_f3 only, level 3 infeasible_in_bounds for both
-        # targets, and empty for t1, where y3_f3 is unreachable. jumps.csv: the M3 pair y3_f1-y3_f2, each node's candidates within one level
+        # y3_f3, chosen there. level_limit (amendment 2026-12-23): y3_f3 unreachable for t1 and
+        # box_ceiling for t2 (level 3 infeasible_in_bounds for both targets); y2_f3 and y3_f2,
+        # chosen at level 3 of 3, top_level; the other six interior, the level above found.
+        # jumps.csv: the M3 pair y3_f1-y3_f2, each node's candidates within one level
         # of its neighbour's at best one step of Re (2^-7) below its own.
         @test [c["criterion"] * " " * c["target"] for c in ipr_csv(joinpath(run_dir, "criteria.csv"))] == [
             ["$m t$n" for n in 1:2 for m in ("M1", "M2", "M3", "M4", "M5", "M6")];
-            ["$m t$n" for n in 1:2 for m in ("at_frontier", "Re_shortfall")]
+            ["$m t$n" for n in 1:2 for m in ("level_limit", "Re_shortfall")]
         ]
         @test readlines(joinpath(run_dir, "diagnostics.csv"))[1] ==
-            "node,y_feed,flow_factor,target,target_purity,P_I_level,t_ads_s,Re,Re_shortfall,best_P_I_level,best_t_ads_s,Re_increase_feasible,points_above,at_frontier"
+            "node,y_feed,flow_factor,target,target_purity,P_I_level,t_ads_s,Re,Re_shortfall,best_P_I_level,best_t_ads_s,Re_increase_feasible,points_above,level_limit"
         diagnostics = ipr_csv(joinpath(run_dir, "diagnostics.csv"))
         @test [(d["node"], d["target"]) for d in diagnostics] == [("y$(i)_f$(j)", "t$n") for i in 1:3 for j in 1:3 for n in 1:2]
         for target in 1:2
@@ -457,11 +459,22 @@ end
                 @test (best_t == "" ? d["best_t_ads_s"] == "" : parse(Float64, d["best_t_ads_s"]) == best_t)
                 @test (increase == "" ? d["Re_increase_feasible"] == "" : parse(Float64, d["Re_increase_feasible"]) == increase)
                 @test d["points_above"] == (node == "y3_f3" ? "0" : "1")
-                @test d["at_frontier"] == (node == "y3_f3" && target == 1 ? "" : string(node == "y3_f3"))
+                @test d["level_limit"] == if node == "y3_f3"
+                    target == 1 ? "unreachable" : "box_ceiling"
+                elseif node in ("y2_f3", "y3_f2")
+                    "top_level"
+                else
+                    "interior"
+                end
             end
-            frontier_count = target == 1 ? 0 : 1
-            @test criteria[("at_frontier", t)]["status"] == "reported" && criteria[("at_frontier", t)]["value"] == string(frontier_count)
-            @test occursin("y3_f3", criteria[("at_frontier", t)]["detail"]) == (frontier_count == 1)
+            limit_row = criteria[("level_limit", t)]
+            @test limit_row["status"] == "reported" && limit_row["limit"] == ""
+            @test limit_row["value"] == (target == 1 ? "0" : "1")
+            @test limit_row["detail"] == (
+                target == 1 ?
+                    "box_ceiling (next P_I level up infeasible_in_bounds) at: none; nodes per value: box_ceiling 0; interior 6; above_stopped_M1 0; top_level 2; unreachable 1; no_point 0" :
+                    "box_ceiling (next P_I level up infeasible_in_bounds) at: y3_f3; nodes per value: box_ceiling 1; interior 6; above_stopped_M1 0; top_level 2; unreachable 0; no_point 0"
+            )
             @test criteria[("Re_shortfall", t)]["status"] == "reported"
             @test parse(Float64, criteria[("Re_shortfall", t)]["value"]) == 2.0^-19
             @test occursin("y2_f1", criteria[("Re_shortfall", t)]["detail"]) && !occursin("y1_f1", criteria[("Re_shortfall", t)]["detail"])
@@ -510,16 +523,23 @@ end
         y1_f3 = only(filter(r -> r["node"] == "y1_f3", rows))
         # Levels 1 and 3 have equal Re; level 1 is nearer the nominal t_ads.
         @test parse(Float64, y1_f3["P_I_t1_Pa"]) == IPR_P[1]
+        # level_limit (amendment 2026-12-23): y1_f3's level above, 2, is stopped_M1; the other
+        # nodes as in the first run.
+        diagnostics_t1 = filter(d -> d["target"] == "t1", ipr_csv(joinpath(run_dir, "diagnostics.csv")))
+        @test only(filter(d -> d["node"] == "y1_f3", diagnostics_t1))["level_limit"] == "above_stopped_M1"
         criteria = Dict((c["criterion"], c["target"]) => c for c in ipr_csv(joinpath(run_dir, "criteria.csv")))
         @test criteria[("M1", "t1")]["status"] == "fail"
         @test criteria[("M1", "t1")]["value"] == "1"
         @test occursin("y1_f3", criteria[("M1", "t1")]["detail"])
         @test all(c -> c["status"] == "not evaluated", [criteria[(m, "t2")] for m in ("M1", "M2", "M3", "M4", "M5", "M6")])
-        @test all(c -> c["status"] == "not evaluated", [criteria[(m, "t2")] for m in ("at_frontier", "Re_shortfall")])
+        @test all(c -> c["status"] == "not evaluated", [criteria[(m, "t2")] for m in ("level_limit", "Re_shortfall")])
+        @test criteria[("level_limit", "t1")]["value"] == "0"
+        @test criteria[("level_limit", "t1")]["detail"] ==
+            "box_ceiling (next P_I level up infeasible_in_bounds) at: none; nodes per value: box_ceiling 0; interior 5; above_stopped_M1 1; top_level 2; unreachable 1; no_point 0"
         # A pending target's diagnostics rows hold the node, the target and "pending" only.
         diagnostics = filter(d -> d["target"] == "t2", ipr_csv(joinpath(run_dir, "diagnostics.csv")))
         @test length(diagnostics) == 9
-        @test all(d -> d["target_purity"] == "pending" && all(c -> d[c] == "", ("P_I_level", "Re_shortfall", "points_above", "at_frontier")), diagnostics)
+        @test all(d -> d["target_purity"] == "pending" && all(c -> d[c] == "", ("P_I_level", "Re_shortfall", "points_above", "level_limit")), diagnostics)
         @test all(j -> j["target"] == "t1", ipr_csv(joinpath(run_dir, "jumps.csv")))
         m = read_uss_map(joinpath(run_dir, "map.csv"))
         @test m.pending == ["t2"]
@@ -554,13 +574,15 @@ end
         end
         cells = ipr_csv(joinpath(run_dir, "cells.csv"))
         @test all(c -> c["chosen"] == "false", filter(c -> c["node"] == "y1_f2", cells))
-        # The node without a point has every diagnostic empty.
+        # The node without a point has every numeric diagnostic empty and level_limit no_point.
         diagnostics = filter(d -> d["node"] == "y1_f2", ipr_csv(joinpath(run_dir, "diagnostics.csv")))
         @test length(diagnostics) == 2
         @test all(
-            d -> all(c -> d[c] == "", ("P_I_level", "t_ads_s", "Re", "Re_shortfall", "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above", "at_frontier")),
+            d -> all(c -> d[c] == "", ("P_I_level", "t_ads_s", "Re", "Re_shortfall", "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above")),
             diagnostics,
         )
+        @test all(d -> d["level_limit"] == "no_point", diagnostics)
+        @test all(t -> occursin("no_point 1", criteria[("level_limit", t)]["detail"]), ("t1", "t2"))
         refusal = try
             read_uss_map(joinpath(run_dir, "map.csv"))
             ""

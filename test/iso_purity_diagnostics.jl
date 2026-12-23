@@ -1,18 +1,19 @@
 # Diagnostics of the item 7a map, experiments/iso_purity_report.jl (docs/plans/mpc-official-runs.md,
-# Sec. 3.7, amendment 2026-12-22): Re_shortfall, Re_increase_feasible, points_above and
-# at_frontier per node and target (diagnostics.csv), and the continuity cost of each node of an
+# Sec. 3.7, amendments 2026-12-22 and 2026-12-23): Re_shortfall, Re_increase_feasible,
+# points_above and level_limit per node and target (diagnostics.csv), and the continuity cost of each node of an
 # M3 pair (jumps.csv), reported with no criterion (IP9). Every expected value is fixed by the
 # construction here (binary fractions where a comparison is exact), never by running the code
 # under test. The smoke run's diagnostics.csv, jumps.csv and criteria rows are tested in IP8
 # (test/iso_purity_report.jl).
 #
 # Interfaces these tests fix, where the plan names none:
-# - `re_shortfall(lines, target, target_purity, choice) -> (; Re_shortfall, level, t_ads)`,
-#   choice with fields Re, unreachable, no_point (`node_choice`); every field `nothing` at an
-#   unreachable node or a node without a point.
+# - `re_shortfall(lines, target, target_purity, point) -> (; Re_shortfall, level, t_ads)`,
+#   point the node's `MapPoint` (`node_choice`), `nothing` at a node without a point; every
+#   field `nothing` at an unreachable node or a node without a point.
 # - `re_increase_feasible(line, t_ads) -> Real` and `points_above(line, t_ads) -> Integer` on
 #   the chosen line, t_ads the chosen point's (s).
-# - `at_frontier(lines, target, level) -> Bool`, level the chosen P_I level.
+# - `level_limit(lines, target, point) -> LevelLimit`, an enum (module `LevelLimits`):
+#   box_ceiling, interior, above_stopped_M1, top_level, unreachable, no_point.
 # - `continuity_cost(lines, target, Re, neighbour_level) -> Union{Nothing, Real}`.
 # - `jump_rows(grid, choices) -> Vector{Vector{Any}}`, the rows of jumps.csv: target, node,
 #   neighbour, P_I_level, neighbour_P_I_level, continuity_cost.
@@ -27,6 +28,13 @@ if !@isdefined(IPD_SCRIPT)
     const IPD_DELTA = 2.0^-10
     const IPD_SLOPE = 2.0^-8
 end
+
+"""
+    ipd_limit(name::Symbol) -> Any
+
+The value `name` of the script's `LevelLimit` enum.
+"""
+ipd_limit(name::Symbol) = getfield(sandbox_global(shared_sandbox(IPD_SCRIPT), :LevelLimits), name)
 
 """
     ipd(name::Symbol, args::Any...) -> Any
@@ -72,13 +80,14 @@ function ipd_line(
 end
 
 """
-    ipd_choice(level::Union{Nothing, Integer}, t_ads::Union{Nothing, Real}, Re::Union{Nothing, Real}; unreachable::Union{Nothing, Bool} = false) -> NamedTuple
+    ipd_point(level::Integer, t_ads::Real, Re::Real; unreachable::Bool = false) -> Any
 
-A node's map entry with the fields of `node_choice` the diagnostics read; `level` `nothing`
-for a node without a point.
+A node's chosen point, the script's `MapPoint`, at level `level` (P_I as `ipd_line`),
+`t_ads` (s) and `Re`; Pu 0.9, no resolution, not on a bound, not non-monotone (fields the
+diagnostics do not read).
 """
-ipd_choice(level::Union{Nothing, Integer}, t_ads::Union{Nothing, Real}, Re::Union{Nothing, Real}; unreachable::Union{Nothing, Bool} = false) =
-    (; level, t_ads, Re, unreachable = level === nothing ? nothing : unreachable, no_point = level === nothing)
+ipd_point(level::Integer, t_ads::Real, Re::Real; unreachable::Bool = false) =
+    ipd(:MapPoint, level, Float64(t_ads), 40000.0 + 5000.0 * level, Float64(Re), 0.9, nothing, unreachable, false, false)
 
 @testset "IP9 (a) Re_shortfall: the best recorded feasible Re above the map's [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]" begin
     found = ("found", "found")
@@ -91,7 +100,7 @@ ipd_choice(level::Union{Nothing, Integer}, t_ads::Union{Nothing, Real}, Re::Unio
         2, found, [(40.0, 0.8, 0.875), (62.0, 0.91, 0.5), (70.0, 0.95, 0.75 + IPD_DELTA), (75.0, 0.96, 0.9375, false)]; t_star = 62.0,
     )
     stopped = ipd_line(3, ("stopped_M1", "stopped_M1"), [(50.0, 0.95, 0.96875), (55.0, 0.96, 0.25, false)])
-    choice = ipd_choice(1, 60.0, 0.75)
+    choice = ipd_point(1, 60.0, 0.75)
     r = ipd(:re_shortfall, [level1, level2, stopped], 1, 0.9, choice)
     @test r.Re_shortfall == IPD_DELTA
     @test (r.level, r.t_ads) == (2, 70.0)
@@ -100,7 +109,7 @@ ipd_choice(level::Union{Nothing, Integer}, t_ads::Union{Nothing, Real}, Re::Unio
     @test r.Re_shortfall == 0
     @test (r.level, r.t_ads) == (1, 60.0)
     # A map Re above every qualifying evaluation: floored at 0, naming the best of them.
-    r = ipd(:re_shortfall, [level1, level2, stopped], 1, 0.9, ipd_choice(1, 60.0, 0.75 + 2IPD_DELTA))
+    r = ipd(:re_shortfall, [level1, level2, stopped], 1, 0.9, ipd_point(1, 60.0, 0.75 + 2IPD_DELTA))
     @test r.Re_shortfall == 0
     @test (r.level, r.t_ads) == (2, 70.0)
     # A line stopped_M1 for the second target only: its Re 0.75 + δ at 70 s counts for the
@@ -111,9 +120,9 @@ ipd_choice(level::Union{Nothing, Integer}, t_ads::Union{Nothing, Real}, Re::Unio
     r = ipd(:re_shortfall, [level1, split], 2, 0.8998, choice)
     @test (r.Re_shortfall, r.level, r.t_ads) == (0, 1, 60.0)
     # Unreachable node and node without a point: empty.
-    r = ipd(:re_shortfall, [level1, level2], 1, 0.9, ipd_choice(2, 80.0, 0.5; unreachable = true))
+    r = ipd(:re_shortfall, [level1, level2], 1, 0.9, ipd_point(2, 80.0, 0.5; unreachable = true))
     @test (r.Re_shortfall, r.level, r.t_ads) === (nothing, nothing, nothing)
-    r = ipd(:re_shortfall, [stopped], 1, 0.9, ipd_choice(nothing, nothing, nothing))
+    r = ipd(:re_shortfall, [stopped], 1, 0.9, nothing)
     @test (r.Re_shortfall, r.level, r.t_ads) === (nothing, nothing, nothing)
 end
 
@@ -145,29 +154,61 @@ end
     @test ipd(:points_above, IPD_LINES_B[1], 80.0) == 0
 end
 
-@testset "IP9 (d) at_frontier: the next P_I level up infeasible in bounds [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]" begin
+@testset "IP9 (d) level_limit: what bounds the chosen P_I level from above [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-23]" begin
     feasible = (level::Integer, Re::Real) -> ipd_line(level, ("found", "found"), [(50.0, 0.85, Re + 2.0^-20), (60.0, 0.9, Re), (80.0, 0.95, Re - 2.0^-6)]; t_star = 60.0)
     # Level 3 is infeasible for the first target and found for the second.
     mixed = ipd_line(3, ("infeasible_in_bounds", "found"), [(50.0, 0.85, 0.8125 + 2.0^-20), (60.0, 0.9, 0.8125), (80.0, 0.89, 0.75)]; t_star = 60.0)
     lines = [feasible(1, 0.75), feasible(2, 0.78125), mixed]
-    @test ipd(:at_frontier, lines, 1, 2) === true
-    @test ipd(:at_frontier, lines, 2, 2) === false
+    chosen = ipd_point(2, 60.0, 0.78125)
+    @test ipd(:level_limit, lines, 1, chosen) === ipd_limit(:box_ceiling)
+    @test ipd(:level_limit, lines, 2, chosen) === ipd_limit(:interior)
     # node_diagnostics passes each target's own status on.
-    chosen = ipd_choice(2, 60.0, 0.78125)
-    @test ipd(:node_diagnostics, lines, 1, 0.9, chosen).at_frontier === true
-    @test ipd(:node_diagnostics, lines, 2, 0.8998, chosen).at_frontier === false
-    # An unreachable node's level is its highest-Pu point, not one set by the t_ads ceiling:
-    # empty there, although the level above is infeasible_in_bounds.
-    @test ipd(:node_diagnostics, lines, 1, 0.9, ipd_choice(2, 80.0, 0.78125; unreachable = true)).at_frontier === nothing
+    @test ipd(:node_diagnostics, lines, 1, 0.9, chosen).level_limit === ipd_limit(:box_ceiling)
+    @test ipd(:node_diagnostics, lines, 2, 0.8998, chosen).level_limit === ipd_limit(:interior)
+    # An unreachable node's level is its highest-Pu point, not one set by the t_ads ceiling,
+    # although the level above is infeasible_in_bounds.
+    unreachable = ipd_point(2, 80.0, 0.78125; unreachable = true)
+    @test ipd(:level_limit, lines, 1, unreachable) === ipd_limit(:unreachable)
+    @test ipd(:node_diagnostics, lines, 1, 0.9, unreachable).level_limit === ipd_limit(:unreachable)
+    # Also at the highest level: unreachable takes precedence over top_level.
+    @test ipd(:level_limit, lines, 1, ipd_point(3, 80.0, 0.75; unreachable = true)) === ipd_limit(:unreachable)
+    # A node without a point.
+    @test ipd(:level_limit, lines, 1, nothing) === ipd_limit(:no_point)
+    @test ipd(:node_diagnostics, lines, 1, 0.9, nothing).level_limit === ipd_limit(:no_point)
     # The top level has no level above.
     top = [feasible(1, 0.75), feasible(2, 0.78125), feasible(3, 0.8125)]
-    @test ipd(:at_frontier, top, 1, 3) === false
-    # Chosen level 2 with Re above level 3's, which is feasible: not at the frontier.
+    @test ipd(:level_limit, top, 1, ipd_point(3, 60.0, 0.8125)) === ipd_limit(:top_level)
+    # Chosen level 2 with Re above level 3's, which is feasible.
     lower = [feasible(1, 0.75), feasible(2, 0.8125), feasible(3, 0.78125)]
-    @test ipd(:at_frontier, lower, 1, 2) === false
-    # The level above stopped_M1: not infeasible_in_bounds.
+    @test ipd(:level_limit, lower, 1, ipd_point(2, 60.0, 0.8125)) === ipd_limit(:interior)
+    # The level above feasible at the box's lower end: feasible, so interior.
+    lower_end = ipd_line(3, ("lower_end_feasible", "lower_end_feasible"), [(40.0, 0.9, 0.75), (80.0, 0.95, 0.625)]; t_star = 40.0)
+    @test ipd(:level_limit, [feasible(1, 0.75), feasible(2, 0.78125), lower_end], 1, chosen) === ipd_limit(:interior)
+    # The level above stopped_M1: neither feasible nor infeasible in bounds.
     stopped = [feasible(1, 0.75), feasible(2, 0.78125), ipd_line(3, ("stopped_M1", "stopped_M1"), [(50.0, 0.85, 0.75)])]
-    @test ipd(:at_frontier, stopped, 1, 2) === false
+    @test ipd(:level_limit, stopped, 1, chosen) === ipd_limit(:above_stopped_M1)
+    # A gap in the levels above the chosen one is refused, naming the missing level.
+    gap = [feasible(1, 0.75), feasible(2, 0.78125), feasible(4, 0.75)]
+    message = try
+        ipd(:level_limit, gap, 1, chosen)
+        ""
+    catch error
+        error isa ArgumentError ? sprint(showerror, error) : "not an ArgumentError: $error"
+    end
+    @test occursin("P_I level 3", message)
+    # Also a gap above the next level up: chosen level 1, level 2 present, level 3 missing.
+    message = try
+        ipd(:level_limit, gap, 1, ipd_point(1, 60.0, 0.75))
+        ""
+    catch error
+        error isa ArgumentError ? sprint(showerror, error) : "not an ArgumentError: $error"
+    end
+    @test occursin("P_I level 3", message)
+    # One concrete return type. Called directly rather than through `ipd` (invokelatest), so
+    # that @inferred sees it; the sandbox was created by an earlier test set.
+    level_limit = sandbox_global(shared_sandbox(IPD_SCRIPT), :level_limit)
+    @test @inferred(level_limit(lines, 1, chosen)) === ipd_limit(:box_ceiling)
+    @test @inferred(level_limit(lines, 1, nothing)) === ipd_limit(:no_point)
 end
 
 @testset "IP9 (e) continuity cost of an M3 pair: Re given up to come within one level of the neighbour [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]" begin
@@ -189,7 +230,7 @@ end
     # jumps.csv rows of a 1 x 2 grid with chosen levels 2 and 5: both nodes of the pair.
     choices = (levels::AbstractMatrix{<:Integer}) -> Dict(
         1 => (;
-            nodes = Dict((1, j) => ipd_choice(levels[1, j], 60.0, Re(levels[1, j])) for j in 1:2),
+            nodes = Dict((1, j) => (; point = ipd_point(levels[1, j], 60.0, Re(levels[1, j]))) for j in 1:2),
             jumps = ipd(:jump_flags, levels),
         ),
     )

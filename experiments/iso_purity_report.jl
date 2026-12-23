@@ -10,8 +10,8 @@
 # Outputs: map.csv (Sec. 10), cells.csv (one row per cell and target: status, the line's
 # point, its M6 magnitudes and flag, whether it was a candidate and chosen), criteria.csv
 # (criterion, target, status, value, limit, detail), diagnostics.csv and jumps.csv (the
-# diagnostics of the amendment of 2026-12-22, reported with no criterion: per node and
-# target, and per node of each M3 pair), pair.csv (override minus departures of
+# diagnostics of the amendments of 2026-12-22 and 2026-12-23, reported with no criterion: per
+# node and target, and per node of each M3 pair), pair.csv (override minus departures of
 # the pair's steady Pu, Re, E_T and productivity, with both run IDs and the productivity
 # basis) and inputs.toml (run IDs, the values used, and the SHA-256 of the tracked files read). Times in s, pressures in Pa, Pu, Re, y_feed and
 # the flow factor 1, E_T in J kg⁻¹, productivity in mol m⁻³ s⁻¹.
@@ -45,7 +45,7 @@ const CELLS_HEADER = [
 const CRITERIA_HEADER = ["criterion", "target", "status", "value", "limit", "detail"]
 const DIAGNOSTICS_HEADER = [
     "node", "y_feed", "flow_factor", "target", "target_purity", "P_I_level", "t_ads_s", "Re", "Re_shortfall",
-    "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above", "at_frontier",
+    "best_P_I_level", "best_t_ads_s", "Re_increase_feasible", "points_above", "level_limit",
 ]
 const JUMPS_HEADER = ["target", "node", "neighbour", "P_I_level", "neighbour_P_I_level", "continuity_cost"]
 const PAIR_HEADER = ["quantity", "unit", "difference", "override_run", "departures_run", "productivity_basis"]
@@ -383,6 +383,53 @@ function line_candidate(line::NamedTuple, target::Integer)
 end
 
 """
+    MapPoint{T <: Real}
+
+The chosen point of a node of the map for one target (`node_choice`): its P_I `level`
+(1-based index on the P_I levels), `t_ads` (s), `P_I` (Pa), `Re` and `Pu` (1),
+`Re_resolution` (1), its own |recovery_step| (M2), `nothing` where it has none
+(`lower_end_feasible` or unreachable); and the flags of map.csv, each a `Bool`:
+`unreachable` (no line reaches the target, the highest-Pu point), `on_bound` (M5) and
+`non_monotone` (M6, the chosen line's). A node without a point has none (`nothing`), so
+that no flag is ever empty.
+
+Ref: [mpc-official-runs plan, Sec. 3.7 (unreachable cell, M2, M5, M6), Sec. 10, amendment 2026-12-23]
+"""
+struct MapPoint{T <: Real}
+    level::Int
+    t_ads::T
+    P_I::T
+    Re::T
+    Pu::T
+    Re_resolution::Union{Nothing, T}
+    unreachable::Bool
+    on_bound::Bool
+    non_monotone::Bool
+end
+
+"""
+    LevelLimits
+
+Holds `LevelLimit`, what bounds a node's chosen P_I level from above for one target
+(`level_limit`: the diagnostics.csv column and the criteria.csv row). A module of its own, so that the values'
+names do not clash with the script's variables:
+- `box_ceiling`: the next level up is `infeasible_in_bounds`, the chosen level set by the
+  t_ads box's ceiling;
+- `interior`: the next level up is feasible (`found` or `lower_end_feasible`), the chosen
+  level preferred by argmax Re and the tie rule;
+- `above_stopped_M1`: the next level up is `stopped_M1`, its feasibility unknown;
+- `top_level`: the chosen level is the highest P_I level;
+- `unreachable`: no level reaches the target, the level that of the highest-Pu point;
+- `no_point`: the node has no point.
+
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-23]
+"""
+module LevelLimits
+    @enum LevelLimit box_ceiling interior above_stopped_M1 top_level unreachable no_point
+end
+using .LevelLimits: LevelLimit
+
+"""
     tie_choice(candidates::AbstractVector, nominal::NamedTuple, scales::NamedTuple) -> NamedTuple{(:choice, :window, :tie_set)}
 
 The map's point among the feasible lines' points `candidates` (`line_candidate`): the
@@ -471,16 +518,14 @@ Reading, not stated in the plan: evaluations failing M1 enter neither that point
 `line_monotonicity`, on any line (the amendment excludes `stopped_M1` lines; a line live
 for one target can hold such an evaluation when the other target's bisection stopped it);
 M1 (`criteria_rows`) counts them.
-Returns the point's `t_ads` (s), `P_I` (Pa), `Re`, `Pu`, `Re_resolution` (its own
-|recovery_step|, or `nothing`), `level`; the flags `unreachable`, `on_bound` (M5) and
-`non_monotone` (M6, the chosen line's); `no_point`; `threshold`, M6's (the chosen point's
-resolution, 0 where it has none); `line_flags`, `line_monotonicity` of every line at that
-threshold; `candidates`, the candidate levels; `tie_set` and `window`. A node with no
-recorded evaluation passing M1 outside stopped lines (every line `stopped_M1`, or none
-passing) has no point: `no_point` is true and the point's fields and flags are `nothing`;
-M1 fails there (`criteria_rows`), and it is not refused.
+Returns `point`, the `MapPoint` (with the flags `unreachable`, `on_bound` (M5) and
+`non_monotone` (M6, the chosen line's)); `threshold`, M6's (the chosen point's resolution,
+0 where it has none); `line_flags`, `line_monotonicity` of every line at that threshold;
+`candidates`, the candidate levels; `tie_set` and `window`. A node with no recorded
+evaluation passing M1 outside stopped lines (every line `stopped_M1`, or none passing) has
+no point: `point` is `nothing`; M1 fails there (`criteria_rows`), and it is not refused.
 
-Ref: [mpc-official-runs plan, Sec. 3.7 (tie rule, unreachable cell, M1, M5, M6), amendment 2026-12-19]
+Ref: [mpc-official-runs plan, Sec. 3.7 (tie rule, unreachable cell, M1, M5, M6), amendments 2026-12-19, 2026-12-23]
 """
 function node_choice(
         lines::AbstractVector, target::Integer, nominal::NamedTuple, scales::NamedTuple, t_box::NTuple{2, Real},
@@ -497,10 +542,8 @@ function node_choice(
         evaluations = [merge(e, (; level = l.level)) for l in live for e in passing(l)]
         if isempty(evaluations)
             return (;
-                t_ads = nothing, P_I = nothing, Re = nothing, Pu = nothing, Re_resolution = nothing, level = nothing,
-                unreachable = nothing, on_bound = nothing, non_monotone = nothing, no_point = true, threshold = 0.0,
-                line_flags = [line_monotonicity(passing(l), 0.0) for l in lines], candidates = Int[], tie_set = 0,
-                window = nothing,
+                point = nothing, threshold = 0.0, line_flags = [line_monotonicity(passing(l), 0.0) for l in lines],
+                candidates = Int[], tie_set = 0, window = nothing,
             )
         end
         e = highest_purity_point(evaluations)
@@ -513,11 +556,11 @@ function node_choice(
     threshold = point.resolution === nothing ? 0.0 : Float64(point.resolution)
     line_flags = [line_monotonicity(passing(l), threshold) for l in lines]
     chosen = findfirst(l -> l.level == point.level, lines)
-    return (;
-        point.t_ads, point.P_I, point.Re, point.Pu, Re_resolution = point.resolution, point.level, unreachable,
-        on_bound = on_bound(point.t_ads, point.P_I, t_box, P_box), non_monotone = line_flags[chosen].flagged,
-        no_point = false, threshold, line_flags, candidates = [c.level for c in candidates], tie_set, window,
+    map_point = MapPoint(
+        point.level, point.t_ads, point.P_I, point.Re, point.Pu, point.resolution, unreachable,
+        on_bound(point.t_ads, point.P_I, t_box, P_box), line_flags[chosen].flagged,
     )
+    return (; point = map_point, threshold, line_flags, candidates = [c.level for c in candidates], tie_set, window)
 end
 
 """
@@ -562,34 +605,35 @@ function target_choices(grid::NamedTuple, target::Integer, nominal::NamedTuple, 
     nodes = Dict(
         key => node_choice(lines, target, nominal, scales, grid.t_box, grid.P_box) for (key, lines) in grid.lines
     )
-    levels = [nodes[(i, j)].level for i in eachindex(grid.y_axis), j in eachindex(grid.f_axis)]
+    point_level = (p::Union{Nothing, MapPoint}) -> p === nothing ? nothing : p.level
+    levels = [point_level(nodes[(i, j)].point) for i in eachindex(grid.y_axis), j in eachindex(grid.f_axis)]
     return (; nodes, jumps = jump_flags(levels))
 end
 
 """
-    re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple) -> NamedTuple{(:Re_shortfall, :level, :t_ads)}
+    re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint}) -> NamedTuple{(:Re_shortfall, :level, :t_ads)}
 
 How far the map's Re at a node lies below its best recorded feasible point: among the
 recorded evaluations passing M1 (`m1_ok`) with purity at least `target_purity` (1), on the
 node's P_I `lines` (`node_grid`) whose status for target `target` is not `stopped_M1`, the
 one of highest Re, an exact tie going to the lower P_I, then the lower t_ads. Returns
-`Re_shortfall` (1), its Re minus the map's `choice.Re` (`node_choice`), floored at 0, and
+`Re_shortfall` (1), its Re minus the map's `point.Re` (`node_choice`), floored at 0, and
 its `level` and `t_ads` (s). Every field is `nothing` at an unreachable node, at a node
-without a point (`choice.no_point`) and where no evaluation qualifies. Reported, with no
+without a point (`point` `nothing`) and where no evaluation qualifies. Reported, with no
 criterion.
 
 Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
 """
-function re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple)
+function re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint})
     empty = (; Re_shortfall = nothing, level = nothing, t_ads = nothing)
-    (choice.no_point || choice.unreachable === true) && return empty
+    (point === nothing || point.unreachable) && return empty
     feasible = [
         merge(e, (; level = l.level)) for l in lines if get(l.summaries[target], "status", nothing) != "stopped_M1"
             for e in l.evaluations if e.m1_ok && e.purity >= target_purity
     ]
     isempty(feasible) && return empty
     best = feasible[argmax([(e.recovery, -e.P_I, -e.t_ads) for e in feasible])]
-    return (; Re_shortfall = max(best.recovery - choice.Re, zero(best.recovery)), best.level, best.t_ads)
+    return (; Re_shortfall = max(best.recovery - point.Re, zero(best.recovery)), best.level, best.t_ads)
 end
 
 """
@@ -620,44 +664,62 @@ Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
 points_above(line::NamedTuple, t_ads::Real) = count(e -> e.m1_ok && e.t_ads > t_ads, line.evaluations)
 
 """
-    at_frontier(lines::AbstractVector, target::Integer, level::Integer) -> Bool
+    level_limit(lines::AbstractVector, target::Integer, point::Union{Nothing, MapPoint}) -> LevelLimit
 
-Whether the chosen P_I `level` of a node is not its top level and the node's next level up
-(`lines`, `node_grid`) has status `infeasible_in_bounds` for target `target`: the chosen
-level set by the t_ads box's ceiling. Reported, with no criterion; M5 counts only points
-exactly on a box end.
+What bounds the chosen P_I level of a node from above for target `target` (`LevelLimits`),
+from its P_I `lines` (`node_grid`) and chosen `point` (`node_choice`): `no_point` without a
+point, `unreachable` at an unreachable node, `top_level` at the highest level of `lines`,
+otherwise by the next level up's status for the target: `box_ceiling` if
+`infeasible_in_bounds`, `above_stopped_M1` if `stopped_M1`, `interior` if `found` or
+`lower_end_feasible`. `unreachable` takes precedence over `top_level`: the level of an
+unreachable node is that of its highest-Pu point, whichever it is. Reported, with no
+criterion. `ArgumentError`, naming the target, when a level
+between the chosen one and the highest of `lines` is missing from them (`node_grid`
+gives every node every level), or the next level up's status is none of these.
 
-Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-23]
 """
-function at_frontier(lines::AbstractVector, target::Integer, level::Integer)
-    above = findfirst(l -> l.level == level + 1, lines)
-    return above !== nothing && get(lines[above].summaries[target], "status", nothing) == "infeasible_in_bounds"
+function level_limit(lines::AbstractVector, target::Integer, point::Union{Nothing, MapPoint})
+    point === nothing && return LevelLimits.no_point
+    point.unreachable && return LevelLimits.unreachable
+    levels = [l.level for l in lines]
+    point.level == maximum(levels) && return LevelLimits.top_level
+    missing_levels = setdiff((point.level + 1):maximum(levels), levels)
+    isempty(missing_levels) || throw(
+        ArgumentError("target $target: the node's P_I lines are at levels $levels, with no P_I level $(join(missing_levels, ", ")) above the chosen level $(point.level)"),
+    )
+    above = findfirst(==(point.level + 1), levels)
+    status = get(lines[above].summaries[target], "status", nothing)
+    status == "infeasible_in_bounds" && return LevelLimits.box_ceiling
+    status == "stopped_M1" && return LevelLimits.above_stopped_M1
+    status in CANDIDATE_STATUSES && return LevelLimits.interior
+    throw(ArgumentError("target $target: P_I level $(point.level + 1) has status $(repr(status)), not one of $LINE_STATUSES"))
 end
 
 """
-    node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple) -> NamedTuple
+    node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint}) -> NamedTuple
 
 The diagnostics of one node for target `target` (purity target `target_purity`, 1) from its
-P_I `lines` (`node_grid`) and map entry `choice` (`node_choice`): `Re_shortfall` with
+P_I `lines` (`node_grid`) and chosen `point` (`node_choice`): `Re_shortfall` with
 `best_level` and `best_t_ads` (s) (`re_shortfall`); `Re_increase_feasible` on the chosen
 line (`re_increase_feasible`), `nothing` where `Re_shortfall` is; `points_above`; and
-`at_frontier`, `nothing` at an unreachable node, whose level is its highest-Pu point and
-not one set by the t_ads ceiling. Every field is `nothing` at a node without a point.
+`level_limit` (`level_limit`), never empty. Every numeric field is `nothing` at a node
+without a point.
 """
-function node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, choice::NamedTuple)
-    if choice.no_point
+function node_diagnostics(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint})
+    limit = level_limit(lines, target, point)
+    if point === nothing
         return (;
             Re_shortfall = nothing, best_level = nothing, best_t_ads = nothing, Re_increase_feasible = nothing,
-            points_above = nothing, at_frontier = nothing,
+            points_above = nothing, level_limit = limit,
         )
     end
-    shortfall = re_shortfall(lines, target, target_purity, choice)
-    line = lines[findfirst(l -> l.level == choice.level, lines)]
+    shortfall = re_shortfall(lines, target, target_purity, point)
+    line = lines[findfirst(l -> l.level == point.level, lines)]
     return (;
         shortfall.Re_shortfall, best_level = shortfall.level, best_t_ads = shortfall.t_ads,
-        Re_increase_feasible = shortfall.Re_shortfall === nothing ? nothing : re_increase_feasible(line, choice.t_ads),
-        points_above = points_above(line, choice.t_ads),
-        at_frontier = choice.unreachable ? nothing : at_frontier(lines, target, choice.level),
+        Re_increase_feasible = shortfall.Re_shortfall === nothing ? nothing : re_increase_feasible(line, point.t_ads),
+        points_above = points_above(line, point.t_ads), level_limit = limit,
     )
 end
 
@@ -694,8 +756,8 @@ function jump_rows(grid::NamedTuple, choices::AbstractDict)
         (target == 2 && grid.pending) && continue
         nodes = choices[target].nodes
         for (a, b) in choices[target].jumps.pairs, (k, neighbour) in ((a, b), (b, a))
-            level, neighbour_level = nodes[k].level, nodes[neighbour].level
-            cost = continuity_cost(grid.lines[k], target, nodes[k].Re, neighbour_level)
+            level, neighbour_level = nodes[k].point.level, nodes[neighbour].point.level
+            cost = continuity_cost(grid.lines[k], target, nodes[k].point.Re, neighbour_level)
             push!(rows, Any["t$target", node_label(k...), node_label(neighbour...), level, neighbour_level, cost])
         end
     end
@@ -708,11 +770,12 @@ end
 The rows of diagnostics.csv in (y_feed, flow_factor) order, per node the targets in
 order: node, y_feed, flow_factor, target, its purity target (1), the map's chosen P_I
 level, t_ads (s) and Re, then `node_diagnostics`: Re_shortfall (1) with the best point's
-P_I level and t_ads (s), Re_increase_feasible (1), points_above and at_frontier; empty
-where a field does not apply. A pending target has its purity target "pending" and
+P_I level and t_ads (s), Re_increase_feasible (1), points_above and level_limit; empty
+where a field does not apply, which for a target that is not pending is never
+level_limit. A pending target has its purity target "pending" and
 nothing else. `choices`: target index => `target_choices`.
 
-Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+Ref: [mpc-official-runs plan, Sec. 3.7, amendments 2026-12-22, 2026-12-23]
 """
 function diagnostic_rows(grid::NamedTuple, choices::AbstractDict)
     rows = Vector{Any}[]
@@ -722,15 +785,13 @@ function diagnostic_rows(grid::NamedTuple, choices::AbstractDict)
             push!(rows, [head; Any["pending"]; fill(nothing, length(DIAGNOSTICS_HEADER) - length(head) - 1)])
             continue
         end
-        c = choices[target].nodes[(i, j)]
-        d = node_diagnostics(grid.lines[(i, j)], target, grid.targets[target], c)
+        p = choices[target].nodes[(i, j)].point
+        d = node_diagnostics(grid.lines[(i, j)], target, grid.targets[target], p)
+        point_fields = p === nothing ? Any[nothing, nothing, nothing] : Any[p.level, p.t_ads, p.Re]
         push!(
             rows, [
-                head;
-                Any[
-                    grid.targets[target], c.level, c.t_ads, c.Re, d.Re_shortfall, d.best_level, d.best_t_ads,
-                    d.Re_increase_feasible, d.points_above, d.at_frontier,
-                ]
+                head; Any[grid.targets[target]]; point_fields;
+                Any[d.Re_shortfall, d.best_level, d.best_t_ads, d.Re_increase_feasible, d.points_above, d.level_limit]
             ],
         )
     end
@@ -741,12 +802,12 @@ end
     diagnostic_criteria_rows(grid::NamedTuple, choices::AbstractDict) -> Vector{Vector{Any}}
 
 The rows criteria.csv adds after M1-M6, per target, both with status "reported" and no
-limit (`node_diagnostics`): `at_frontier`, value the number of nodes at the frontier, the
-detail naming them; `Re_shortfall`, value the largest Re_shortfall (1, empty where no node
+limit (`node_diagnostics`): `level_limit`, value the number of nodes at `box_ceiling`, the
+detail naming them and giving the number of nodes at each value of `LevelLimit`; `Re_shortfall`, value the largest Re_shortfall (1, empty where no node
 has one), the detail naming the nodes that reach it with their best point's P_I level and
 t_ads (s) when it is above 0. A pending target's rows are "not evaluated".
 
-Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
+Ref: [mpc-official-runs plan, Sec. 3.7, amendments 2026-12-22, 2026-12-23]
 """
 function diagnostic_criteria_rows(grid::NamedTuple, choices::AbstractDict)
     rows = Vector{Any}[]
@@ -755,18 +816,19 @@ function diagnostic_criteria_rows(grid::NamedTuple, choices::AbstractDict)
     for target in 1:2
         t = "t$target"
         if target == 2 && grid.pending
-            for m in ("at_frontier", "Re_shortfall")
+            for m in ("level_limit", "Re_shortfall")
                 push!(rows, Any[m, t, "not evaluated", nothing, nothing, "the second target was pending"])
             end
             continue
         end
         nodes = choices[target].nodes
-        d = Dict(k => node_diagnostics(grid.lines[k], target, grid.targets[target], nodes[k]) for k in keys_)
-        frontier = [k for k in keys_ if d[k].at_frontier === true]
+        d = Dict(k => node_diagnostics(grid.lines[k], target, grid.targets[target], nodes[k].point) for k in keys_)
+        ceiling = [k for k in keys_ if d[k].level_limit == LevelLimits.box_ceiling]
+        per_value = join(["$v $(count(k -> d[k].level_limit == v, keys_))" for v in instances(LevelLimit)], "; ")
         push!(
             rows, Any[
-                "at_frontier", t, "reported", length(frontier), nothing,
-                "chosen P_I level below a level infeasible_in_bounds (set by the t_ads box ceiling) at: $(names(frontier))",
+                "level_limit", t, "reported", length(ceiling), nothing,
+                "box_ceiling (next P_I level up infeasible_in_bounds) at: $(names(ceiling)); nodes per value: $per_value",
             ],
         )
         with_shortfall = [k for k in keys_ if d[k].Re_shortfall !== nothing]
@@ -795,8 +857,8 @@ The rows of map.csv (plan Sec. 10) in (y_feed, flow_factor) order: node, y_feed,
 flow_factor, per target its target, t_ads (s), P_I (Pa), Re, Pu, Re resolution and the
 flags unreachable, on_bound, jump, non_monotone, every t2 field empty (`nothing`) when the
 second target is pending, then t2_pending; at a node without a point (`node_choice`
-`no_point`), every field of the target but its Pu_target is empty, which `read_uss_map`
-refuses. `choices`: target index => `target_choices`.
+`point` `nothing`), every field of the target but its Pu_target is empty, which
+`read_uss_map` refuses. `choices`: target index => `target_choices`.
 """
 function map_rows(grid::NamedTuple, choices::AbstractDict)
     rows = Vector{Any}[]
@@ -807,11 +869,15 @@ function map_rows(grid::NamedTuple, choices::AbstractDict)
                 append!(row, fill(nothing, length(CO2CaptureAdsorptionModels.USS_MAP_TARGET_COLUMNS)))
                 continue
             end
-            c = choices[target].nodes[(i, j)]
+            p = choices[target].nodes[(i, j)].point
+            if p === nothing
+                append!(row, Any[grid.targets[target]], fill(nothing, length(CO2CaptureAdsorptionModels.USS_MAP_TARGET_COLUMNS) - 1))
+                continue
+            end
             append!(
                 row, Any[
-                    grid.targets[target], c.t_ads, c.P_I, c.Re, c.Pu, c.Re_resolution, c.unreachable, c.on_bound,
-                    c.no_point ? nothing : choices[target].jumps.flags[i, j], c.non_monotone,
+                    grid.targets[target], p.t_ads, p.P_I, p.Re, p.Pu, p.Re_resolution, p.unreachable, p.on_bound,
+                    choices[target].jumps.flags[i, j], p.non_monotone,
                 ],
             )
         end
@@ -870,7 +936,7 @@ function cell_rows(grid::NamedTuple, choices::AbstractDict)
                     s["target_purity"], s["status"], field(s, "m1"), length(line.evaluations), field(s, "t_ads_s"),
                     field(s, "purity"), field(s, "recovery"), field(s, "E_T_J_per_kg"), field(s, "productivity_mol_m3_s"),
                     field(s, "productivity_basis"), field(s, "recovery_step"), flags.max_Pu_decrease, flags.max_Re_increase,
-                    c.threshold, flags.flagged, line.level in c.candidates, line.level == c.level,
+                    c.threshold, flags.flagged, line.level in c.candidates, c.point !== nothing && line.level == c.point.level,
                 ]
             ],
         )
@@ -898,7 +964,7 @@ evaluated" when its inputs are absent, never "pass"):
 A pending target's rows are all "not evaluated". After the M1-M6 rows of both targets,
 the diagnostics' rows (`diagnostic_criteria_rows`).
 
-Ref: [mpc-official-runs plan, Sec. 3.7 criteria M1-M6, amendment 2026-12-19; amendment 2026-12-22]
+Ref: [mpc-official-runs plan, Sec. 3.7 criteria M1-M6, amendment 2026-12-19; amendments 2026-12-22, 2026-12-23]
 """
 function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTuple)
     rows = Vector{Any}[]
@@ -918,9 +984,9 @@ function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTu
             count(e -> !(e.m1_ok && e.converged && e.fallback != "cap"), l.evaluations) for k in keys_ for l in grid.lines[k]
         )
         stopped = [k for k in keys_ if "stopped_M1" in status_at(k)]
-        unreachable = [k for k in keys_ if nodes[k].unreachable === true]
-        no_point = [k for k in keys_ if nodes[k].no_point]
-        with_point = [k for k in keys_ if !nodes[k].no_point]
+        with_point = [k for k in keys_ if nodes[k].point !== nothing]
+        unreachable = [k for k in with_point if nodes[k].point.unreachable]
+        no_point = [k for k in keys_ if nodes[k].point === nothing]
         push!(
             rows, Any[
                 "M1", t, (failing == 0 && isempty(stopped) && isempty(no_point)) ? "pass" : "fail", failing, 0,
@@ -929,7 +995,7 @@ function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTu
             ],
         )
         ties = [k for k in keys_ if nodes[k].tie_set > 1]
-        no_resolution = [k for k in with_point if nodes[k].Re_resolution === nothing]
+        no_resolution = [k for k in with_point if nodes[k].point.Re_resolution === nothing]
         push!(
             rows, Any[
                 "M2", t, "reported", length(ties), nothing,
@@ -948,21 +1014,21 @@ function criteria_rows(grid::NamedTuple, choices::AbstractDict, nominal::NamedTu
         design = design_node(grid, nominal)
         detail = if design === nothing
             "NOMAD's steady-state optimum (W30) is not available; the design feed (y_feed $(nominal.y_design) v_feed $(nominal.v_design) m s-1) is not a node"
-        elseif nodes[design].no_point
+        elseif nodes[design].point === nothing
             "NOMAD's steady-state optimum (W30) is not available; design node $(node_label(design...)) has no point"
         else
-            c = nodes[design]
+            c = nodes[design].point
             "NOMAD's steady-state optimum (W30) is not available; design node $(node_label(design...)): t_ads $(c.t_ads) s P_I $(c.P_I) Pa"
         end
         push!(rows, Any["M4", t, "not evaluated", nothing, nothing, detail])
-        bound = [k for k in with_point if nodes[k].on_bound]
+        bound = [k for k in with_point if nodes[k].point.on_bound]
         push!(
             rows, Any[
                 "M5", t, "reported", isempty(with_point) ? nothing : length(bound) / length(with_point), nothing,
                 "on a box bound: $(names(bound)); of $(length(with_point)) nodes with a point",
             ],
         )
-        monotone_flags = [k for k in keys_ if nodes[k].non_monotone === true]
+        monotone_flags = [k for k in with_point if nodes[k].point.non_monotone]
         lines_flagged = sum(count(f -> f.flagged, nodes[k].line_flags) for k in keys_)
         push!(
             rows, Any[
