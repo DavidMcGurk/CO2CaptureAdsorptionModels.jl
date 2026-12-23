@@ -6,11 +6,11 @@
 # phase A has its own, experiments/configs/closed_loop_report.toml.
 # Run: julia --project experiments/closed_loop_report.jl experiments/configs/closed_loop_report_phase_b.toml
 #
-# TEMPLATE: every FILL_IN_ name is replaced by the run directory (or file) in the results
-# root once the runs are copied back, in a separate PR; the report refuses a name that is
-# not a directory of the results root. CP4 (determinism) and CP7 (Mac against cluster) are
-# not evaluated in phase B: it has no repeated pair and no Mac run, so [determinism] and
-# [machines] are absent.
+# Phase B (2026-12-22): r1, r3, r4, r8-r11 from cluster array 707346 at 376298a, tasks 1-7
+# in that order, copied back into results/ (file hashes checked against the cluster). The
+# report refuses a name that is not a directory of the results root. CP4 (determinism) and
+# CP7 (Mac against cluster) are not evaluated in phase B: it has no repeated pair and no Mac
+# run, so [determinism] and [machines] are absent.
 seed = 1   # recorded in the provenance; nothing draws from it
 
 # Julia and BLAS threads (A2b W7): the report simulates nothing.
@@ -30,8 +30,8 @@ blas_threads = 1
 # Paths other than array_manifest are relative to the results root or absolute.
 [inputs]
 array_manifest = "experiments/configs/closed_loop/phase_b/cluster/closed_loop_phase_b.toml"
-array_check = "FILL_IN_array_check_closed_loop_phase_b"
-sacct_export = "FILL_IN_sacct_closed_loop_phase_b.txt"
+array_check = "array_check_closed_loop_phase_b_20261222T170557.085Z_376298a"
+sacct_export = "sacct_closed_loop_phase_b_707346.txt"
 backup_log = "/Users/david/Library/Logs/ccam-results-backup.log"
 timed_budget_run = "decision_timing_20261219T180655.039Z_65a3662"
 
@@ -51,37 +51,37 @@ delta_Pu = 0.0015                    # CP8: question 7's band, PROVISIONAL
 [[runs]]
 id = "r1"
 machine = "cluster"
-directory = "FILL_IN_r1"
+directory = "closed_loop_20261222T092637.970Z_376298a"
 
 [[runs]]
 id = "r3"
 machine = "cluster"
-directory = "FILL_IN_r3"
+directory = "closed_loop_20261222T092639.538Z_376298a"
 
 [[runs]]
 id = "r4"
 machine = "cluster"
-directory = "FILL_IN_r4"
+directory = "closed_loop_20261222T092643.328Z_376298a"
 
 [[runs]]
 id = "r8"
 machine = "cluster"
-directory = "FILL_IN_r8"
+directory = "closed_loop_20261222T092624.804Z_376298a"
 
 [[runs]]
 id = "r9"
 machine = "cluster"
-directory = "FILL_IN_r9"
+directory = "closed_loop_20261222T092624.625Z_376298a"
 
 [[runs]]
 id = "r10"
 machine = "cluster"
-directory = "FILL_IN_r10"
+directory = "closed_loop_20261222T092642.532Z_376298a"
 
 [[runs]]
 id = "r11"
 machine = "cluster"
-directory = "FILL_IN_r11"
+directory = "closed_loop_20261222T092633.045Z_376298a"
 
 # CP9: the severe draw under seeds s1-s4.
 [sizing]
