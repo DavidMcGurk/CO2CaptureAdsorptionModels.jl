@@ -1,6 +1,6 @@
 # Sparse GP: the gradient of the collapsed bound
 
-Status: draft, 2026-12-21, for the user to verify. Asked for by the user's choice of option (A) on 2026-12-21: titsias2009 prints no gradients of its bound (spec item M2, as resolved: gradient-based optimisation, gradients not prescribed), and forward-mode automatic differentiation took about 97 % of a fit's time at the launch's size. The code (`collapsed_bound_gradient`, `weighted_parameter_derivatives` in `src/gp/sparse.jl`; `gp_objective_gradient` in `src/gp/models.jl`) follows the equations below; test GS16 checks the result against ForwardDiff's derivative of the bound itself for all four models, with and without jitter, to a relative 1e-8. No numerical result is given here.
+Status: verified, 2026-12-23. Drafted 2026-12-21. Asked for by the user's choice of option (A) on 2026-12-21: titsias2009 prints no gradients of its bound (spec item M2, as resolved: gradient-based optimisation, gradients not prescribed), and forward-mode automatic differentiation took about 97 % of a fit's time at the launch's size. The code (`collapsed_bound_gradient`, `weighted_parameter_derivatives` in `src/gp/sparse.jl`; `gp_objective_gradient` in `src/gp/models.jl`) follows the equations below; test GS16 checks the result against ForwardDiff's derivative of the bound itself for all four models, with and without jitter, to a relative 1e-8. No numerical result is given here.
 
 ## 1. Items used
 
