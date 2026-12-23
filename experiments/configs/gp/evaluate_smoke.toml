@@ -1,0 +1,25 @@
+# Smoke config of experiments/gp_evaluate.jl. Tests GV6 and GV9 (test/gp_evaluate.jl)
+# replace fit_run (and physics in GV6) with paths under mktempdir().
+seed = 20261223   # required of every config; the evaluation draws nothing at random
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+fit_run = "fixture/fit_run"
+physics = ""                 # physics table for the reference curve; empty for none
+state_source = "full_state"
+
+[evaluation]
+domain = [0.12, 0.15]        # cited feed range (plan question 29; Sec. 6)
+band = [0.12, 0.129]         # held-out band (tools/mpc_training_design_launch.toml, [held_out])
+bin_lo = 0.119
+bin_hi = 0.153
+bin_width = 0.001            # plan Sec. 6: 0.12 and 0.129 are edges
+coverage_levels = [0.5, 0.9, 0.95, 0.99]
+
+[evaluation.groups]          # plan Sec. 6; "all" is added
+nominal = ["nominal"]
+mild = ["mild1", "mild2", "mild3", "mild4"]
+severe = ["severe1", "severe2"]

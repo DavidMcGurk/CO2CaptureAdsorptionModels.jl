@@ -67,6 +67,7 @@ const FAST_GROUPS = [
         # (GS1-GS14, GSel1-GSel2, GM1-GM3, GE1-GE3, GF1, GF3).
         "gp_sparse.jl",
         "gp_models.jl",
+        "gp_evaluate.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
         # The combined count of the groups' logs (tools/fast_tier_counts.jl).

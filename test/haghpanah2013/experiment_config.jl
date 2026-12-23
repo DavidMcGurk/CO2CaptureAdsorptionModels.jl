@@ -299,6 +299,8 @@ end
     Base.include(gp_fit, joinpath(root, "experiments", "gp_fit.jl"))
     gp_selection = Module(gensym(:gp_selection))
     Base.include(gp_selection, joinpath(root, "experiments", "gp_selection.jl"))
+    gp_evaluate = Module(gensym(:gp_evaluate))
+    Base.include(gp_evaluate, joinpath(root, "experiments", "gp_evaluate.jl"))
     # PR 2 of the official runs: the reports of items 6, 7a and 5, each checked by its own settings.
     pr2_reports = Dict(
         name => (report_module = Module(gensym(Symbol(name))); Base.include(report_module, joinpath(root, "experiments", name * ".jl")); report_module)
@@ -409,6 +411,8 @@ end
                 @test call_sandbox(gp_fit, :gp_fit_settings, config) isa NamedTuple
             elseif startswith(basename(file), "selection_")
                 @test call_sandbox(gp_selection, :selection_settings, config) isa NamedTuple
+            elseif startswith(basename(file), "evaluate_")
+                @test call_sandbox(gp_evaluate, :evaluate_settings, config) isa NamedTuple
             else
                 @test all(k -> config[k] isa AbstractVector, ("fitting", "test", "validation"))
             end
@@ -674,7 +678,7 @@ end
     @test gp_configs == joinpath.(
         "experiments", "configs",
         [
-            joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
+            joinpath("gp", "evaluate_smoke.toml"), joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
             joinpath("gp", "fit_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
             joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
             "gp_dataset_report.toml", "gp_dataset_report_smoke.toml",

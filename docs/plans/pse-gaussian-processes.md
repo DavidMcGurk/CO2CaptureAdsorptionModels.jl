@@ -67,6 +67,8 @@ On the test runs, per model and output:
   - NLPD: the mean over samples of ½·log(2·pi·sigma_i²) + (y_i − mu_i)²/(2·sigma_i²);
   - both computed per run, then summarised across runs (median and range).
 
+- **Evaluation domain and regions (decided 2026-12-23).** Only test samples with 0.12 <= y_feed <= 0.15 at tau are evaluated: the cited feed range of question 29 (IPCC 2005, Table 2.1; Husebye et al. 2012, Table 1). Test samples outside it exist only through the design's AR(1) feed noise, a provisional unsourced assumption (`tools/mpc_training_design_launch.toml`, `[feed]`); a short literature search (2026-12-23) found no published figure for short-term random variation of coal flue-gas CO2 at a fixed load. The excluded samples and runs are counted at each end and reported. Inside the domain, "inside the training range" means y_feed between the minimum and maximum of the fit's own fitting samples; "below" and "above" are the rest (in the launch, no test sample lies above it, and "below" is the held-out band plus the strip from 0.129 to the training minimum). The band is also reported on its own. Error bins: width 0.001 from 0.119 to 0.153 (so 0.12 and 0.129 are edges), closed below and open above; mean error = mean(mu - y), RMSE = sqrt(mean((mu - y)^2)), pooled over the samples of a bin; plant groups nominal, mild (mild1-mild4), severe (severe1-severe2) and all.
+
 ## 7. Learning curves
 
 "In cycles of data from a mismatched plant, starting from training on the nominal model." Proposed: each model first fitted on the nominal-plant training runs; then refitted with k = 0, k1, k2, ... cycles from the training runs of one mismatched plant added, and scored on that plant's test runs. The subsets are by run and nested (question 4). Hyperparameters warm-started from the nominal fit or refitted: stated in the config.
@@ -156,6 +158,23 @@ Files: `src/gp/sparse.jl` (kernels, exact GP, bound, predictive), `src/gp/models
 | GS13, GS14 | Jitter (D025, added 2026-12-21) | GS13: on a problem with cond(K_mm) < 100, jitter 1e-8 changes the bound and predictive by at most 1e-5 relative; GS14: 1000 coincident inducing inputs fail without jitter and factorise with it | D025 (2) |
 | GF3 | Selection experiment smoke run (added 2026-12-21; experiments rule) | `experiments/gp_selection.jl` smoke config on a fixture: writes the input sets tried with their scores, the m scores and the chosen inputs and m | experiments rule (construction) |
 | GF2 | Each test fails against wrong code | trace term dropped from Eq. (9); sigma^2 left out of the noisy variance; product variance counted twice; psi sign flipped; coverage interval one-sided; se_rho from the diagonal of H instead of its inverse; previous cycle taken as cycle k; selection adding the worst candidate | tests rule |
+
+### 11.3 Test list 3: evaluation of a fit (approved 2026-12-23)
+
+Files: `src/gp/evaluate.jl` (bins, errors, plant groups, regions, run spread), `src/gp/models.jl` (a fit restored from its parameters), `experiments/gp_evaluate.jl` with `experiments/configs/gp/evaluate_smoke.toml`; tests in `test/gp_evaluate.jl`, group `core`. The script reads a fit's run directory (`fit.toml`, `samples.csv`, `inducing.csv`, its `config.toml`) and writes `bins.csv`, `calibration.csv` and `summary.toml`; nothing is refitted.
+
+| ID | What it checks | Expected value and tolerance | Source (tier) |
+|---|---|---|---|
+| GV1 | A fit restored from its run directory | predictive mean and sd at test inputs equal those of the fit in memory to a relative 1e-12 (TOML writes floats that read back exactly; the tolerance allows only for the order of summation) | construction |
+| GV2 | Evaluation samples and domain | every admissible, non-warm-up point of the split's test runs, not thinned, and only those; samples outside 0.12 <= y_feed <= 0.15 left out and counted at each end, both edges included; counts on a 6-run fixture by hand | plan Sec. 3, Sec. 6, question 4 |
+| GV3 | Bins in y_feed at tau | edges from the config (width 0.001 from 0.119 to 0.153; 0.12 and 0.129 are edges exactly); closed below, open above, a value on an edge in the upper bin; a value outside the edges an error naming it | plan Sec. 6 (project definition) |
+| GV4 | Error per bin | mean error = mean(mu - y), RMSE = sqrt(mean((mu - y)^2)), pooled over samples, with sample and run counts; errors (1, -1, 2): 2/3 and sqrt(2) | plan Sec. 6 (project definition) |
+| GV5 | Plant groups | nominal; mild = mild1-mild4; severe = severe1-severe2; all; fixture totals by hand | plan Sec. 6 |
+| GV6 | Physics reference | with a physics table, the same error columns for f_phys alone; without one, no such columns; fixture values by hand | plan Sec. 6 |
+| GV7 | Regions | each evaluated sample in exactly one of inside, below and above the fit's training range; the band also on its own; fixture counts by hand including values on the region edges | plan Sec. 6 |
+| GV8 | Per-run calibration and its summary | NLPD and coverage at each level per run and region (`nlpd`, `coverage`, tested in GM); median, min and max across runs, 1, 2, 3, 10 giving 2.5 and 1-10; a run without samples in a region left out of that region's summary, the number of runs reported | plan Sec. 6 |
+| GV9 | Smoke run on the smoke fit of GF1 | writes the three files with the expected columns; the config passes PF17 | experiments rule |
+| GV10 | Each test fails against wrong code | wrong bin edge; error sign flipped; median of an even count taken as the lower middle value; f_phys columns dropped | tests rule |
 
 ## 12. Open questions
 

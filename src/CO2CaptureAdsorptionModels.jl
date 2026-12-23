@@ -58,6 +58,7 @@ include("gp/sparse.jl")
 include("gp/models.jl")
 include("gp/metrics.jl")
 include("gp/inputs.jl")
+include("gp/evaluate.jl")
 
 export Run, results_root, start_run, finish_run, write_output, create_output, append_output, read_output, run_rng
 export ReferenceEntry, ReferenceCheck, ReferenceStatus, REFERENCE_PASS, REFERENCE_FAIL, REFERENCE_EXCLUDED
@@ -131,6 +132,7 @@ export validation_split, in_band, decision_states, run_orders, learning_curve_cy
 export SEKernel, NARGPKernel, kernel_value, kernel_matrix, exact_log_marginal, exact_predict, collapsed_bound
 export sparse_predict, collapsed_bound_gradient, gp_objective_gradient, GPFit, GPParameters, fit_gp, predict_gp, gp_objective, gp_unpack, gp_parameter_count
 export rho_determination, normal_cdf, normal_quantile, margin, coverage, nlpd, empirical_quantile, run_bootstrap
+export GPStandardisation, restore_gp_fit, feed_bin_edges, feed_bin, prediction_error, binned_errors, plant_group, evaluation_region, run_spread, calibration_by_run
 export gp_input_matrix, gp_output, read_physics, physics_vector, forward_selection, choose_inducing_count, gp_evaluator
 
 end
