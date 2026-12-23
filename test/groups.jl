@@ -53,6 +53,10 @@ const FAST_GROUPS = [
         "iso_purity_report.jl",
         # The map's diagnostics (amendment 2026-12-22 of the plan's Sec. 3.7; IP9).
         "iso_purity_diagnostics.jl",
+        # The interpolation check of the map: its configs (MI1-MI5, no simulation) and its
+        # report on fabricated runs (MI6-MI8).
+        "map_interpolation_configs.jl",
+        "map_interpolation_report.jl",
         "controller_model_report.jl",
         # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
         "omega_report.jl",
