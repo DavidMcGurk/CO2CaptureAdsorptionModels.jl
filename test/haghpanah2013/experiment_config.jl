@@ -693,18 +693,24 @@ end
         "experiments", "configs", ["closed_loop_report.toml", "closed_loop_report_phase_b.toml", "closed_loop_report_smoke.toml"],
     )
     # W28 of the closed-loop plan: the generated sets of phase A (pilot; with the Mac batch and
-    # W21b's config) and phase B (PR B item B10; cluster runs only, so no batch file).
+    # W21b's config), phase B (PR B item B10; cluster runs only, so no batch file) and phase B's
+    # check run r12 (user, 2026-12-23; cluster only).
     pilot_set = joinpath("experiments", "configs", "closed_loop", "pilot")
     phase_b_set = joinpath("experiments", "configs", "closed_loop", "phase_b")
+    check_set = joinpath("experiments", "configs", "closed_loop", "phase_b_check")
     @test closed_loop_generated["configs"] == [
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
+        joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")])
     ]
     @test closed_loop_generated["decision_timing"] == [joinpath(pilot_set, "decision_timing_pilot.toml")]
     @test closed_loop_generated["batches"] == [joinpath(pilot_set, "batch", "closed_loop_pilot.toml")]
-    @test closed_loop_generated["manifests"] ==
-        [joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml"), joinpath(pilot_set, "cluster", "closed_loop_pilot.toml")]
-    @test closed_loop_generated["run_lists"] == [joinpath(phase_b_set, "run_list.toml"), joinpath(pilot_set, "run_list.toml")]
+    @test closed_loop_generated["manifests"] == [
+        joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml"), joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml"),
+        joinpath(pilot_set, "cluster", "closed_loop_pilot.toml"),
+    ]
+    @test closed_loop_generated["run_lists"] ==
+        [joinpath(phase_b_set, "run_list.toml"), joinpath(check_set, "run_list.toml"), joinpath(pilot_set, "run_list.toml")]
     @test sort(pr2_report_configs) == joinpath.(
         "experiments", "configs",
         sort([name * suffix for name in ("omega_report", "iso_purity_report", "controller_model_report") for suffix in (".toml", "_smoke.toml")]),
