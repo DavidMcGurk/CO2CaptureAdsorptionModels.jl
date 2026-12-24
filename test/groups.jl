@@ -71,7 +71,9 @@ const FAST_GROUPS = [
         # (GS1-GS14, GSel1-GSel2, GM1-GM3, GE1-GE3, GF1, GF3).
         "gp_sparse.jl",
         "gp_models.jl",
+        # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).
         "gp_evaluate.jl",
+        "gp_learning_curve.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
         # The combined count of the groups' logs (tools/fast_tier_counts.jl).

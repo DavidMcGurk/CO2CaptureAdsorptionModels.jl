@@ -1,7 +1,8 @@
 # Shared parts of the PSE Gaussian-process experiments (experiments/gp_fit.jl,
-# experiments/gp_selection.jl; docs/plans/pse-gaussian-processes.md, Secs. 3-7): the
-# config tables, the runs of the launch with their split, the thinned fitting samples and
-# inducing inputs, and the validation scores. Paths in a config are relative to the
+# experiments/gp_selection.jl, experiments/gp_evaluate.jl, experiments/gp_learning_curve.jl;
+# docs/plans/pse-gaussian-processes.md, Secs. 3-7): the config tables, the runs of the
+# launch with their split, the thinned fitting samples and inducing inputs, the
+# validation scores and the evaluation domain. Paths in a config are relative to the
 # repository root or absolute.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
@@ -190,4 +191,21 @@ function gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real)
         )
     end
     return record
+end
+
+"""
+    domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real, Real}) -> NamedTuple
+
+The samples with domain[1] <= y_feed <= domain[2] (`kept`), the numbers left out
+`below` and `above` the domain, and the runs that lost samples at each end
+(`runs_below`, `runs_above`, sorted).
+"""
+function domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real, Real})
+    low = filter(s -> s.y_feed < domain[1], samples)
+    high = filter(s -> s.y_feed > domain[2], samples)
+    kept = filter(s -> domain[1] <= s.y_feed <= domain[2], samples)
+    return (;
+        kept, below = length(low), above = length(high),
+        runs_below = sort!(unique(s.run_id for s in low)), runs_above = sort!(unique(s.run_id for s in high)),
+    )
 end
