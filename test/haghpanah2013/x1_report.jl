@@ -677,6 +677,13 @@ end
         @test isfile(path)
         isfile(path) && @test eb_csv_rows(path).header == EB_REPORT_HEADERS[file]
     end
+    # T6-12 (b) (item 1, docs/plans/mpc-official-runs-tests.md): the smoke config has no [[gap]],
+    # so gap.csv is written with its header only.
+    @testset "T6-12 (b): without [[gap]], gap.csv holds its header and no rows [item 1; report output convention]" begin
+        @test !haskey(parsed, "gap")
+        path = joinpath(directory, "gap.csv")
+        @test isfile(path) && isempty(eb_csv_rows(path).rows)
+    end
 end
 
 # ---- EB45 (d): the report reads the fronts after a start-up transient -------------

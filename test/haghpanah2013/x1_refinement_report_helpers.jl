@@ -14,25 +14,31 @@ const EB24_B = 0.02     # 1/s
 const EB24_RHO = 0.5    # contraction per cycle of the plain runs
 const EB24_NOISE = 1.0e-7
 const EB24_CAP_K = 5.0  # 1/m², the second-order term that pushes the observed order above 1
+# EB38's constants (test/haghpanah2013/x1_fine_time_report.jl), here so that the item 1 gap
+# tests (table6_gap_report.jl) can use them without including a file that holds test sets.
+const EB38_K = 0.01             # 1/s², the second-order time term that caps both time studies at order 1
+const EB39_OSC = 0.05           # recovery added at nf80_05: CTF_newton oscillatory for v5-recovery
+const EB38_T6_ERRORS = [5.0, 2.0, 0.4, 0.3, 0.2, 0.1, 0.05, 0.6]   # EB24's Table 6 plain runs (a D001 cycle)
 
 eb24_L() = haghpanah2013_parameters().column.L
 eb24_h(ncells::Integer) = eb24_L() / ncells
 
 """
-    eb24_tau(ncells::Integer, max_dt::Real; table6::Bool = false) -> Float64
+    eb24_tau(ncells::Integer, max_dt::Real; table6::Bool = false, P_L::Real = 7000.0) -> Float64
 
 The step measure (s) of one cycle on Mocca's schedule at `max_dt` (s), from
-`Mocca.cycle_schedule` of the base (or Table 6, 0.07 bar) cycle, computed here, not by the
+`Mocca.cycle_schedule` of the base cycle, or with `table6` of the Table 6 cycle at the
+evacuation pressure `P_L` (Pa; by default the row at 0.07 bar), computed here, not by the
 report.
 """
-function eb24_tau(ncells::Integer, max_dt::Real; table6::Bool = false)
-    p = table6 ? haghpanah2013_parameters(table6_operating(7000.0)) : haghpanah2013_parameters()
+function eb24_tau(ncells::Integer, max_dt::Real; table6::Bool = false, P_L::Real = 7000.0)
+    p = table6 ? haghpanah2013_parameters(table6_operating(P_L)) : haghpanah2013_parameters()
     dt = Mocca.cycle_schedule(cycle_process(p; ncells, max_dt, first_dt = 0.05 * max_dt, keep_step_pattern = false))[2]
     return step_measure(dt)
 end
 
-eb24_offset(ncells::Integer, max_dt::Real; table6::Bool = false) =
-    EB24_A * eb24_h(ncells) + EB24_B * eb24_tau(ncells, max_dt; table6)
+eb24_offset(ncells::Integer, max_dt::Real; table6::Bool = false, P_L::Real = 7000.0) =
+    EB24_A * eb24_h(ncells) + EB24_B * eb24_tau(ncells, max_dt; table6, P_L)
 
 # The bracket case: levels 1.6, 1.8, 2.0 s at N = 80, the finest cut by EB24_CUTS[1] extra
 # ministeps and the middle by EB24_CUTS[2] (written into timing.csv by eb24_cut!).

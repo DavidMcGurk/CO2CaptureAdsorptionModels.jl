@@ -11,9 +11,11 @@
 # from src/refinement.jl: observed orders, limits and errors per sequence, the
 # two-variable error at every pair of a combination, the corners, the distance of the
 # plain runs from the cyclic steady state, the iteration-error check, the bed-end
-# summaries and the comparison of replaced runs. The reference file and the observable map
-# are only read; nothing is simulated, though the processes are built to read their
-# schedules.
+# summaries and the comparison of replaced runs; and, for item 1 of the official runs
+# (docs/plans/mpc-official-runs.md Sec. 6.1, amended 2026-12-23), gap.csv, the gap to the
+# Table 6 rows at 0.02 and 0.07 bar with Ward and Pini's values beside it. The reference
+# files and the observable map are only read; nothing is simulated, though the processes
+# are built to read their schedules.
 #
 #     julia --project experiments/x1_report.jl experiments/configs/x1_report.toml
 # Base.include: the tests include this script into a bare Module(), which has no `include`.
@@ -163,6 +165,32 @@ const TOLERANCE_CHOICE_HEADER = [
     "newton_stalled", "newton_last_change", "css_tol", "note",
 ]
 
+"""
+    GAP_HEADER -> Vector{String}
+
+Columns of `gap.csv` (item 1, the Table 6 rows at 0.02 and 0.07 bar; plan Sec. 6.1, amended
+2026-12-23): per `[[gap]]` table and entry, the combination, map point, row label, reference
+id, unit, bound and productivity basis (from the map row), the reference value and atol; the
+plant pair (N, `max_dt` in s), its run with the run's commit and Manifest.toml hash (its
+provenance.toml) and value, and for a bound entry whether that value meets the bound
+(φ ≥ value - atol); the finest pair with a run, likewise, its `e_d`, its `bar` and
+`missing_parts` from targets.csv (`finest_bar`, `finest_missing_parts`: the bar the band
+uses), the estimate (the finest value minus `e_d`, no fallback) and the gap (estimate minus the reference value,
+signed); decision 1's fields at the plant pair, copied from targets.csv's `newton` row
+(`bar`, `missing_parts`, `within_atol_over_3`, `smallest_pair`, `smallest_pair_met`); F18's
+band (`gap_band`, with the finest pair's bar); the T3 flag (`t3_flag`); per Ward and Pini
+colour (blue, orange) the ward2022 id, value, atol, label and basis, shown beside the row
+with no comparison; and a note. Every value in the entry's unit.
+"""
+const GAP_HEADER = [
+    "combined", "point", "row_label", "id", "unit", "bound", "basis", "reference_value", "atol", "plant_ncells",
+    "plant_max_dt_s", "plant_run", "plant_commit", "plant_manifest_sha256", "plant_value", "plant_meets_bound",
+    "finest_ncells", "finest_max_dt_s", "finest_run", "finest_commit", "finest_manifest_sha256", "finest_value", "e_d",
+    "finest_bar", "finest_missing_parts", "estimate", "gap", "bar", "missing_parts", "within_atol_over_3", "smallest_pair",
+    "smallest_pair_met", "band", "t3_flag", "blue_id", "blue_value", "blue_atol", "blue_label", "blue_basis", "orange_id", "orange_value",
+    "orange_atol", "orange_label", "orange_basis", "note",
+]
+
 const NOT_AN_ERROR_ESTIMATE = "not an error estimate"
 const PE_H_NOTE = "Pe_h varies in time with the inlet-face state (U1 (b)); written at one state per level (decision M9)"
 const LOWER_BOUND_NOTE = "lower bound: the change from one cycle to the next, not the distance to the cyclic steady state (decision M14; plan default 19)"
@@ -175,14 +203,17 @@ const UNVERIFIED_NOTE = "discarded: step patterns not verified (a cycle read was
 # The entries of an x1_report config; any other is refused.
 const REPORT_ENTRIES = (
     "seed", "execution", "inputs", "sequences", "fixed_n", "corners", "newton_plain", "tolerance_sets", "noise_floor",
-    "peclet", "plant", "refinement", "combined", "bed_end", "bed_end_sequences", "replaced_runs",
+    "peclet", "plant", "refinement", "combined", "bed_end", "bed_end_sequences", "replaced_runs", "gap",
 )
-const INPUTS_ENTRIES = ("observable_map", "reference_file")
+# beside_reference_file: the ward2022 file of [[gap.beside]] (item 1).
+const INPUTS_ENTRIES = ("observable_map", "reference_file", "beside_reference_file")
 const SEQUENCE_ENTRIES = ("name", "variable", "runs", "noise_set")
 const REFINEMENT_ENTRIES = ("formal_order", "flag_factor")
 const COMBINED_ENTRIES = ("name", "space", "time", "time_fine")
-# A fine time set (`time_fine`, D018): the shared run and two finer steps, so the shared run is its level 3.
-const FINE_SET_LEVELS = 3
+# A fine time set (`time_fine`, D018): the shared run and two finer steps, so the shared run is
+# its level 3; or the shared run and three finer steps, the four-run layout of item 1's Q2 (a)
+# (T6-11), with the limit and order from the finest three and the shared run its level 4.
+const FINE_SET_LEVELS = (3, 4)
 const BED_END_ENTRIES = ("runs",)
 const REPLACED_ENTRIES = ("name", "old", "new")
 const FIXED_N_ENTRIES = ("name", "runs")
@@ -193,6 +224,32 @@ const NOISE_FLOOR_ENTRIES = ("last_cycles",)
 const PECLET_ENTRIES = ("Pbar", "Tbar", "label")
 const FRONT_WIDTH_ENTRIES = ("id", "source", "kind", "column", "levels", "entries", "class", "point", "ncells")
 const PLANT_ENTRIES = ("entries", "reported", "runs", "finest", "margin")
+const GAP_ENTRIES = ("point", "combined", "plant_ncells", "plant_max_dt", "entries", "reported_beside", "beside")
+const GAP_BESIDE_ENTRIES = ("entry", "ids")
+# The Table 6 rows of item 1, as map point labels: 0.02 and 0.07 bar only (plan decision 2, 2026-12-15).
+const GAP_POINTS = ("table6_002", "table6_007")
+# T3 applies to the 0.07 bar row only (plan T3, amended 2026-12-23).
+const T3_POINT = "table6_007"
+# Both rows are seen data (reproduction plan, "Seen and unseen data", amended 2026-12-23; plan decision 2).
+const SEEN_ROW_LABEL = "calibration fit (seen row)"
+# A beside_reference_file must be one of the reference files, which are only read.
+const BESIDE_REFERENCE_DIR = joinpath("test", "reference")
+# Ward and Pini's bars beside a row (plan Sec. 6.1 bullet 3, amended 2026-12-23, Q5 (a); ward2022
+# V1, V2, U2; ward2022.toml notes 1-3): labels per colour, and basis and note per V1/V2 and colour.
+const BESIDE_COLOURS = ("blue", "orange")
+const BESIDE_LABELS = Dict(
+    "blue" => "another implementation (Ward and Pini)", "orange" => "Haghpanah et al. as plotted by Ward and Pini (U2)",
+)
+const BESIDE_BASIS = Dict(
+    ("v1", "blue") => "bed volume, SI Eq. (39)", ("v1", "orange") => "bed volume, Haghpanah Figure 12 x (1 - epsilon) (U2)",
+    ("v2", "blue") => "", ("v2", "orange") => "",
+)
+const BESIDE_NOTES = Dict(
+    ("v1", "blue") => "", ("v1", "orange") => "",
+    ("v2", "blue") => "pump efficiency eta(p), Eq. (11), differs", ("v2", "orange") => "Table 6 energy as plotted (U2)",
+)
+# point_label counts P_L in hundredths of a bar.
+const POINT_LABEL_STEPS_PER_BAR = 100
 
 """
     text_entry(table::AbstractDict, name::AbstractString, table_name::AbstractString) -> String
@@ -372,8 +429,10 @@ cycles of part (iii)) and `plant` (`entries` checked and `reported` ids, `runs`,
 `finest`, `margin`: `""` until set, else a positive number in the unit of the entries),
 or `nothing`; `refinement` (`formal_order`, `flag_factor`, or `nothing`) and `combined`
 (`name`, `space`, `time`, and `time_fine`, the fine time set of D018, or `nothing`;
-`check_refinement_names`). A run list may be empty, and a single run ID `""`, as placeholders for
-runs not made yet; such an entry is skipped. Any unknown or missing entry is refused.
+`check_refinement_names`); `gap`, the `[[gap]]` tables of item 1 (`gap_settings`), with
+`[inputs] beside_reference_file` (`beside_reference_path`), or `nothing`. A run list may be
+empty, and a single run ID `""`, as placeholders for runs not made yet; such an entry is
+skipped. Any unknown or missing entry is refused.
 """
 function x1_report_settings(config::AbstractDict, repository::AbstractString)
     check_known_entries(config, REPORT_ENTRIES; table_name = "x1_report config")
@@ -383,6 +442,7 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
     inputs = (;
         observable_map = joinpath(repository, text_entry(inputs_table, "observable_map", "inputs")),
         reference_file = joinpath(repository, text_entry(inputs_table, "reference_file", "inputs")),
+        beside_reference_file = beside_reference_path(inputs_table, repository),
     )
     isfile(inputs.observable_map) || throw(ArgumentError("[inputs] observable_map: no file $(repr(inputs.observable_map))"))
     parsed_map = TOML.parsefile(inputs.observable_map)
@@ -474,9 +534,12 @@ function x1_report_settings(config::AbstractDict, repository::AbstractString)
             throw(ArgumentError("[replaced_runs] $(table["name"]): $(length(old)) old runs but $(length(new)) new ones"))
         (; name = table["name"], old, new)
     end
+    ward = inputs.beside_reference_file === nothing ? nothing :
+        Dict(entry.id => entry for entry in load_reference(inputs.beside_reference_file))
+    gap = gap_settings(config, map, sequences, combined, ward)
     settings = (;
         inputs, map, reference, sequences, fixed_n, corners, pairs, tolerance_sets, last_cycles, peclet, plant,
-        refinement, combined, bed_end, bed_end_sequences, replaced,
+        refinement, combined, bed_end, bed_end_sequences, replaced, gap,
     )
     check_refinement_names(settings)
     return settings
@@ -488,10 +551,10 @@ end
 An `ArgumentError` naming it for a `noise_set` that names no `[[tolerance_sets]]` entry,
 or a `[[combined]]` entry whose `space` is not an N sequence or whose `time` is not a
 `max_dt` sequence of `[[sequences]]`, or whose optional `time_fine` (the fine time set,
-D018; item 25) is not a `max_dt` sequence other than `time`, of exactly three runs, whose
-first run is `time`'s last; two entries with the same `time` must have the same
-`time_fine`. W8b tables need `[refinement]`: a `noise_set`, `[[combined]]` or
-`[[bed_end_sequences]]` without it is refused.
+D018; item 25) is not a `max_dt` sequence other than `time`, of three runs (or four, T6-11),
+whose first run is `time`'s last; two entries with the same `time` must have the same
+`time_fine`. W8b tables need `[refinement]`: a `noise_set`, `[[combined]]`,
+`[[bed_end_sequences]]` or `[[gap]]` without it is refused.
 """
 function check_refinement_names(settings::NamedTuple)
     sets = Set(set.name for set in settings.tolerance_sets)
@@ -514,9 +577,9 @@ function check_refinement_names(settings::NamedTuple)
             throw(ArgumentError("combined $(c.name): time $(c.time) has time_fine $(repr(c.time_fine)), but combined $name gives it time_fine $(repr(fine)); entries with the same time must have the same time_fine"))
     end
     used = any(sequence -> sequence.noise_set !== nothing, settings.sequences) || !isempty(settings.combined) ||
-        !isempty(settings.bed_end_sequences)
+        !isempty(settings.bed_end_sequences) || !isempty(settings.gap)
     (used && settings.refinement === nothing) &&
-        throw(ArgumentError("noise_set, [[combined]] and [[bed_end_sequences]] need a [refinement] table"))
+        throw(ArgumentError("noise_set, [[combined]], [[bed_end_sequences]] and [[gap]] need a [refinement] table"))
     return nothing
 end
 
@@ -525,7 +588,8 @@ end
 
 An `ArgumentError` naming the entry and the value unless the `time_fine` of `[[combined]]`
 entry `c` is absent or a `max_dt` sequence of `[[sequences]]` other than `c.time`, with
-exactly three runs, the first of them `c.time`'s last run, the shared run (item 25, D018).
+three runs, or four (`FINE_SET_LEVELS`; the layout of item 1's Q2 (a), T6-11), the first of
+them `c.time`'s last run, the shared run (item 25, D018).
 """
 function check_time_fine(settings::NamedTuple, c::NamedTuple)
     c.time_fine === nothing && return nothing
@@ -535,9 +599,9 @@ function check_time_fine(settings::NamedTuple, c::NamedTuple)
     (k !== nothing && settings.sequences[k].variable == "max_dt") ||
         throw(ArgumentError("$what is not a max_dt sequence of [[sequences]]"))
     fine = settings.sequences[k]
-    isempty(fine.runs) && throw(ArgumentError("$what is empty (a placeholder): a fine time set needs its three runs"))
-    length(fine.runs) == FINE_SET_LEVELS ||
-        throw(ArgumentError("$what has $(length(fine.runs)) runs; a fine time set has exactly $FINE_SET_LEVELS"))
+    isempty(fine.runs) && throw(ArgumentError("$what is empty (a placeholder): a fine time set needs its runs"))
+    length(fine.runs) in FINE_SET_LEVELS ||
+        throw(ArgumentError("$what has $(length(fine.runs)) runs; a fine time set has $(join(FINE_SET_LEVELS, " or "))"))
     time = settings.sequences[findfirst(sequence -> sequence.name == c.time, settings.sequences)]
     (!isempty(time.runs) && first(fine.runs) == last(time.runs)) ||
         throw(ArgumentError("$what starts at $(first(fine.runs)), not at the finest run $(isempty(time.runs) ? "(none)" : last(time.runs)) of time $(c.time)"))
@@ -652,7 +716,8 @@ end
     load_run(root::AbstractString, id::AbstractString) -> NamedTuple
 
 The finished run `id` in the results `root`, read from its `config.toml` copy,
-`provenance.toml` (which must hold an `end_time`) and outputs: `id`, `script`
+`provenance.toml` (which must hold an `end_time`; its `commit` and `manifest_sha256`, or
+`nothing`, are kept) and outputs: `id`, `script`
 (`breakthrough`, `cycle`, `css_cycle`, from the config's tables), the parameters `p` with
 the run's departures, `point` (`point_label`) and `case_point` (without departures),
 the solver settings, `route`, the settings of its script that change the values read
@@ -689,6 +754,7 @@ function load_run(root::AbstractString, id::AbstractString)
     css_tol = script == "css_cycle" ? positive_real(config_table(config, "css"), "tol", "1"; table_name = "css") : nothing
     run = (;
         id, script, p, point = point_label(config, departures), case_point = point_label(config, []),
+        commit = get(provenance, "commit", nothing), manifest_sha256 = get(provenance, "manifest_sha256", nothing),
         ncells = positive_integer(numerics, "ncells"), solver_settings(numerics)..., route, css_tol, timing,
         # Filled by level_measure on first use (W8b).
         measures = Dict{String, NamedTuple}(),
@@ -1667,11 +1733,14 @@ the sequence's nonlinear tolerance, read by `getter(run, id)` (a usable value or
 `nothing`), where `same_steps(run, tighter, id)` says the two step patterns are the same
 (`step_patterns`, for map rows, as noise floor part (i) of W8a).
 `noise` is `nothing` with a note where it cannot be measured; `borrowed` when the set's run
-is not a level of the sequence (D016).
+is not a level of the sequence (D016). With `across` (`map_across`), a set at another
+operating point than the sequence's finest run, where the observable does not apply as
+given, reads it at the set's runs as if at their point (D016: TR and item 1's 0.02 bar
+sequences borrow the floor at 0.07 bar), noted as such.
 """
 function solver_noise(
         settings::NamedTuple, runs::AbstractDict, getter::Function, sequence::NamedTuple, id::AbstractString;
-        same_steps::Function = (run, tighter, id) -> true,
+        same_steps::Function = (run, tighter, id) -> true, across::Union{Nothing, Function} = nothing,
     )
     none = (; noise = nothing, set = something(sequence.noise_set, ""), run = "", borrowed = nothing)
     sequence.noise_set === nothing && return (; none..., note = "no noise_set: U1 not applied")
@@ -1684,6 +1753,15 @@ function solver_noise(
     run, tighter = members[k], members[k + 1]
     borrowed = !(run.id in sequence.runs)
     a, b = getter(run, id), getter(tighter, id)
+    if a === missing && b === missing && across !== nothing && run.case_point != runs[last(sequence.runs)].case_point
+        va, vb = across(run, id), across(tighter, id)
+        (va === missing || vb === missing || !(usable(va) isa Real) || !(usable(vb) isa Real)) &&
+            return (; none..., run = run.id, borrowed, note = "no noise floor for $id in set $(set.name): U1 not applied")
+        step_patterns(run, va, tighter, vb) == "same" ||
+            return (; none..., run = run.id, borrowed, note = "noise set $(set.name): step patterns not the same for $id ($(DISCARDED_NOTE)): U1 not applied")
+        note = "floor read at $(run.case_point), the point of set $(set.name) (D016)"
+        return (; noise = abs(usable(va) - usable(vb)), set = set.name, run = run.id, borrowed, note)
+    end
     # `nothing` (excluded or missing) or `missing` (the row does not apply to the set's runs).
     (a isa Real && b isa Real) ||
         return (; none..., run = run.id, borrowed, note = "no noise floor for $id in set $(set.name): U1 not applied")
@@ -1837,6 +1915,25 @@ map_same_steps(values::AbstractDict) = (run::NamedTuple, tighter::NamedTuple, id
 step_patterns(run, values[run.id][id], tighter, values[tighter.id][id]) == "same"
 
 """
+    map_across(rows::AbstractVector{<:NamedTuple}) -> Function
+
+`(run, id) -> value`: the `run_values` entry of map row `id` of `rows` at `run`, read as if
+the row were at the run's operating point (its output, cycle and other conditions as
+given), or `missing` where it does not apply there even so: the observable of a solver floor
+borrowed from a tolerance set at another operating point (D016, `solver_noise`).
+"""
+function map_across(rows::AbstractVector{<:NamedTuple})
+    by_id = Dict(row.id => row for row in rows)
+    return (run::NamedTuple, id::AbstractString) -> begin
+        row = get(by_id, id, nothing)
+        row === nothing && return missing
+        shifted = (; row..., point = run.case_point)
+        applies(shifted, run) || return missing
+        run_values(run, NamedTuple[shifted])[id]
+    end
+end
+
+"""
     bed_end_ids(run::NamedTuple) -> Vector{String}
 
 The bed-end observables of a run with `bed_end_flows.csv`: per step and device of its
@@ -1882,11 +1979,12 @@ function refinement_rows(settings::NamedTuple, runs::AbstractDict, values::Abstr
     rows, results = Vector{Any}[], Dict{Tuple{String, String}, NamedTuple}()
     getter = map_getter(values)
     same = map_same_steps(values)
+    across = map_across(settings.map)
     for sequence in settings.sequences
         levels = [runs[id] for id in sequence.runs]
         length(levels) >= 3 || continue
         for row in settings.map
-            noise = solver_noise(settings, runs, getter, sequence, row.id; same_steps = same)
+            noise = solver_noise(settings, runs, getter, sequence, row.id; same_steps = same, across)
             r = refinement_result(sequence, levels, getter, row.id, noise, settings.refinement)
             r === nothing && continue
             results[(sequence.name, row.id)] = r
@@ -2008,7 +2106,7 @@ end
     combination_levels(settings::NamedTuple, runs::AbstractDict, c::NamedTuple) -> NamedTuple
 
 The runs of `[[combined]]` entry `c`: the time sequence's runs, followed, where `c` has a
-fine time set (`time_fine`, D018), by that set's runs finer than the shared run (`fine`,
+fine time set (`time_fine`, D018; three runs, or four, T6-11), by that set's runs finer than the shared run (`fine`,
 the set, else `nothing`), all coarse to fine; and the space sequence's runs coarse to fine
 up to the one at the time sequence's N, the shared point (W8b question 1: BN's triple
 ending at 800); an `ArgumentError` if the finest run of the time sequence is not a level
@@ -2253,6 +2351,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
     refinement === nothing && return rows, corner_rows
     getter = map_getter(values)
     same = map_same_steps(values)
+    across = map_across(settings.map)
     two_by = Dict{Tuple{String, String}, NamedTuple}()
     guarded = NamedTuple[]
     for c in settings.combined
@@ -2262,7 +2361,7 @@ function target_rows(settings::NamedTuple, runs::AbstractDict, ordered::Abstract
         τ_shared = level_measure(levels.shared, "max_dt").h
         for row in settings.map
             (row.atol === nothing || row.class != "limit" || !haskey(values[levels.shared.id], row.id)) && continue
-            space_noise = solver_noise(settings, runs, getter, space_seq, row.id; same_steps = same)
+            space_noise = solver_noise(settings, runs, getter, space_seq, row.id; same_steps = same, across)
             space = refinement_result(space_seq, levels.space_runs, getter, row.id, space_noise, refinement)
             time = get(results, (levels.time.name, row.id), nothing)
             fine = levels.fine === nothing ? nothing : get(results, (levels.fine.name, row.id), nothing)
@@ -2611,8 +2710,9 @@ end
 """
     refinement_outputs(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, root::AbstractString) -> Tuple
 
-The W8b outputs as `file => text` pairs; with no `[refinement]` table, each with its
-header only, but for `bed_end.csv` and `replaced_runs.csv`, which need no method.
+The W8b outputs and item 1's `gap.csv` (`gap_rows`) as `file => text` pairs; with no
+`[refinement]` table, each with its header only, but for `bed_end.csv` and
+`replaced_runs.csv`, which need no method.
 """
 function refinement_outputs(settings::NamedTuple, runs::AbstractDict, ordered::AbstractVector{<:NamedTuple}, values::AbstractDict, root::AbstractString)
     refined = settings.refinement !== nothing
@@ -2626,7 +2726,335 @@ function refinement_outputs(settings::NamedTuple, runs::AbstractDict, ordered::A
         "iterative_error_check.csv" => table_text(ITERATIVE_ERROR_HEADER, refined ? iterative_error_rows(settings, runs, values, results) : Vector{Any}[]),
         "bed_end.csv" => table_text(BED_END_HEADER, bed_end_summary_rows(ordered)),
         "replaced_runs.csv" => table_text(REPLACED_HEADER, replaced_rows(settings, root)),
+        "gap.csv" => table_text(GAP_HEADER, refined ? gap_rows(settings, runs, values, results, targets) : Vector{Any}[]),
     )
+end
+
+# ---- Item 1: gap.csv (docs/plans/mpc-official-runs.md Sec. 6.1, amended 2026-12-23) ----
+
+"""
+    beside_reference_path(inputs::AbstractDict, repository::AbstractString) -> Union{Nothing, String}
+
+`[inputs] beside_reference_file` (item 1): `nothing` if absent, else the path, relative to
+`repository` or absolute, of an existing file in the repository's `test/reference/` (the
+reference files, which are only read); an `ArgumentError` naming the path otherwise.
+"""
+function beside_reference_path(inputs::AbstractDict, repository::AbstractString)
+    haskey(inputs, "beside_reference_file") || return nothing
+    path = normpath(joinpath(repository, text_entry(inputs, "beside_reference_file", "inputs")))
+    isfile(path) || throw(ArgumentError("[inputs] beside_reference_file: no file $(repr(path))"))
+    startswith(path, normpath(joinpath(repository, BESIDE_REFERENCE_DIR, ""))) ||
+        throw(ArgumentError("[inputs] beside_reference_file $(repr(path)) is outside $(BESIDE_REFERENCE_DIR)/ of the repository, where the reference files are"))
+    return path
+end
+
+"""
+    name_list(table::AbstractDict, name::AbstractString, what::AbstractString) -> Vector{String}
+
+The entry `name` of `table`, a non-empty list of distinct non-empty strings, or an
+`ArgumentError` naming `what`, the entry and the value.
+"""
+function name_list(table::AbstractDict, name::AbstractString, what::AbstractString)
+    value = get(table, name, nothing)
+    (value isa AbstractVector && !isempty(value) && all(x -> x isa AbstractString && !isempty(x), value)) ||
+        throw(ArgumentError("$what: $name must be a non-empty list of names, got $(repr(value))"))
+    allunique(value) || throw(ArgumentError("$what: $name must be distinct, got $(join(value, ", "))"))
+    return String.(value)
+end
+
+"""
+    bar_point_label(bar::AbstractString) -> String
+
+The map point label (`point_label`: `table6_` and P_L in hundredths of a bar, to three
+digits) of a pressure written in bar, such as the `0.02` of `-pl0.02bar`.
+"""
+bar_point_label(bar::AbstractString) = "table6_" * lpad(round(Int, parse(Float64, bar) * POINT_LABEL_STEPS_PER_BAR), 3, '0')
+
+"""
+    ward_row_labels(entry::ReferenceEntry) -> Vector{String}
+
+The map point labels (`bar_point_label`) of the Table S1 row a ward2022 `entry` names, read
+from its id suffix `-pl<x>bar` and from the `p_L = <x> bar` of its conditions; `"none"` for
+either that names no row.
+"""
+function ward_row_labels(entry::ReferenceEntry)
+    suffix, stated = match(r"-pl([0-9.]+)bar$", entry.id), match(r"p_L = ([0-9.]+) bar", entry.conditions)
+    return [m === nothing ? "none" : bar_point_label(m[1]) for m in (suffix, stated)]
+end
+
+"""
+    beside_bars(table::AbstractDict, entry::AbstractString, unit::AbstractString, ward::AbstractDict, point::AbstractString, what::AbstractString) -> Dict{String, NamedTuple}
+
+The ward2022 bars of a `[[gap.beside]]` `table` beside the gap entry `entry` (in `unit`) at
+the map point `point`, by colour: `id`, `value` and `atol` (the bar's unit) of the entry in
+`ward` (ward2022's entries by id), and `quantity`, `v1` (productivity) or `v2` (energy).
+Each id must be a V1 or V2 bar of `ward`, in `unit`, of the Table S1 row of `point` by both
+its id suffix and its conditions (`ward_row_labels`), one per colour; an `ArgumentError`
+naming the id otherwise.
+"""
+function beside_bars(
+        table::AbstractDict, entry::AbstractString, unit::AbstractString, ward::AbstractDict, point::AbstractString,
+        what::AbstractString,
+    )
+    bars = Dict{String, NamedTuple}()
+    for id in name_list(table, "ids", "$what: [[gap.beside]] of $(repr(entry))")
+        haskey(ward, id) || throw(ArgumentError("$what: beside id $(repr(id)) of $(repr(entry)) is not an entry of the beside reference file"))
+        bar = ward[id]
+        m = match(r"^(v1|v2)-[a-z]+-(blue|orange)-pl[0-9.]+bar$", id)
+        m === nothing && throw(ArgumentError("$what: beside id $(repr(id)) is not a V1 or V2 bar of ward2022"))
+        bar.unit == unit ||
+            throw(ArgumentError("$what: beside id $(repr(id)) is in $(bar.unit), but $(repr(entry)) is in $unit"))
+        rows = ward_row_labels(bar)
+        all(==(point), rows) ||
+            throw(ArgumentError("$what: beside id $(repr(id)) is of the Table S1 row $(join(unique(rows), " and ")) by its id and conditions, not of $point"))
+        colour = String(m[2])
+        haskey(bars, colour) && throw(ArgumentError("$what: [[gap.beside]] of $(repr(entry)) has two $colour bars"))
+        bars[colour] = (; id, value = bar.value, atol = bar.atol, quantity = String(m[1]))
+    end
+    return bars
+end
+
+"""
+    gap_settings(config::AbstractDict, rows::AbstractVector{<:NamedTuple}, sequences::AbstractVector, combined::AbstractVector, ward::Union{Nothing, AbstractDict}) -> Vector{NamedTuple}
+
+The `[[gap]]` tables of item 1 (docs/plans/mpc-official-runs-tests.md, item 1, the `[[gap]]`
+schema), checked without reading a run: `point`, one of `GAP_POINTS` (plan decision 2);
+`combined`, a `[[combined]]` name of `combined`; `plant_ncells` and `plant_max_dt` (s), the
+plant pair; `entries`, distinct ids, each a row of the observable map `rows` at `point` with
+a reference entry (an atol); `reported_beside`, names of `[[sequences]]` (`sequences`)
+reported beside the row and not combined (Q2 (b)); and `beside`, the bars of each
+`[[gap.beside]]` table by entry (`beside_bars`), which need `ward`, the entries of
+`[inputs] beside_reference_file`. An unknown key or a bad value is an `ArgumentError`
+naming it.
+"""
+function gap_settings(
+        config::AbstractDict, rows::AbstractVector{<:NamedTuple}, sequences::AbstractVector, combined::AbstractVector,
+        ward::Union{Nothing, AbstractDict},
+    )
+    tables = get(config, "gap", Any[])
+    (tables isa AbstractVector && all(table -> table isa AbstractDict, tables)) ||
+        throw(ArgumentError("[[gap]] must be an array of tables, got $(repr(tables))"))
+    by_id = Dict(row.id => row for row in rows)
+    gaps = NamedTuple[]
+    for table in tables
+        check_known_entries(table, GAP_ENTRIES; table_name = "gap")
+        point = text_entry(table, "point", "gap")
+        point in GAP_POINTS ||
+            throw(ArgumentError("[[gap]] point $(repr(point)) is not one of $(join(GAP_POINTS, ", ")): item 1 reports the Table 6 rows at 0.02 and 0.07 bar only (plan decision 2, 2026-12-15)"))
+        what = "[[gap]] at $point"
+        name = text_entry(table, "combined", "gap")
+        any(c -> c.name == name, combined) || throw(ArgumentError("$what: combined $(repr(name)) names no [[combined]] entry"))
+        plant_ncells = positive_integer(table, "plant_ncells"; table_name = "gap")
+        plant_max_dt = positive_real(table, "plant_max_dt", "s"; table_name = "gap")
+        entries = name_list(table, "entries", what)
+        for id in entries
+            row = get(by_id, id, nothing)
+            row === nothing && throw(ArgumentError("$what: entry $(repr(id)) is not a row of the observable map"))
+            row.point == point || throw(ArgumentError("$what: entry $(repr(id)) is a map row at $(row.point), not at $point"))
+            row.atol === nothing && throw(ArgumentError("$what: entry $(repr(id)) has no reference entry (no atol)"))
+        end
+        reported = haskey(table, "reported_beside") ? name_list(table, "reported_beside", what) : String[]
+        for sequence in reported
+            any(s -> s.name == sequence, sequences) ||
+                throw(ArgumentError("$what: reported_beside $(repr(sequence)) names no [[sequences]] entry"))
+        end
+        besides = get(table, "beside", Any[])
+        (besides isa AbstractVector && all(b -> b isa AbstractDict, besides)) ||
+            throw(ArgumentError("$what: [[gap.beside]] must be an array of tables, got $(repr(besides))"))
+        beside = Dict{String, Dict{String, NamedTuple}}()
+        for b in besides
+            check_known_entries(b, GAP_BESIDE_ENTRIES; table_name = "gap.beside")
+            entry = text_entry(b, "entry", "gap.beside")
+            entry in entries || throw(ArgumentError("$what: [[gap.beside]] entry $(repr(entry)) is not an entry of the table"))
+            haskey(beside, entry) && throw(ArgumentError("$what: [[gap.beside]] entry $(repr(entry)) is given twice"))
+            ward === nothing &&
+                throw(ArgumentError("$what: [[gap.beside]] of $(repr(entry)) needs [inputs] beside_reference_file, the ward2022 reference file"))
+            beside[entry] = beside_bars(b, entry, by_id[entry].unit, ward, point, what)
+        end
+        push!(gaps, (; point, combined = name, plant_ncells, plant_max_dt, entries, reported_beside = reported, beside))
+    end
+    return gaps
+end
+
+"""
+    check_gap_runs(settings::NamedTuple, runs::AbstractDict) -> Nothing
+
+The checks of `[[gap]]` that need the runs, made before the report's run directory: every
+run of a table's combination (`combination_levels`) is at the table's point, departures
+included; the plant pair is a run of the combination's space or time levels; and every run
+of each `reported_beside` sequence is at the point. An `ArgumentError` names the run, its
+point and its P_L (Pa), or the pair (N; `max_dt` in s).
+"""
+function check_gap_runs(settings::NamedTuple, runs::AbstractDict)
+    for g in settings.gap
+        c = only(filter(x -> x.name == g.combined, settings.combined))
+        levels = combination_levels(settings, runs, c)
+        members = unique(run -> run.id, [levels.space_runs; levels.time_runs])
+        for run in members
+            run.point == g.point ||
+                throw(ArgumentError("[[gap]] at $(g.point): combined $(c.name) has the run $(run.id) at $(run.point) (P_L = $(run.p.operating.P_L) Pa), not at $(g.point)"))
+        end
+        any(run -> run.ncells == g.plant_ncells && run.max_dt == g.plant_max_dt, members) ||
+            throw(ArgumentError("[[gap]] at $(g.point): the plant pair $(pair_label(g.plant_ncells, g.plant_max_dt)) is not a run of the space or time levels of combined $(c.name)"))
+        for name in g.reported_beside
+            sequence = only(filter(s -> s.name == name, settings.sequences))
+            for id in sequence.runs
+                run = runs[id]
+                run.point == g.point ||
+                    throw(ArgumentError("[[gap]] at $(g.point): reported_beside $name has the run $id at $(run.point) (P_L = $(run.p.operating.P_L) Pa), not at $(g.point)"))
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    gap_estimate(finest_value::Any, e_d::Any, reference_value::Real) -> NamedTuple
+
+The estimate of an entry, its value at the combination's finest pair with a run minus that
+pair's e_d (eca2019 Eq. (10)'s φ_o = φ_i - e_d, at that pair; F18), and the gap, estimate
+minus `reference_value`, signed (plan T1, amended 2026-12-23), all in the entry's unit; both
+`nothing` where the value or e_d is missing, with no fallback to a coarser pair (D018 (c)).
+
+Ref: [eca2019, Eqs. (4), (10); D018]
+"""
+function gap_estimate(finest_value::Any, e_d::Any, reference_value::Real)
+    (finest_value isa Real && e_d isa Real) || return (; estimate = nothing, gap = nothing)
+    estimate = finest_value - e_d
+    return (; estimate, gap = estimate - reference_value)
+end
+
+"""
+    gap_band(estimate::Any, gap::Any, bar::Any, missing_parts::AbstractString, value::Real, atol::Real, bound::Union{Nothing, AbstractString}) -> Union{Nothing, String}
+
+F18's band of an entry (plan T1, amended 2026-12-23), from its `estimate` and `gap`
+(`gap_estimate`) and the `bar` and `missing_parts` of the finest pair with a run, with the
+reference `value` and `atol`, all in the entry's unit: `nothing` without an estimate;
+`incomplete` where a part of that bar was not measured; for a two-sided entry
+`not numerical` if |gap| > atol + bar (strict), else `within band`; for a `bound = "lower"`
+entry (Q3 (a)) `meets bound` if estimate ≥ value - atol, `shortfall within bar` if
+value - atol - bar ≤ estimate < value - atol, else `shortfall not numerical`.
+"""
+function gap_band(
+        estimate::Any, gap::Any, bar::Any, missing_parts::AbstractString, value::Real, atol::Real,
+        bound::Union{Nothing, AbstractString},
+    )
+    estimate isa Real || return nothing
+    (isempty(missing_parts) && bar isa Real) || return "incomplete"
+    if bound == "lower"
+        threshold = value - atol
+        estimate >= threshold && return "meets bound"
+        return estimate >= threshold - bar ? "shortfall within bar" : "shortfall not numerical"
+    end
+    return abs(gap) > atol + bar ? "not numerical" : "within band"
+end
+
+"""
+    t3_flag(point::AbstractString, bound::Union{Nothing, AbstractString}, estimate::Any, missing_parts::AbstractString, meets::Union{Nothing, Bool}, value::Real, atol::Real) -> Union{Bool, String}
+
+Plan T3 (amended 2026-12-23) for an entry at the map point `point`: `"not applicable"` but
+for a bound entry at the 0.07 bar row (`T3_POINT`); there `"not evaluated"` without an
+estimate, with an incomplete bar at the finest pair (`missing_parts`) or without the plant
+value (`meets` is `nothing`); else whether the plant meets the bound (`meets`) while the
+estimate is below value - atol (in the entry's unit).
+"""
+function t3_flag(
+        point::AbstractString, bound::Union{Nothing, AbstractString}, estimate::Any, missing_parts::AbstractString,
+        meets::Union{Nothing, Bool}, value::Real, atol::Real,
+    )
+    (point == T3_POINT && bound == "lower") || return "not applicable"
+    (estimate isa Real && isempty(missing_parts) && meets !== nothing) || return "not evaluated"
+    return meets && estimate < value - atol
+end
+
+"""
+    gap_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, results::AbstractDict, targets::AbstractVector) -> Vector{Vector{Any}}
+
+The rows of `gap.csv` (`GAP_HEADER`): for each `[[gap]]` table and entry, from the entry's
+`newton` rows of targets.csv (`targets`, rows of `TARGETS_HEADER`) for the table's
+combination (D010): the plant pair's row, whose run gives the plant value and whose decision
+1 fields are copied; and the finest pair with a run (largest N, then smallest `max_dt`),
+whose value and e_d give the estimate and gap (`gap_estimate`) and whose bar and
+missing_parts, written as `finest_bar` and `finest_missing_parts`, the band (`gap_band`),
+with no fallback where either is missing (F18; D018 (c)), the reason in the note; `plant_meets_bound` for a bound entry (φ ≥ value - atol, the reference file's
+one-sided rule); `t3_flag`; the class of each `reported_beside` sequence in `results` (the
+rows of refinement.csv), "reported, not combined"; and Ward and Pini's bars beside the
+entry (`[[gap.beside]]`), labelled per colour, with no comparison. Each run is named with the
+commit and Manifest.toml hash of its own provenance.toml.
+"""
+function gap_rows(settings::NamedTuple, runs::AbstractDict, values::AbstractDict, results::AbstractDict, targets::AbstractVector)
+    rows = Vector{Any}[]
+    column = Dict(name => k for (k, name) in enumerate(TARGETS_HEADER))
+    get_field = (t::AbstractVector, name::AbstractString) -> t[column[name]]
+    by_id = Dict(row.id => row for row in settings.map)
+    record = (id::Union{Nothing, AbstractString}, name::Symbol) -> id === nothing ? nothing : getfield(runs[id], name)
+    decision_1 = ("bar", "missing_parts", "within_atol_over_3", "smallest_pair", "smallest_pair_met")
+    for g in settings.gap, id in g.entries
+        row, entry = by_id[id], settings.reference[id]
+        at = (run::Union{Nothing, AbstractString}) -> (run === nothing || !haskey(values[run], id)) ? nothing : usable(values[run][id])
+        own = [t for t in targets if get_field(t, "combined") == g.combined && get_field(t, "route") == "newton" && get_field(t, "id") == id]
+        k = findfirst(t -> get_field(t, "ncells") == g.plant_ncells && get_field(t, "max_dt_s") == g.plant_max_dt, own)
+        plant = k === nothing ? nothing : own[k]
+        with_run = [t for t in own if get_field(t, "run") !== nothing]
+        finest = isempty(with_run) ? nothing : with_run[argmax([(get_field(t, "ncells"), -get_field(t, "max_dt_s")) for t in with_run])]
+        plant_run = plant === nothing ? nothing : get_field(plant, "run")
+        finest_run = finest === nothing ? nothing : get_field(finest, "run")
+        plant_value, finest_value = at(plant_run), at(finest_run)
+        e_d = finest === nothing ? nothing : get_field(finest, "e_d")
+        (; estimate, gap) = gap_estimate(finest_value, e_d, entry.value)
+        bar_finest, missing_finest = finest === nothing ? (nothing, "") : (get_field(finest, "bar"), get_field(finest, "missing_parts"))
+        band = gap_band(estimate, gap, bar_finest, missing_finest, entry.value, entry.atol, entry.bound)
+        # The reference file's one-sided rule (test/reference/README.md): at least value - atol.
+        meets = (entry.bound == "lower" && plant_value !== nothing) ? plant_value >= entry.value - entry.atol : nothing
+        t3 = t3_flag(g.point, entry.bound, estimate, missing_finest, meets, entry.value, entry.atol)
+
+        notes = String[]
+        plant === nothing && push!(notes, "no targets.csv newton row at the plant pair $(pair_label(g.plant_ncells, g.plant_max_dt))")
+        (plant_run !== nothing && plant_value === nothing && haskey(values[plant_run], id)) &&
+            push!(notes, "plant value: " * excluded_note(values[plant_run][id], plant_run))
+        if estimate === nothing
+            reasons = String[]
+            if finest === nothing
+                push!(reasons, "no targets.csv newton row with a run")
+            else
+                pair = pair_label(get_field(finest, "ncells"), get_field(finest, "max_dt_s"))
+                finest_value === nothing && push!(
+                    reasons, "the value at the finest pair $pair is excluded or missing (" *
+                        (haskey(values[finest_run], id) ? excluded_note(values[finest_run][id], finest_run) : "$finest_run: no value") * ")",
+                )
+                e_d === nothing && push!(reasons, "no e_d at the finest pair $pair: $(get_field(finest, "note"))")
+            end
+            push!(notes, "no estimate: $(join(reasons, "; ")); no fallback to a coarser pair (D018 F2; plan T4)")
+        end
+        for name in g.reported_beside
+            r = get(results, (name, id), nothing)
+            push!(notes, "$name: $(r === nothing ? "no refinement row" : string(r.class)) (reported, not combined)")
+        end
+        bars = get(g.beside, id, Dict{String, NamedTuple}())
+        beside = Any[]
+        for colour in BESIDE_COLOURS
+            b = get(bars, colour, nothing)
+            if b === nothing
+                append!(beside, fill(nothing, 5))
+            else
+                append!(beside, Any[b.id, b.value, b.atol, BESIDE_LABELS[colour], BESIDE_BASIS[(b.quantity, colour)]])
+                push!(notes, BESIDE_NOTES[(b.quantity, colour)])
+            end
+        end
+        push!(
+            rows, Any[
+                g.combined, g.point, SEEN_ROW_LABEL, id, entry.unit, something(entry.bound, ""), get(row.extract, :basis, ""),
+                entry.value, entry.atol, g.plant_ncells, g.plant_max_dt, plant_run, record(plant_run, :commit),
+                record(plant_run, :manifest_sha256), plant_value, meets, finest === nothing ? nothing : get_field(finest, "ncells"),
+                finest === nothing ? nothing : get_field(finest, "max_dt_s"), finest_run, record(finest_run, :commit),
+                record(finest_run, :manifest_sha256), finest_value, e_d, bar_finest,
+                finest === nothing ? nothing : missing_finest, estimate, gap,
+                (plant === nothing ? fill(nothing, length(decision_1)) : [get_field(plant, name) for name in decision_1])..., band, t3,
+                beside..., join_notes(notes...),
+            ],
+        )
+    end
+    return rows
 end
 
 """
@@ -2640,9 +3068,11 @@ made. Writes `observables.csv`, `differences.csv`, `peclet.csv`, `steps.csv`,
 `cuts.csv`, `d001.csv`, `newton_vs_plain.csv`, `noise_floor.csv`,
 `tolerance_choice.csv` and `plant.csv` (W8a), and `refinement.csv`, `targets.csv`,
 `corners.csv`, `css_distance.csv`, `iterative_error_check.csv`, `bed_end.csv` and
-`replaced_runs.csv` (W8b; with their headers only without `[refinement]`), each with its
-header, also when it has no rows; a copy of the observable map, and `inputs.toml` with the
-SHA-256 of the map and of the reference file.
+`replaced_runs.csv` (W8b; with their headers only without `[refinement]`), and `gap.csv`
+(item 1; its header only without `[[gap]]`), each with its header, also when it has no
+rows; a copy of the observable map, and `inputs.toml` with the SHA-256 of the map, of the
+reference file and, where the config names one, of the beside reference file. The checks of
+`[[gap]]` that need the runs (`check_gap_runs`) are made before the run directory.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
@@ -2656,6 +3086,7 @@ function main(config_path::AbstractString)
     isempty(missing_ids) || throw(ArgumentError("no run directory in $(repr(root)) for $(join(missing_ids, ", "))"))
     ordered = [load_run(root, id) for id in ids]
     runs = Dict(run.id => run for run in ordered)
+    check_gap_runs(settings, runs)
     values = Dict(run.id => run_values(run, settings.map) for run in ordered)
     outputs = (
         "observables.csv" => table_text(OBSERVABLES_HEADER, observable_rows(ordered, values, settings)),
@@ -2682,6 +3113,11 @@ function main(config_path::AbstractString)
         "reference_file_sha256" => bytes2hex(open(sha256, settings.inputs.reference_file)),
         "runs" => ids,
     )
+    beside = settings.inputs.beside_reference_file
+    if beside !== nothing
+        inputs["beside_reference_file"] = beside
+        inputs["beside_reference_file_sha256"] = bytes2hex(open(sha256, beside))
+    end
     write_output(run, "inputs.toml", sprint(io -> TOML.print(io, inputs; sorted = true)))
     finish_run(run)
     return run.directory
