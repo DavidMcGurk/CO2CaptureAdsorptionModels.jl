@@ -8,7 +8,7 @@ julia_threads = 1
 blas_threads = 1
 
 [inputs]
-fit_run = "results/gp_fit_20261223T090305.535Z_24d4cb8"
+fit_run = "results/gp_fit_20261223T165036.161Z_331051d"
 physics = ""                 # physics table for the reference curve; empty for none
 state_source = "full_state"
 
