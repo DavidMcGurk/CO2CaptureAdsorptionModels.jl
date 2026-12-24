@@ -26,7 +26,8 @@
 #               (plan Sec. 2.4, default 9, decision M6)
 #   basis       productivity basis, M5 (a) as the code implements it (default 26)
 #   class       limit (grid-converged limit) | fixed_n (at ncells cells), plan Sec. 2.4
-#   point       base | table6_007 (Table 6 row at P_L = 0.07 bar), plan Sec. 2.2
+#   point       base | table6_007 (Table 6 row at P_L = 0.07 bar), plan Sec. 2.2 |
+#               table6_002 (P_L = 0.02 bar, item 1: docs/plans/mpc-official-runs.md Sec. 6.1)
 #
 # [[front_widths]] rows (H7; plan Sec. 1, Sec. 2.4, decision M11) are not reference
 # entries: the width τ(level 2) - τ(level 1) of the exit y_CO2 between two levels, each its
@@ -1845,6 +1846,63 @@ cycle = "d001"
 class = "limit"
 point = "table6_007"
 
+# The Table 6 row at 0.02 bar and V8 there: mapped for item 1 (plan docs/plans/mpc-official-runs.md
+# Sec. 6.1, amended 2026-12-23; decision 2 of 2026-12-15), read as the 0.07 bar row is.
+[[observables]]
+id = "v7-energy-pl0.02bar"
+source = "performance"
+kind = "performance"
+column = "E_T_J_per_kg"
+cycle = "d001"
+class = "limit"
+point = "table6_002"
+
+[[observables]]
+id = "v7-purity-min-pl0.02bar"
+source = "performance"
+kind = "performance"
+column = "purity"
+cycle = "d001"
+class = "limit"
+point = "table6_002"
+
+[[observables]]
+id = "v7-recovery-min-pl0.02bar"
+source = "performance"
+kind = "performance"
+column = "recovery"
+cycle = "d001"
+class = "limit"
+point = "table6_002"
+
+[[observables]]
+id = "v8-energy-min"
+source = "performance"
+kind = "performance"
+column = "E_T_J_per_kg"
+cycle = "d001"
+class = "limit"
+point = "table6_002"
+
+[[observables]]
+id = "v8-productivity"
+source = "performance"
+kind = "performance"
+column = "productivity_mol_m3_s"
+cycle = "d001"
+basis = "M5 (a)"
+class = "limit"
+point = "table6_002"
+
+[[observables]]
+id = "v8-energy-penalty"
+source = "performance"
+kind = "performance"
+column = "energy_penalty"
+cycle = "d001"
+class = "limit"
+point = "table6_002"
+
 [[observables]]
 id = "v9-tau-y0.060"
 source = "exit"
@@ -2172,6 +2230,16 @@ basis = "M5 (a)"
 class = "limit"
 point = "table6_007"
 
+[[observables]]
+id = "v11-productivity-pl0.02bar"
+source = "performance"
+kind = "performance"
+column = "productivity_mol_m3_s"
+cycle = "d001"
+basis = "M5 (a)"
+class = "limit"
+point = "table6_002"
+
 [[front_widths]]
 id = "h7-width-y0.060-0.120"
 source = "exit"
@@ -2216,87 +2284,69 @@ point = "base"
 
 [[not_covered]]
 id = "v7-energy-pl0.005bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006); outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-purity-min-pl0.005bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006); outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-recovery-min-pl0.005bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006)"
+reason = "question 12 (b): this Table 6 row is not run in X1; the entry is excluded by the reference file (D006); outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-energy-pl0.01bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-purity-min-pl0.01bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-recovery-min-pl0.01bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
-[[not_covered]]
-id = "v7-energy-pl0.02bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
-[[not_covered]]
-id = "v7-purity-min-pl0.02bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
-[[not_covered]]
-id = "v7-recovery-min-pl0.02bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
 [[not_covered]]
 id = "v7-energy-pl0.03bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-purity-min-pl0.03bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-recovery-min-pl0.03bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-energy-pl0.05bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-purity-min-pl0.05bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-recovery-min-pl0.05bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v7-energy-pl0.1bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+reason = "question 12 (b): this Table 6 row is run by set TR, but not mapped: it is outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md); A4 borrows the error of the 0.07 bar sequences"
 
 [[not_covered]]
 id = "v7-purity-min-pl0.1bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+reason = "question 12 (b): this Table 6 row is run by set TR, but not mapped: it is outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md); A4 borrows the error of the 0.07 bar sequences"
 
 [[not_covered]]
 id = "v7-recovery-min-pl0.1bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+reason = "question 12 (b): this Table 6 row is run by set TR, but not mapped: it is outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md); A4 borrows the error of the 0.07 bar sequences"
 
-[[not_covered]]
-id = "v8-energy-min"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
-[[not_covered]]
-id = "v8-productivity"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
-[[not_covered]]
-id = "v8-energy-penalty"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
 
 [[not_covered]]
 id = "v10-weno-recovery-n010"
@@ -2352,16 +2402,13 @@ reason = "question 16 (a): Mocca has no WENO scheme, so no Mocca run is like-for
 
 [[not_covered]]
 id = "v11-productivity-pl0.1bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"
+reason = "question 12 (b): this Table 6 row is run by set TR, but not mapped: it is outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md); A4 borrows the error of the 0.07 bar sequences"
 
 [[not_covered]]
 id = "v11-productivity-pl0.05bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
 [[not_covered]]
 id = "v11-productivity-pl0.03bar"
-reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed"
+reason = "question 12 (b): this Table 6 row is not run in X1; A4 borrows the error of the 0.07 bar sequences and reports it as borrowed; outside item 1's rows, 0.02 and 0.07 bar (plan decision 2 of 2026-12-15, docs/plans/mpc-official-runs.md)"
 
-[[not_covered]]
-id = "v11-productivity-pl0.02bar"
-reason = "question 12 (b): this Table 6 row is run by set TR after the 11 Dec freeze and mapped then; until then A4 borrows the error of the 0.07 bar sequences"

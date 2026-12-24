@@ -25,9 +25,9 @@ Inputs the data cannot separate are reported as one equivalence class, not as fi
 **Negative result, equally valid.** At the stated inputs the misses exceed the numerical error bar, and either no small set meets the criteria or several non-equivalent sets fit equally well. Outcome (1).
 
 **Seen and unseen data, fixed before any run.**
-- **Already seen by the report:** V2, V5, V6, V8, V9, the Figure 4a exit velocities and the Table 6 rows at 0.02 and 0.03 bar. Agreement with these is reported as calibration fit, never as confirmation.
+- **Already seen by the report:** V2, V5, V6, V8, V9, the Figure 4a exit velocities and the Table 6 rows at 0.02, 0.03 and 0.07 bar. Agreement with these is reported as calibration fit, never as confirmation. (Amended 2026-12-23: the 0.07 bar row moved here from "Not yet seen", since X1's report compared it (F18); decision 2 of 2026-12-15 and Sec. 6.1 of `docs/plans/mpc-official-runs.md`, as amended 2026-12-23.)
 - **Not yet seen:**
-  - the Table 6 rows at 0.05, 0.07 and 0.1 bar;
+  - the Table 6 rows at 0.05 and 0.1 bar;
   - the 0.01 bar row, which is weak evidence because its set point is on the D006 floor;
   - Figure 9a, once entered in `test/reference/`;
   - any comparisons from new specs (Sec. 2, track B).

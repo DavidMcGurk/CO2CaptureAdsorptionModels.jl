@@ -1,0 +1,46 @@
+# Item 1 of the official runs, the Table 6 row at 0.02 bar (plan docs/plans/mpc-official-runs.md
+# Sec. 6.1, amended 2026-12-23): the rerun of set TR's N sequence at 0.02 bar, N = 50, 100, 200,
+# 400 at 1/8 s (TN_pl0.02bar; the (400, 1/8 s) run is also TT_pl0.02bar), and set TRF's steps
+# 1/16, 1/32 s (TTF_pl0.02bar) and 1/64 s (TT4_pl0.02bar, reported beside the row) at N = 400,
+# at the item 1 commit (tools/x1_levels.toml). One at a time, as set TW's batch.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_trf/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tr_newton_n50_dt8_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tr_newton_n100_dt8_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tr_newton_n200_dt8_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tr_newton_n400_dt8_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_trf_newton_n400_dt16_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_trf_newton_n400_dt32_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_trf_newton_n400_dt64_pl0.02bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"

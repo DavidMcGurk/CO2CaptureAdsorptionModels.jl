@@ -322,3 +322,20 @@ levels = [
     { ncells = 200, max_dt = 0.125 },
     { ncells = 400, max_dt = 0.125 },
 ]
+
+# Set TRF (plan docs/plans/mpc-official-runs.md Sec. 6.1, amended 2026-12-23; test list
+# docs/plans/mpc-official-runs-tests.md, item 1, Q2 (b)): the fine steps of the 0.02 bar row
+# for item 1's Table 6 reproduction, TR's (400, 1/8 s) run at 1/16 and 1/32 s, and 1/64 s by
+# the plan's 1/64 s rule (D004: NT4 resolved for purity), reported beside the row, not
+# combined. Run with TR's 0.02 bar runs from experiments/configs/x1_trf/batch.toml.
+[[sets]]
+name = "TRF"
+status = "approved"
+purpose = "item 1, Table 6 row at 0.02 bar: fine steps 1/16, 1/32 s at N = 400 (TTF_pl0.02bar) and 1/64 s (TT4_pl0.02bar, reported beside)"
+routes = ["newton"]
+points = ["table6_002"]
+levels = [
+    { ncells = 400, max_dt = 0.0625 },
+    { ncells = 400, max_dt = 0.03125 },
+    { ncells = 400, max_dt = 0.015625 },
+]
