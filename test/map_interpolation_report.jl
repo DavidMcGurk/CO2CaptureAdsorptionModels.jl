@@ -97,10 +97,13 @@ end
     test_git(paths.repository, ["commit", "-q", "-am", "duplicate"])
     @test occursin("[\"$(paths.index[1]["name"])\"] appear more than once", mi_refusal(() -> mi_report(paths)))
     @test isempty(mi_report_runs(paths.root))
-    # A pending batch ID: the committed report config, until the batch has run.
+    # A pending batch ID: the committed report config as it was until the batch had run; it now
+    # names the batch and is accepted.
     settings = sandbox_global(shared_sandbox(MI_REPORT_SCRIPT), :report_settings)
     committed = TOML.parsefile(joinpath(MI_REPOSITORY, "experiments", "configs", "map_interpolation_report.toml"))
-    @test occursin("\"pending\"", mi_refusal(() -> Base.invokelatest(settings, committed)))
+    pending = merge(committed, Dict("batch" => Dict("id" => "pending")))
+    @test occursin("\"pending\"", mi_refusal(() -> Base.invokelatest(settings, pending)))
+    @test Base.invokelatest(settings, committed).batch == committed["batch"]["id"] != "pending"
     @test committed["inputs"] == TOML.parsefile(MI_SMOKE)["inputs"]
 end
 
