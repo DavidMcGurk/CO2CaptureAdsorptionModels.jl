@@ -263,15 +263,17 @@ function rho_decision(negH::AbstractMatrix{<:Real}, r::Integer, settings::NamedT
 end
 
 """
-    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG) -> GPFit
+    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing) -> GPFit
 
 Fit model `kind` to inputs `X` (columns named `inputs`), physics predictions `f` (M2-M4)
 and outputs `y`, inducing inputs the training rows `inducing` (fixed, D026), by
 maximising F_V (titsias2009 Eq. (9)) over the hyperparameters, noise variance and, for
 M3, M4, rho and beta_2, with Optim's L-BFGS from `settings.restarts` starts and the
 analytical gradient of `gp_objective_gradient` (titsias2009 M2, perdikaris2017 M1 as resolved; D029), keeping the
-start with the highest bound. The first start is `settings.initial` (see
-`gp_initial_params`); the others are drawn from `rng`. `settings`: `initial`,
+start with the highest bound. The first start is `start` if given (unconstrained
+parameters in standardised units, layout of `gp_parameter_count`; the learning curves
+start from the nominal fit's, plan Sec. 7), otherwise `settings.initial` (see
+`gp_initial_params`); the others are drawn from `rng` around the first. `settings`: `initial`,
 `restarts`, `start_spread`, `g_abstol`, `iterations`, `rho_threshold`,
 `flat_tolerance`, `flat_share` (plan question 13), `jitter` (relative jitter on K_mm,
 D025). For M3, M4 the rho criterion is evaluated at the best start; if rho is poorly
@@ -281,19 +283,21 @@ determined the model is refitted from the same starts with rho fixed at 1 (recor
 function fit_gp(
         kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real},
         f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer},
-        settings::NamedTuple, rng::StableRNG,
+        settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing,
     )
     length(inputs) == size(X, 2) || throw(ArgumentError("$(length(inputs)) input names for $(size(X, 2)) columns"))
     allunique(inducing) && all(i -> 1 <= i <= size(X, 1), inducing) ||
         throw(ArgumentError("inducing indices must be distinct rows of the training set"))
+    start === nothing || length(start) == gp_parameter_count(kind, size(X, 2)) ||
+        throw(ArgumentError("start has $(length(start)) parameters; model $kind with $(size(X, 2)) inputs has $(gp_parameter_count(kind, size(X, 2)))"))
     settings.restarts >= 1 || throw(ArgumentError("restarts = $(settings.restarts); at least 1 is needed"))
     s = gp_standardisation(X, y)
     Xstd, fstd = standardised(s, X, f)
     ystd = (y .- s.y_mean) ./ s.y_std
     Z = gp_design(kind, Xstd, fstd)
     Zm = Z[inducing, :]
-    params0 = gp_initial_params(kind, size(X, 2), settings.initial)
-    # The first start is the configured initial values; the others add uniform offsets
+    params0 = start === nothing ? gp_initial_params(kind, size(X, 2), settings.initial) : collect(Float64, start)
+    # The first start is the given start or the configured initial values; the others add uniform offsets
     # in (-start_spread, start_spread) to every unconstrained parameter.
     starts = [k == 1 ? copy(params0) : params0 .+ settings.start_spread .* (2 .* rand(rng, length(params0)) .- 1) for k in 1:settings.restarts]
     options = Optim.Options(; g_abstol = settings.g_abstol, iterations = settings.iterations)

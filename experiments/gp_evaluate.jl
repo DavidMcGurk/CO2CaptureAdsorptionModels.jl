@@ -104,23 +104,6 @@ Every admissible, non-warm-up point (`gp_samples`) of the split's test runs, not
 test_samples(runs::NamedTuple) = gp_run_samples(runs.infos, runs.test)
 
 """
-    domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real, Real}) -> NamedTuple
-
-The samples with domain[1] <= y_feed <= domain[2] (`kept`), the numbers left out
-`below` and `above` the domain, and the runs that lost samples at each end
-(`runs_below`, `runs_above`, sorted).
-"""
-function domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real, Real})
-    low = filter(s -> s.y_feed < domain[1], samples)
-    high = filter(s -> s.y_feed > domain[2], samples)
-    kept = filter(s -> domain[1] <= s.y_feed <= domain[2], samples)
-    return (;
-        kept, below = length(low), above = length(high),
-        runs_below = sort!(unique(s.run_id for s in low)), runs_above = sort!(unique(s.run_id for s in high)),
-    )
-end
-
-"""
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
 Run the evaluation of the config at `config_path` and return its run directory.
