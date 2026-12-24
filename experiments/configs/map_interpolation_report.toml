@@ -14,7 +14,7 @@ blas_threads = 1
 index = "experiments/configs/map_interpolation/index.csv"   # the points (tools/map_interpolation_configs.jl)
 map = "tools/map_interpolation_inputs/map.csv"              # the map's purity at each node, for the controls
 
-# The launcher batch of experiments/configs/map_interpolation/batch.toml: named once it has
-# run; the report refuses "pending".
+# The launcher batch of experiments/configs/map_interpolation/batch.toml, run at b49e13a
+# (the merge of PR #127).
 [batch]
-id = "pending"
+id = "batch_batch_20261224T071152.879Z_b49e13a"
