@@ -1,0 +1,9 @@
+# Written by tools/map_interpolation_configs.jl snapshot from map_interpolation_design.toml; do not edit.
+# Byte-for-byte copies of the kept map report's files, with their SHA-256.
+commit = "2692ee2bf533f15904907c23bf196e193bc9ae8a"
+map_run = "iso_purity_report_20261223T115157.198Z_2692ee2"
+
+[sha256]
+"diagnostics.csv" = "dc794a1b2f3ff05f41b77097758cee9d738513d6bf284ef4e04cec4e575d0235"
+"jumps.csv" = "c9951923bc6d7027bcfe36a048102caa2452084a7486d713bf2c26dcdbd74ce9"
+"map.csv" = "92934d624650e95c8f06dbd0f60bdcfd338f5214e0c441e40936e7ac0d911b9a"

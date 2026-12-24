@@ -302,6 +302,9 @@ end
     gp_evaluate = Module(gensym(:gp_evaluate))
     Base.include(gp_evaluate, joinpath(root, "experiments", "gp_evaluate.jl"))
     # PR 2 of the official runs: the reports of items 6, 7a and 5, each checked by its own settings.
+    # The interpolation check's report (official-runs plan Sec. 3.7; user, 2026-12-23) by its own settings.
+    map_interpolation_report = Module(gensym(:map_interpolation_report))
+    Base.include(map_interpolation_report, joinpath(root, "experiments", "map_interpolation_report.jl"))
     pr2_reports = Dict(
         name => (report_module = Module(gensym(Symbol(name))); Base.include(report_module, joinpath(root, "experiments", name * ".jl")); report_module)
             for name in ("omega_report", "iso_purity_report", "controller_model_report")
@@ -335,6 +338,7 @@ end
     mpc_report_configs = String[]
     closed_loop_report_configs = String[]
     pr2_report_configs = String[]
+    map_interpolation_report_configs = String[]
     gp_configs = String[]
     iso_purity_configs = String[]
     omega_configs = String[]
@@ -438,6 +442,19 @@ end
             name = collect(keys(pr2_reports))[pr2_name]
             push!(pr2_report_configs, relpath(file, root))
             @test call_sandbox(pr2_reports[name], :report_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "map_interpolation_report")
+            push!(map_interpolation_report_configs, relpath(file, root))
+            # The kept config names its batch once the batch has run; until then its batch ID is
+            # "pending", refused, and the rest of the config is checked with any other ID.
+            if config["batch"]["id"] == "pending"
+                @test_throws ArgumentError call_sandbox(map_interpolation_report, :report_settings, config)
+                named = merge(config, Dict("batch" => Dict("id" => "batch_named")))
+                @test call_sandbox(map_interpolation_report, :report_settings, named) isa NamedTuple
+            else
+                @test call_sandbox(map_interpolation_report, :report_settings, config) isa NamedTuple
+            end
             continue
         end
         if startswith(basename(file), "closed_loop_report")
@@ -717,6 +734,8 @@ end
     ]
     @test closed_loop_generated["run_lists"] ==
         [joinpath(phase_b_set, "run_list.toml"), joinpath(check_set, "run_list.toml"), joinpath(pilot_set, "run_list.toml")]
+    @test sort(map_interpolation_report_configs) ==
+        joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])
     @test sort(pr2_report_configs) == joinpath.(
         "experiments", "configs",
         sort([name * suffix for name in ("omega_report", "iso_purity_report", "controller_model_report") for suffix in (".toml", "_smoke.toml")]),

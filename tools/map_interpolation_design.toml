@@ -1,0 +1,32 @@
+# Input of tools/map_interpolation_configs.jl: the interpolation check of the item 7a map
+# (docs/plans/mpc-official-runs.md, Sec. 3.7; kept run approved by the user on
+# 2026-12-23, point set (b)). A diagnostic with no criterion: the
+# N = 30 Newton steady state at feeds between the map's nodes, at the decision map_lookup
+# gives there, against the purity target.
+#
+#     julia --project tools/map_interpolation_configs.jl snapshot tools/map_interpolation_design.toml results
+#     julia --project tools/map_interpolation_configs.jl configs tools/map_interpolation_design.toml experiments/configs/map_interpolation
+
+# The kept map report, and where its map.csv, diagnostics.csv and jumps.csv are copied
+# (byte for byte, with their SHA-256 in snapshot.toml) so that the configs regenerate
+# without results/.
+map_run = "iso_purity_report_20261223T115157.198Z_2692ee2"
+snapshot_dir = "tools/map_interpolation_inputs"
+
+# The model, numerics, [css] and [execution] of every point: a C2a cell of the map (its
+# [cell] removed; [feed_node] and [departures] set per point).
+template = "experiments/configs/iso_purity/c2a/cell_y1_f4_p4.toml"
+config_dir = "experiments/configs/map_interpolation"
+
+# Point set (b): for each full target, every node (a control), every grid-edge midpoint and
+# every cell centre; for each jump target, along each M3 pair of jumps.csv, the pair's
+# nodes and the feeds at the weights w from the first node to the second. A point at the
+# same target and feed as an earlier one is not repeated.
+[points]
+full_targets = ["t2"]
+jump_targets = ["t1", "t2"]
+jump_weights = [0.25, 0.5, 0.75]
+
+# The Mac launcher batch.
+[batch]
+concurrency = 4

@@ -1,0 +1,16 @@
+# Smoke config of experiments/map_interpolation_report.jl. The batch ID names a directory
+# that test/map_interpolation_helpers.jl fabricates under mktempdir(), and the [inputs]
+# files are the fixture's own, committed to a throwaway repository; the batch does not
+# exist in results/.
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+index = "experiments/configs/map_interpolation/index.csv"
+map = "tools/map_interpolation_inputs/map.csv"
+
+[batch]
+id = "batch_mi_smoke"
