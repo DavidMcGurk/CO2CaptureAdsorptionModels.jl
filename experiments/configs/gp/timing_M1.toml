@@ -1,0 +1,21 @@
+# Prediction timing of the headline M1 fits of Pu, Re and beta (docs/plans/pse-gaussian-processes.md,
+# Sec. 9 and test list 5, Sec. 11.5): the "M1 stand-in" for the GP term of W21c, requested by
+# the MPC pipeline session. Fit runs as in evaluate_M1_{Pu,Re,beta}.toml. Settings decided by
+# the user, 2026-12-25. Paths are relative to the repository root.
+seed = 20261225
+
+[execution]
+julia_threads = 1
+blas_threads = 1           # the timing condition (plan Sec. 11.5)
+
+[inputs]
+fit_runs = [
+    "results/gp_fit_20261223T165036.229Z_331051d",
+    "results/gp_fit_20261223T165036.161Z_331051d",
+    "results/gp_fit_20261223T090305.539Z_24d4cb8",
+]
+
+[timing]
+block_sizes = [1, 2, 4, 8, 10]   # candidates per round of W21c
+warmup = 50
+repeats = 1000

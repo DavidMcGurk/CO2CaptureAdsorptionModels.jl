@@ -1,9 +1,9 @@
 # Shared parts of the PSE Gaussian-process experiments (experiments/gp_fit.jl,
-# experiments/gp_selection.jl, experiments/gp_evaluate.jl, experiments/gp_learning_curve.jl;
-# docs/plans/pse-gaussian-processes.md, Secs. 3-7): the config tables, the runs of the
-# launch with their split, the thinned fitting samples and inducing inputs, the
-# validation scores and the evaluation domain. Paths in a config are relative to the
-# repository root or absolute.
+# experiments/gp_selection.jl, experiments/gp_evaluate.jl, experiments/gp_learning_curve.jl,
+# experiments/gp_timing.jl; docs/plans/pse-gaussian-processes.md, Secs. 3-9): the config
+# tables, the runs of the launch with their split, the thinned fitting samples and inducing
+# inputs, the validation scores, the evaluation domain and fits restored from their run
+# directories. Paths in a config are relative to the repository root or absolute.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -209,3 +209,60 @@ function domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real,
         runs_below = sort!(unique(s.run_id for s in low)), runs_above = sort!(unique(s.run_id for s in high)),
     )
 end
+
+"""
+    restore_fit_run(directory::AbstractString, repository::AbstractString) -> NamedTuple
+
+The fit of the gp_fit run `directory`, restored with `restore_gp_fit` from its
+`fit.toml`, the samples of `samples.csv` (in their order) and the inducing rows of
+`inducing.csv`. Returns `fit`, the fit's `settings` and `runs` (from its own config) and
+its fitting samples `training`.
+"""
+function restore_fit_run(directory::AbstractString, repository::AbstractString)
+    config = TOML.parsefile(joinpath(directory, "config.toml"))
+    settings = gp_fit_settings(config)
+    record = TOML.parsefile(joinpath(directory, "fit.toml"))
+    runs = gp_launch_runs(settings.inputs, repository)
+    stems = settings.model["fit_runs"] == "fitting" ? runs.fitting : union(runs.fitting, runs.validation)
+    pool = Dict((s.run_id, s.cycle, s.point) => s for s in gp_run_samples(runs.infos, stems))
+    keys_of = function (name::AbstractString)
+        lines = split(chomp(read(joinpath(directory, name), String)), '\n')
+        lines[1] == "run_id,cycle,point" || throw(ArgumentError("$name: unexpected header $(lines[1])"))
+        return map(lines[2:end]) do line
+            f = split(line, ',')
+            (String(f[1]), parse(Int, f[2]), parse(Int, f[3]))
+        end
+    end
+    sample_keys = keys_of("samples.csv")
+    missing_key = findfirst(k -> !haskey(pool, k), sample_keys)
+    missing_key === nothing || throw(ArgumentError("$directory: sample $(sample_keys[missing_key]) is not among the fit's runs"))
+    training = [pool[k] for k in sample_keys]
+    position = Dict(k => i for (i, k) in enumerate(sample_keys))
+    inducing = [position[k] for k in keys_of("inducing.csv")]
+    kind = Symbol(record["kind"])
+    inputs = String.(record["inputs"])
+    output = record["output"]
+    table = kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository), settings.inputs["state_source"])
+    s = GPStandardisation(Float64.(record["x_mean"]), Float64.(record["x_std"]), Float64(record["y_mean"]), Float64(record["y_std"]))
+    criterion = nothing
+    if haskey(record, "rho_criterion")
+        c = record["rho_criterion"]
+        se = c["se_rho"] == "NaN" ? NaN : Float64(c["se_rho"])
+        criterion = (; rho_in_flat = Float64(c["rho_in_flat"]), not_maximum = c["not_maximum"], se_rho = se, poorly_determined = c["poorly_determined"], fixed = c["fixed"])
+    end
+    bounds = [b == "-Inf" ? -Inf : Float64(b) for b in record["start_bounds"]]
+    fit = restore_gp_fit(
+        kind, inputs, s, Float64.(record["params"]), Float64(record["jitter"]), gp_input_matrix(training, inputs),
+        gp_physics(training, table, kind, output), gp_output(training, output), inducing;
+        converged = record["converged"], iterations = record["iterations"], gradient_norm = Float64(record["gradient_norm"]),
+        start_bounds = bounds, best_start = record["best_start"], rho_criterion = criterion,
+    )
+    return (; fit, settings, runs, training, table)
+end
+
+"""
+    test_samples(runs::NamedTuple) -> Vector
+
+Every admissible, non-warm-up point (`gp_samples`) of the split's test runs, not thinned.
+"""
+test_samples(runs::NamedTuple) = gp_run_samples(runs.infos, runs.test)
