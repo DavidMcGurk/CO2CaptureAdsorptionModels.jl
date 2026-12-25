@@ -34,7 +34,9 @@ All tests are fast tier. They use fabricated run directories and no Mocca simula
 - `[[gap.beside]]`: `entry` (a gap entry) and `ids` (ward2022 ids).
 - The Ward file path is a new optional `[inputs]` key, `beside_reference_file`. It is required when any `[[gap.beside]]` exists.
 
-**`gap.csv` columns:** combined, point, row_label, id, unit, bound, basis, reference_value, atol, plant_ncells, plant_max_dt_s, plant_run, plant_commit, plant_manifest_sha256, plant_value, plant_meets_bound, finest_ncells, finest_max_dt_s, finest_run, finest_commit, finest_manifest_sha256, finest_value, e_d, estimate, gap, bar, missing_parts, within_atol_over_3, smallest_pair, smallest_pair_met, band, t3_flag, then per Ward colour (blue, orange): id, value, atol, label, basis; and note.
+**`gap.csv` columns:** combined, point, row_label, id, unit, bound, basis, reference_value, atol, plant_ncells, plant_max_dt_s, plant_run, plant_commit, plant_manifest_sha256, plant_value, plant_meets_bound, finest_ncells, finest_max_dt_s, finest_run, finest_commit, finest_manifest_sha256, finest_value, e_d, finest_bar, finest_missing_parts, estimate, gap, bar, missing_parts, within_atol_over_3, smallest_pair, smallest_pair_met, band, t3_flag, then per Ward colour (blue, orange): id, value, atol, label, basis; and note.
+
+Amended 2026-12-24: `finest_bar` and `finest_missing_parts` added. They are targets.csv's `newton` row at the finest pair with a run, the bar and missing parts F18's band uses (T1, amended 2026-12-23), so the band can be recomputed from its row; `bar` and `missing_parts` stay at the plant pair, for `within_atol_over_3`. **Answer (user, 2026-12-24): (a), add the two columns.**
 
 ### A. Configs: `tools/x1_levels.toml` to `tools/x1_configs.jl` to `experiments/configs/x1/`, and the batch
 File: `test/x1_configs.jl`, group `core`.

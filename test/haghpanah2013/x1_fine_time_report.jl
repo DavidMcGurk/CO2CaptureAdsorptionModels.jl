@@ -17,11 +17,9 @@ using TOML: TOML
 
 @isdefined(eb24_tau) || include("x1_refinement_report_helpers.jl")
 
-const EB38_K = 0.01             # 1/s², the second-order time term that caps both time studies at order 1
+# EB38_K, EB39_OSC and EB38_T6_ERRORS are in x1_refinement_report_helpers.jl.
 const EB38_X = 1.0e-3           # the synthetic cross term of corner NCF, its non-additive part
-const EB39_OSC = 0.05           # recovery added at nf80_05: CTF_newton oscillatory for v5-recovery
 const EB39_DIV = (0.35, 0.61)   # purity above the shared run's at 2 and 4 s: CT_div diverging
-const EB38_T6_ERRORS = [5.0, 2.0, 0.4, 0.3, 0.2, 0.1, 0.05, 0.6]   # EB24's Table 6 plain runs (a D001 cycle)
 
 """
     eb38_steps(max_dt::Real) -> Int
@@ -62,6 +60,8 @@ function eb38_runs(τ::Function)
         newton("nn80_tight", 80, 1.0, base(80, 1.0) + EB24_NOISE; tol = 1.0e-8),
         newton("nt80_4", 80, 4.0, base(80, 4.0)), newton("nt80_2", 80, 2.0, base(80, 2.0)),
         newton("nf80_05", 80, 0.5, base(80, 0.5); extra = Dict("recovery" => EB39_OSC)), newton("nf80_025", 80, 0.25, base(80, 0.25)),
+        # T6-11: a fourth fine level, CTF4 = (1, 0.5, 0.25, 0.125 s).
+        newton("nf80_0125", 80, 0.125, base(80, 0.125)),
         # CN_plain, CT_plain, CTF_plain and FP_plain.
         plain("pn20", 20, 1.0, base(20, 1.0)), plain("pn40", 40, 1.0, base(40, 1.0)), plain("pn80", 80, 1.0, base(80, 1.0)),
         plain("pn80_tight", 80, 1.0, base(80, 1.0) + EB24_NOISE; tol = 1.0e-8),
@@ -168,6 +168,9 @@ end
             sequence("TQT", "max_dt", ["tq80_4", "tq80_2", "tp80"], nothing),
             sequence("TQTF", "max_dt", ["tp80", "tq80_05", "tq80_025"], nothing),
             sequence("CT50", "max_dt", ["p50_4", "p50_2", "p50_1"], "FP_plain"),
+            # T6-11: CT_newton's runs, and a four-run fine set from its finest run.
+            sequence("CT4o", "max_dt", ["nt80_4", "nt80_2", "nn80"], "FP_newton"),
+            sequence("CTF4", "max_dt", ["nn80", "nf80_05", "nf80_025", "nf80_0125"], "FP_newton"),
         ],
         "fixed_n" => [Dict("name" => "CV", "runs" => ["n75_4", "n75_2", "n75_1", "p75"])],
         "corners" => [
@@ -199,6 +202,7 @@ end
             combination("C_ffb", "CN_newton", "CTffb", "CTFfb"),
             combination("C_pcut", "CN_plain", "CTpc", "CTFpc"),
             combination("C_tq", "TQN", "TQT", "TQTF"),
+            combination("C_four", "CN_newton", "CT4o", "CTF4"),
         ],
     )
     config_path = joinpath(inputs, "x1_report_eb38.toml")
@@ -222,14 +226,19 @@ end
             add(bad, "CTF_empty", String[])
             entry(bad)["time_fine"] = "CTF_empty"
         end
-        # (v) two runs, and four (all four directories exist, so only the count can refuse it).
+        # (v) one, two and five runs (all directories exist, so only the count can refuse them);
+        # four runs are accepted (T6-11, amended for item 1: docs/plans/mpc-official-runs-tests.md).
+        refused(["C_newton", "CTF_one", "1"]) do bad
+            add(bad, "CTF_one", ["nn80"])
+            entry(bad)["time_fine"] = "CTF_one"
+        end
         refused(["C_newton", "CTF_two", "2"]) do bad
             add(bad, "CTF_two", ["nn80", "nf80_05"])
             entry(bad)["time_fine"] = "CTF_two"
         end
-        refused(["C_newton", "CTF_four", "4"]) do bad
-            add(bad, "CTF_four", ["nn80", "nf80_05", "nf80_025", "fm80_05"])
-            entry(bad)["time_fine"] = "CTF_four"
+        refused(["C_newton", "CTF_five", "5"]) do bad
+            add(bad, "CTF_five", ["nn80", "nf80_05", "nf80_025", "nf80_0125", "fm80_05"])
+            entry(bad)["time_fine"] = "CTF_five"
         end
         # (vi) a coarsest run other than the time sequence's finest.
         refused(["C_newton", "CTF_shift", "nt80_2", "nn80"]) do bad
@@ -494,6 +503,28 @@ end
             @test occursin("css (fallback level in time error)", r["missing_parts"]) == (dt == 2.0)
             dt == 2.0 && @test r["within_atol_over_3"] == "incomplete"
         end
+    end
+
+    @testset "T6-11: a four-run time_fine from the time sequence's finest run is accepted; its limit and order come from the finest three runs, and the shared level, outside the fine triple, takes e_time = φ(h1, τ_m) - φ_ox in closed form [D018 amendment (Q2 (a)); D015; eca2019, Eqs. (4), (8)-(10)]" begin
+        τc = τ(80, 0.125)
+        # Capped at order 1 over the finest three (0.125, 0.25, 0.5 s): φ_ox = C + A h - K τ_c τ_a.
+        e_four = (τj::Real) -> EB24_B * τj + EB38_K * τj^2 + EB38_K * τc * τa
+        fine = refined("CTF4", "v5-purity")
+        @test eb24_list(fine["levels"]) == [0.125, 0.25, 0.5, 1.0]
+        @test (fine["class"], fine["capped"]) == ("resolved", "true")
+        @test close(fine["phi_o"], C + EB24_A * eb24_h(80) - EB38_K * τc * τa)
+        rows = eb24_rows(tables["targets.csv"], "combined" => "C_four", "id" => "v5-purity")
+        @test length(rows) == length(grid) * 6
+        for n in grid, dt in (4.0, 2.0, 1.0, 0.5, 0.25, 0.125)
+            x = target("C_four", "v5-purity", n, dt)
+            es, et = EB24_A * eb24_h(n), e_four(τ(80, dt))
+            @test close(x["e_space"], es) && close(x["e_time"], et) && close(x["e_d"], es + et)
+            @test x["outside_fine_triples"] == string(!(dt in (0.5, 0.25, 0.125)))
+        end
+        # The shared level is the set's first run, nn80 at 1 s, outside the fine triple.
+        shared = target("C_four", "v5-purity", 80, 1.0)
+        @test shared["run"] == "nn80" && shared["outside_fine_triples"] == "true"
+        @test occursin("CTF4", shared["note"]) && occursin("D018", shared["note"])
     end
 
     @testset "EB44: with time_fine, the D001 plain guard still gives one row and no corner prediction, and a Newton combination's plain rows add the D001 parts to the same measured e_time [W8b Q3; D001; D018]" begin

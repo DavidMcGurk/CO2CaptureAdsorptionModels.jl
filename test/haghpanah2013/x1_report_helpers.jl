@@ -67,6 +67,15 @@ const EB_REPORT_HEADERS = Dict(
         "n_N2_paper_mol", "n_N2_b_minus_paper_mol", "n_backflow_mol", "purity_end_cell", "recovery_end_cell",
     ],
     "replaced_runs.csv" => ["name", "old_run", "new_run", "file", "identical"],
+    # Item 1 (docs/plans/mpc-official-runs-tests.md, "gap.csv columns").
+    "gap.csv" => [
+        "combined", "point", "row_label", "id", "unit", "bound", "basis", "reference_value", "atol", "plant_ncells",
+        "plant_max_dt_s", "plant_run", "plant_commit", "plant_manifest_sha256", "plant_value", "plant_meets_bound",
+        "finest_ncells", "finest_max_dt_s", "finest_run", "finest_commit", "finest_manifest_sha256", "finest_value", "e_d",
+        "finest_bar", "finest_missing_parts", "estimate", "gap", "bar", "missing_parts", "within_atol_over_3", "smallest_pair",
+        "smallest_pair_met", "band", "t3_flag", "blue_id", "blue_value", "blue_atol", "blue_label", "blue_basis", "orange_id", "orange_value",
+        "orange_atol", "orange_label", "orange_basis", "note",
+    ],
     "tolerance_choice.csv" => [
         "set", "run", "nonlinear_tolerance", "compared_run", "compared_tolerance", "id", "value", "compared_value",
         "difference", "atol", "atol_over_30", "within_atol_over_30", "step_patterns", "newton_converged",
@@ -208,8 +217,10 @@ function eb33_refused_runs()
     ]
 end
 
-eb33_parameters(run::NamedTuple) = run.point === :base ? haghpanah2013_parameters() : haghpanah2013_parameters(table6_operating(7000.0))
-eb33_point(run::NamedTuple) = run.point === :base ? "base" : "table6_007"
+# A Table 6 run is at the row its optional field `P_L` names (Pa), by default 0.07 bar.
+eb33_P_L(run::NamedTuple) = Float64(get(run, :P_L, 7000.0))
+eb33_parameters(run::NamedTuple) = run.point === :base ? haghpanah2013_parameters() : haghpanah2013_parameters(table6_operating(eb33_P_L(run)))
+eb33_point(run::NamedTuple) = run.point === :base ? "base" : "table6_" * lpad(round(Int, eb33_P_L(run) / 1000), 3, '0')
 eb33_script(run::NamedTuple) = Dict(:breakthrough => "breakthrough", :plain => "cycle", :newton => "css_cycle")[run.route]
 eb33_converged(run::NamedTuple) = get(run, :converged, true)
 eb33_css_tol(run::NamedTuple) = get(run, :css_tol, EB33_CSS_TOL)
@@ -272,10 +283,14 @@ eb33_excluded(run::NamedTuple) = run.route === :newton && (!eb33_converged(run) 
 
 The synthetic `performance.csv` value of `column` in `cycle` of `run`: the column's index
 plus cycle/8 (or, for a plain run with a field `rho`, minus rho^cycle) plus the run's offset, plus 0.5 on the Newton route and the run's extra for
-the column; a plain run's `css_error_percent` is its error of that cycle.
+the column; a plain run's `css_error_percent` is its error of that cycle. With the optional
+field `values` (column => value), a column it holds has that value in every cycle, written
+as given (the item 1 gap tests' closed forms).
 """
 function eb33_performance(run::NamedTuple, cycle::Integer, column::AbstractString, header::AbstractVector{<:AbstractString})
     run.route === :plain && column == "css_error_percent" && return run.errors[cycle]
+    fixed = get(run, :values, nothing)
+    (fixed !== nothing && haskey(fixed, column)) && return fixed[column]
     newton = run.route === :newton ? 0.5 : 0.0
     # Optional `rho` (W8b's EB24): a plain run approaching its steady value geometrically.
     trend = (run.route === :plain && haskey(run, :rho)) ? -run.rho^cycle : cycle / 8
@@ -332,13 +347,15 @@ end
 
 Write the synthetic run directory of `run` under `root`, in the formats of
 experiments/breakthrough.jl, cycle.jl and css_cycle.jl: `config.toml`, a finished
-`provenance.toml`, the outputs and `timing.csv`. Return the directory.
+`provenance.toml` (its `commit` the run's optional field `commit`, else "synthetic", and
+`manifest_sha256` where the run has that field), the outputs and `timing.csv`. Return the
+directory.
 """
 function eb33_write_run(root::AbstractString, run::NamedTuple, header::AbstractVector{<:AbstractString})
     directory = mkpath(joinpath(root, run.id))
     T_feed = eb33_parameters(run).column.T_feed
     case = run.point === :base ? Dict("spec" => "haghpanah2013", "parameter_set" => "base") :
-        Dict("spec" => "haghpanah2013", "parameter_set" => "table6", "P_L" => 7000.0)
+        Dict("spec" => "haghpanah2013", "parameter_set" => "table6", "P_L" => eb33_P_L(run))
     numerics = Dict{String, Any}(
         "ncells" => run.ncells, "max_dt" => run.max_dt, "first_dt" => 0.05 * run.max_dt, "keep_step_pattern" => false,
         "nonlinear_tolerance" => run.tol,
@@ -401,9 +418,10 @@ function eb33_write_run(root::AbstractString, run::NamedTuple, header::AbstractV
     end
     open(io -> TOML.print(io, config), joinpath(directory, "config.toml"), "w")
     provenance = Dict{String, Any}(
-        "commit" => "synthetic", "seed" => 1, "start_time" => "2026-12-04T00:00:00.000Z",
+        "commit" => get(run, :commit, "synthetic"), "seed" => 1, "start_time" => "2026-12-04T00:00:00.000Z",
         "end_time" => "2026-12-04T00:00:01.000Z", "departures" => Any[],
     )
+    haskey(run, :manifest_sha256) && (provenance["manifest_sha256"] = run.manifest_sha256)
     open(io -> TOML.print(io, provenance), joinpath(directory, "provenance.toml"), "w")
     return directory
 end

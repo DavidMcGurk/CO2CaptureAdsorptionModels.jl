@@ -103,6 +103,9 @@ const FAST_GROUPS = [
         "haghpanah2013/x1_refinement_report.jl",
         # X1, the combined error with a fine time set (EB36, EB38-EB44; D018); reuses the EB24 helpers.
         "haghpanah2013/x1_fine_time_report.jl",
+        # Item 1 of the official runs: gap.csv at the Table 6 rows at 0.02 and 0.07 bar (T6-3,
+        # T6-4, T6-6 to T6-10, T6-12 (a)); reuses the EB24 and EB38 helpers.
+        "haghpanah2013/table6_gap_report.jl",
         "haghpanah2013/plant_convergence_report.jl",
         # The Ward and Pini comparison (WC1-WC3): productivity at the Table 6 rows against ward2022 V1.
         "haghpanah2013/ward2022_comparison.jl",

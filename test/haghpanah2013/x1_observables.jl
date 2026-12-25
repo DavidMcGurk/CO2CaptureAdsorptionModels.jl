@@ -52,6 +52,12 @@ const V6_MIN_NCELLS = Dict(0.01 => 100, 0.025 => 200, 0.05 => 100)
 const V6_FACE_ONLY = (0.01, 0.025, 0.05)
 # The H7 front-width pairs of decision M11, as the decision states them.
 const H7_PAIRS = [(0.06, 0.12), (0.13, 0.145)]
+# The operating points of the X1 level file, whose labels the observable map's `point` uses.
+const X1_LEVEL_POINTS = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "tools", "x1_levels.toml"))["points"]
+# The Table 6 rows item 1 reports, the rows already seen (plan decision 2 of 2026-12-15,
+# docs/plans/mpc-official-runs.md; T6-2 of docs/plans/mpc-official-runs-tests.md).
+const SEEN_TABLE6_POINTS = ("table6_002", "table6_007")
+const PA_PER_BAR = 1.0e5
 
 """
     expected_crossing(entry::ReferenceEntry) -> String
@@ -64,6 +70,28 @@ function expected_crossing(entry::ReferenceEntry)
     occursin("first front", entry.quantity) && return "first"
     occursin("second front", entry.quantity) && return "second"
     return "only"
+end
+
+"""
+    table6_point(entry::ReferenceEntry) -> Union{String, Nothing}
+
+The level file's point of a Table 6 `entry` (V7, V8, V11), from the P_L its id suffix
+`-pl<x>bar` names, or, without one, the `P_L = <x> bar` of its conditions: the point with
+`parameter_set = "table6"`, that P_L and no `t_ads` (so not the MPC point). `nothing` for an
+entry of no Table 6 row, or of a row the level file has no point for.
+"""
+function table6_point(entry::ReferenceEntry)
+    occursin(r"^v(7|8|11)-", entry.id) || return nothing
+    m = match(r"-pl([0-9.]+)bar$", entry.id)
+    m === nothing && (m = match(r"P_L = ([0-9.]+) bar", entry.conditions))
+    m === nothing && throw(ArgumentError("Table 6 entry $(repr(entry.id)) names no P_L"))
+    P_L = parse(Float64, m[1]) * PA_PER_BAR
+    # The decimal bar value times 1e5 is within a few ulps of the integer Pa of the level file.
+    matches = [
+        name for (name, point) in X1_LEVEL_POINTS
+            if point["parameter_set"] == "table6" && !haskey(point, "t_ads") && isapprox(point["P_L"], P_L; rtol = 1.0e-12)
+    ]
+    return isempty(matches) ? nothing : only(matches)
 end
 
 """
@@ -100,20 +128,24 @@ function expected_map_row(entry::ReferenceEntry)
             "source" => "performance", "kind" => "performance", "column" => m[1], "cycle" => "last",
             "ncells" => parse(Int, m[2]),
         )
-    elseif (m = match(r"^v7-(energy|purity|recovery)(-min)?-pl0\.07bar$", id)) !== nothing
+    elseif (m = match(r"^v7-(energy|purity|recovery)(-min)?-pl[0-9.]+bar$", id)) !== nothing
         row = Dict{String, Any}(
             "source" => "performance", "kind" => "performance", "column" => PERFORMANCE_COLUMNS[m[1]], "cycle" => "d001",
         )
-    elseif id == "v11-productivity-pl0.07bar"
+    elseif occursin(r"^v11-productivity-pl[0-9.]+bar$", id) || id == "v8-productivity"
         row = Dict{String, Any}(
             "source" => "performance", "kind" => "performance", "column" => "productivity_mol_m3_s",
             "cycle" => "d001", "basis" => "M5 (a)",
         )
+    elseif id == "v8-energy-min"
+        row = Dict{String, Any}("source" => "performance", "kind" => "performance", "column" => "E_T_J_per_kg", "cycle" => "d001")
+    elseif id == "v8-energy-penalty"
+        row = Dict{String, Any}("source" => "performance", "kind" => "performance", "column" => "energy_penalty", "cycle" => "d001")
     else
         throw(ArgumentError("no expected map row for $(repr(id))"))
     end
     row["id"] = id
-    row["point"] = endswith(id, "-pl0.07bar") ? "table6_007" : "base"
+    row["point"] = something(table6_point(entry), "base")
     if startswith(id, "v9-")
         m = match(r"N = (\d+)", entry.conditions)
         row["class"], row["ncells"] = "fixed_n", parse(Int, m[1])
@@ -129,15 +161,16 @@ end
     expected_not_covered_reasons(entry::ReferenceEntry) -> Vector{String}
 
 The decisions the `not_covered` reason of an X1 target `entry` must cite, or an empty
-vector if the entry is to be mapped: question 12 for V8 and the Table 6 rows other than
-0.07 bar, with D006 for an entry the reference file excludes; question 16 for the
-v10-weno entries (plan Sec. 2.4, Sec. 7).
+vector if the entry is to be mapped: question 12 and plan decision 2 of 2026-12-15 for the
+Table 6 rows (V7, V8, V11) other than the seen rows at 0.02 and 0.07 bar, with D006 for an
+entry the reference file excludes; question 16 for the v10-weno entries (X1 plan Sec. 2.4,
+Sec. 7; docs/plans/mpc-official-runs.md, decision 2 and Sec. 6.1 as amended 2026-12-23).
 """
 function expected_not_covered_reasons(entry::ReferenceEntry)
     startswith(entry.id, "v10-weno-") && return ["question 16"]
-    startswith(entry.id, "v8-") && return ["question 12"]
-    if occursin(r"^v(7|11)-", entry.id) && !endswith(entry.id, "-pl0.07bar")
-        return entry.excluded === nothing ? ["question 12"] : ["question 12", "D006"]
+    if occursin(r"^v(7|8|11)-", entry.id) && !(table6_point(entry) in SEEN_TABLE6_POINTS)
+        reasons = ["question 12", "plan decision 2"]
+        return entry.excluded === nothing ? reasons : [reasons; "D006"]
     end
     return String[]
 end
@@ -275,6 +308,50 @@ end
     # each written as a limit row and a fixed-N row.
     @test sort!(unique([Tuple(row["levels"]) for row in expected_front_widths(entries)])) == H7_PAIRS
     @test length(get(map, "front_widths", Any[])) == 2 * length(H7_PAIRS)
+end
+
+# T6-2 of docs/plans/mpc-official-runs-tests.md, item 1 (plan docs/plans/mpc-official-runs.md
+# Sec. 6.1 as amended 2026-12-23). The T6- IDs are not the A2 IDs T1-T3 of transport.jl. The
+# expected rows are EB10's `expected_map_row`, whose point comes from the reference entry.
+@testset "T6-2 (a): the seven 0.02 bar entries are mapped, each once, at the point their entry names [plan Sec. 6.1; spec V7, V8, V11, M4, M5, M6; X1 plan default 16 as amended by M16]" begin
+    entries = load_reference(joinpath(pkgdir(CO2CaptureAdsorptionModels), "test", "reference", "haghpanah2013.toml"))
+    by_id = Dict(entry.id => entry for entry in entries)
+    map = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "tools", "x1_observables.toml"))
+    columns = Dict(
+        "v7-energy-pl0.02bar" => "E_T_J_per_kg", "v7-purity-min-pl0.02bar" => "purity",
+        "v7-recovery-min-pl0.02bar" => "recovery", "v8-energy-min" => "E_T_J_per_kg",
+        "v8-productivity" => "productivity_mol_m3_s", "v8-energy-penalty" => "energy_penalty",
+        "v11-productivity-pl0.02bar" => "productivity_mol_m3_s",
+    )
+    @testset "$id" for (id, column) in sort!(collect(columns))
+        rows = filter(row -> row["id"] == id, map["observables"])
+        @test length(rows) == 1
+        @test !any(row -> row["id"] == id, map["not_covered"])
+        row = only(rows)
+        @test row == expected_map_row(by_id[id])
+        @test (row["source"], row["kind"], row["cycle"], row["class"], row["column"]) == ("performance", "performance", "d001", "limit", column)
+        @test get(row, "basis", nothing) == (column == "productivity_mol_m3_s" ? "M5 (a)" : nothing)
+        @test row["point"] == table6_point(by_id[id]) == "table6_002"
+    end
+end
+
+@testset "T6-2 (b): the seen and unseen partition of the Table 6 rows is kept [plan decision 2 of 2026-12-15; D006; reproduction plan, seen and unseen data]" begin
+    entries = load_reference(joinpath(pkgdir(CO2CaptureAdsorptionModels), "test", "reference", "haghpanah2013.toml"))
+    map = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "tools", "x1_observables.toml"))
+    not_covered = Dict(row["id"] => row["reason"] for row in map["not_covered"])
+    unseen = filter(entry -> occursin(r"^v(7|11)-.*-pl0\.(005|01|03|05|1)bar$", entry.id), entries)
+    @test !isempty(unseen)
+    @testset "$(entry.id)" for entry in unseen
+        @test haskey(not_covered, entry.id)
+        reason = get(not_covered, entry.id, "")
+        @test occursin("question 12", reason) && occursin("plan decision 2", reason)
+        entry.excluded === nothing || @test occursin("D006", reason)
+    end
+    table6_rows = filter(row -> startswith(row["point"], "table6_"), map["observables"])
+    @test !isempty(table6_rows)
+    @test all(row -> row["point"] in SEEN_TABLE6_POINTS, table6_rows)
+    targets = filter(entry -> occursin(X1_TARGET_ID, entry.id), entries)
+    @test length(targets) == length(map["observables"]) + length(map["not_covered"])
 end
 
 # ---- EB9: breakthrough observables on a synthetic piecewise-linear exit history ---

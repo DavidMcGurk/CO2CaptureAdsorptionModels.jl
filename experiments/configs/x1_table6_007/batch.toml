@@ -1,0 +1,63 @@
+# Item 1 of the official runs, the Table 6 row at 0.07 bar (plan docs/plans/mpc-official-runs.md
+# Sec. 6.1, Method bullet 1 as amended 2026-12-23, Q1 (i) (c)): X1's 0.07 bar set rerun at the
+# item 1 commit with X1's configs unchanged, the runs of experiments/configs/x1_report.toml's
+# TN (N = 50, 100, 200, 400 at 1/8 s), TT (N = 400 at 1, 1/2, 1/4 s and the shared 1/8 s run),
+# TTF (1/16 and 1/32 s at N = 400) and FP_newton_table6 (the (400, 1/8 s) run at T* = 1e-6 and
+# at 1e-8, the solver floor both rows use, D016). The Newton-plain twins TC_plant and TC_finest
+# are left out (Q1 (ii) (b)). One at a time, as set TRF's batch.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_table6_007/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tn_newton_n50_dt8_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tn_newton_n100_dt8_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tn_newton_n200_dt8_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tt_newton_n400_dt1_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tt_newton_n400_dt2_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_tt_newton_n400_dt4_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_ctf_newton_n400_dt16_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_ctf_newton_n400_dt32_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_fp_newton_n400_dt8_tol1e-8_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"

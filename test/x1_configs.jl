@@ -372,22 +372,24 @@ end
     fp_files = filter(name -> startswith(name, "x1_fp_") && endswith(name, ".toml"), readdir(output))
     @test length(fp_files) == 15
     @test [count(name -> occursin("_$(route)_", name), fp_files) for route in ("bt", "plain", "newton")] == [3, 3, 9]
-    # 82 distinct runs: 68 with the options BF, TM and TR, 6 of set CTF (plan Sec. 2.3, as
-    # amended 2026-12-11) and 8 of set TW (2026-12-15, docs/plans/ward2022-comparison.md), each listed once for
-    # the throughput report, also while T* is not decided.
-    @test length(TOML.parsefile(joinpath(output, "run_list", "x1_runs.toml"))["x1_runs"]) == 82
+    # 85 distinct runs: 68 with the options BF, TM and TR, 6 of set CTF (plan Sec. 2.3, as
+    # amended 2026-12-11), 8 of set TW (2026-12-15, docs/plans/ward2022-comparison.md) and 3 of
+    # set TRF (plan amendment of 2026-12-23, docs/plans/mpc-official-runs.md Sec. 6.1, Q2 (b)),
+    # each listed once for the throughput report, also while T* is not decided.
+    @test length(TOML.parsefile(joinpath(output, "run_list", "x1_runs.toml"))["x1_runs"]) == 85
     # The output directory must be empty, so that no stale config survives a regeneration.
     @test_throws ArgumentError generate(levels_path, output)
 
-    # With T* filled in (a test value, not a decision), every set's configs appear: 82
-    # distinct runs with the options BF, TM and TR (plan Sec. 2.3), and still no batch (M4).
+    # With T* filled in (a test value, not a decision), every set's configs appear: 85
+    # distinct runs with the options BF, TM and TR (plan Sec. 2.3) and set TRF (plan amendment
+    # of 2026-12-23, docs/plans/mpc-official-runs.md Sec. 6.1), and still no batch (M4).
     synthetic = deepcopy(levels)
     synthetic["T_star"] = 1.0e-8
     synthetic_path = joinpath(mktempdir(), "x1_levels.toml")
     open(io -> TOML.print(io, synthetic), synthetic_path, "w")
     synthetic_output = mktempdir()
     generate(synthetic_path, synthetic_output)
-    @test count(endswith(".toml"), readdir(synthetic_output)) == 82
+    @test count(endswith(".toml"), readdir(synthetic_output)) == 85
     @test !ispath(joinpath(synthetic_output, "batches"))
     # M4: a set's concurrency is no longer a level-file entry; it is refused, named.
     with_concurrency = deepcopy(levels)
@@ -410,15 +412,17 @@ end
 # M22 and M23 (2026-12-07): T* = 1e-6, chosen by question 5 (c) as amended by M22 (1e-6 against
 # 1e-8). Expected values are the decided ones of the plan, not output of the generator:
 # T* = 1e-6 (M22) in every config outside FP; confirmation at T* except in TC, at 1e-8
-# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 82 distinct runs written
-# (plan Sec. 2.3), the 5 FP runs at T* listed also by the sets that share their level.
+# (default 6 as amended by M23), and in FP, at the run's own tolerance (M15); all 85 distinct runs written
+# (plan Sec. 2.3; 85 since set TRF, plan amendment of 2026-12-23, docs/plans/mpc-official-runs.md
+# Sec. 6.1), the 5 FP runs at T* listed also by the sets that share their level.
 @testset "M22: T* = 1e-6 in the level file and in every committed X1 config outside FP; confirmation per default 6 (M23) and M15 [X1 plan, question 5 (c) amended by M22; default 6 amended by M23; M15; Sec. 2.3]" begin
     root = pkgdir(CO2CaptureAdsorptionModels)
     levels = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))
     @test levels["T_star"] == 1.0e-6
     directory = joinpath(root, "experiments", "configs", "x1")
     files = sort!(filter(endswith(".toml"), readdir(directory)))
-    @test length(files) == 82
+    # 82 before set TRF; 85 with its three levels (plan amendment of 2026-12-23, Sec. 6.1).
+    @test length(files) == 85
     @testset "$file" for file in files
         config = TOML.parsefile(joinpath(directory, file))
         tolerance = config["numerics"]["nonlinear_tolerance"]
@@ -435,7 +439,8 @@ end
         end
     end
     entries = TOML.parsefile(joinpath(directory, "run_list", "x1_runs.toml"))["x1_runs"]
-    @test length(entries) == 82
+    # As the committed configs: 85 since set TRF (plan amendment of 2026-12-23, Sec. 6.1).
+    @test length(entries) == 85
     # Every run is decided, so every entry names its script and committed config, and no
     # run at T* is left as a comment naming its FP twin, nor does the header introduce such
     # a list.
@@ -453,4 +458,159 @@ end
     @test all(entry -> entry["sets"][1] == "FP" && length(entry["sets"]) >= 2, at_T_star)
     @test all(entry -> entry["sets"] == ["FP"], filter(entry -> entry["nonlinear_tolerance"] != 1.0e-6, fp_entries))
     @test issubset(["BN", "CN", "TN", "CC"], unique(vcat([entry["sets"] for entry in at_T_star]...)))
+end
+
+# ---- T6-1 of docs/plans/mpc-official-runs-tests.md, item 1 (Table 6 reproduction at the seen
+# rows; plan docs/plans/mpc-official-runs.md Sec. 6.1 as amended 2026-12-23). T6-1 (a) is the
+# count of 85 in EB22 and M22 above. Expected configs and batch members are read from the level
+# file, the run list and experiments/configs/x1_report.toml; none is typed from program output.
+
+"""
+    without_entries(config::AbstractDict, removed::AbstractVector{<:Pair}) -> Dict{String, Any}
+
+A copy of the parsed `config` without the entries `table => key` in `removed`.
+"""
+function without_entries(config::AbstractDict, removed::AbstractVector{<:Pair})
+    copy_ = deepcopy(Dict{String, Any}(config))
+    for (table, key) in removed
+        delete!(copy_[table], key)
+    end
+    return copy_
+end
+
+"""
+    batch_members(path::AbstractString) -> Vector{Dict{String, Any}}
+
+The members of every phase of the batch config at `path`, in order.
+"""
+batch_members(path::AbstractString) = [member for phase in TOML.parsefile(path)["phases"] for member in phase["members"]]
+
+"""
+    set_levels(levels::AbstractDict, name::AbstractString, point::AbstractString, route::AbstractString) -> Vector{Tuple}
+
+The levels `(ncells, max_dt in s)` of the level file's set `name` that run on `route` at
+`point`, in the set's order.
+"""
+function set_levels(levels::AbstractDict, name::AbstractString, point::AbstractString, route::AbstractString)
+    set = only(filter(s -> s["name"] == name, levels["sets"]))
+    return [
+        (level["ncells"], level["max_dt"]) for level in set["levels"]
+            if point in get(level, "points", get(set, "points", String[])) && route in get(level, "routes", get(set, "routes", String[]))
+    ]
+end
+
+"""
+    table6_007_run_keys(report::AbstractDict, levels::AbstractDict) -> Dict{String, Tuple}
+
+The level `(ncells, max_dt in s, nonlinear_tolerance)` of each run ID of the 0.07 bar entries of
+the parsed `x1_report.toml` that plan Sec. 6.1 as amended 2026-12-23 reruns (Q1 (i) (c)):
+`[[sequences]]` TN, TT and TTF and `[[tolerance_sets]]` FP_newton_table6. The report config's
+rule (its header) is that a list takes, coarse to fine, the levels of the set named in its
+comment: TN and TT their sets' levels at T*; TTF the shared run, TT's finest level, then set
+CTF's levels at the 0.07 bar point (W8b Q1; D018); FP_newton_table6 the FP level at that point
+at FP's tolerances, loosest first. A run shared between entries must get one level.
+"""
+function table6_007_run_keys(report::AbstractDict, levels::AbstractDict)
+    point, route, T_star = "table6_007", "newton", levels["T_star"]
+    sequence = (name::AbstractString) -> only(filter(s -> s["name"] == name, report["sequences"]))["runs"]
+    assigned = Pair{String, Tuple}[]
+    for name in ("TN", "TT")
+        runs, levels_ = sequence(name), set_levels(levels, name, point, route)
+        @test length(runs) == length(levels_)
+        append!(assigned, [run => (level..., T_star) for (run, level) in zip(runs, levels_)])
+    end
+    ttf, fine = sequence("TTF"), [last(set_levels(levels, "TT", point, route)); set_levels(levels, "CTF", point, route)]
+    @test length(ttf) == length(fine)
+    append!(assigned, [run => (level..., T_star) for (run, level) in zip(ttf, fine)])
+    floor_runs = only(filter(s -> s["name"] == "FP_newton_table6", report["tolerance_sets"]))["runs"]
+    fp = only(filter(s -> s["name"] == "FP", levels["sets"]))
+    fp_level = only(set_levels(levels, "FP", point, route))
+    @test length(floor_runs) <= length(fp["tolerances"])
+    append!(assigned, [run => (fp_level..., tolerance) for (run, tolerance) in zip(floor_runs, fp["tolerances"])])
+    keys_ = Dict{String, Tuple}()
+    for (run, key) in assigned
+        @test get!(keys_, run, key) == key
+    end
+    return keys_
+end
+
+@testset "T6-1 (b): each TRF config is TR's (400, 1/8 s) config at 0.02 bar with only max_dt and first_dt changed [plan Sec. 6.1, Method bullet 2, amended 2026-12-23; level file first_dt_factor]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    levels = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))
+    directory = joinpath(root, "experiments", "configs", "x1")
+    trf = sort!(filter(name -> startswith(name, "x1_trf_") && endswith(name, ".toml"), readdir(directory)))
+    @test length(trf) == 3
+    step = ["numerics" => "max_dt", "numerics" => "first_dt"]
+    tr = without_entries(TOML.parsefile(joinpath(directory, "x1_tr_newton_n400_dt8_pl0.02bar.toml")), step)
+    max_dts = Float64[]
+    @testset "$file" for file in trf
+        config = TOML.parsefile(joinpath(directory, file))
+        @test without_entries(config, step) == tr
+        max_dt = config["numerics"]["max_dt"]
+        push!(max_dts, max_dt)
+        @test config["numerics"]["first_dt"] == levels["first_dt_factor"] * max_dt
+        # An exact binary fraction: significand 1.
+        @test significand(max_dt) == 1
+    end
+    # The three levels the amendment adds (Q2 (b)): 1/16, 1/32 and 1/64 s at N = 400.
+    @test Set(max_dts) == Set([1 / 16, 1 / 32, 1 / 64])
+end
+
+@testset "T6-1 (c): TRF's 1/16 and 1/32 s configs have the numerics of X1's fine steps at 0.07 bar, P_L aside [plan Sec. 6.1, Method line; D018]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    points = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))["points"]
+    directory = joinpath(root, "experiments", "configs", "x1")
+    for k in (16, 32)
+        trf = TOML.parsefile(joinpath(directory, "x1_trf_newton_n400_dt$(k)_pl0.02bar.toml"))
+        ctf = TOML.parsefile(joinpath(directory, "x1_ctf_newton_n400_dt$(k)_pl0.07bar.toml"))
+        @test without_entries(trf, ["case" => "P_L"]) == without_entries(ctf, ["case" => "P_L"])
+        @test (trf["case"]["P_L"], ctf["case"]["P_L"]) == (points["table6_002"]["P_L"], points["table6_007"]["P_L"])
+    end
+end
+
+@testset "T6-1 (d): the committed batch x1_trf/batch.toml holds the TR and TRF runs at 0.02 bar, each once, at concurrency 1 [plan Sec. 6.1 bullet 2, amended 2026-12-23; level file per-set batches; x1_tw precedent]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    P_L = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))["points"]["table6_002"]["P_L"]
+    entries = TOML.parsefile(joinpath(root, "experiments", "configs", "x1", "run_list", "x1_runs.toml"))["x1_runs"]
+    expected = Set(
+        entry["config"] for entry in entries
+            if !isempty(intersect(entry["sets"], ["TR", "TRF"])) && entry["parameter_set"] == "table6" && get(entry, "P_L", nothing) == P_L
+    )
+    path = joinpath(root, "experiments", "configs", "x1_trf", "batch.toml")
+    members = batch_members(path)
+    configs = [member["config"] for member in members]
+    @test Set(configs) == expected
+    @test allunique(configs)
+    @test all(member -> member["script"] == "experiments/css_cycle.jl" && member["replicates"] == 1, members)
+    @test all(config -> TOML.parsefile(joinpath(root, config))["case"]["P_L"] == P_L, configs)
+    # One run at a time, as set TR's and TW's batches (test list, "Recorded without asking").
+    @test [phase["concurrency"] for phase in TOML.parsefile(path)["phases"]] == [1]
+end
+
+@testset "T6-1 (e), an addition to the test list: the committed batch x1_table6_007/batch.toml reruns X1's 0.07 bar configs of TN, TT, TTF and FP_newton_table6, without the TC twins [plan Sec. 6.1, Method bullet 1 amended 2026-12-23; Q1 (i) (c), Q1 (ii) (b)]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    levels = TOML.parsefile(joinpath(root, "tools", "x1_levels.toml"))
+    report = TOML.parsefile(joinpath(root, "experiments", "configs", "x1_report.toml"))
+    P_L = levels["points"]["table6_007"]["P_L"]
+    entries = TOML.parsefile(joinpath(root, "experiments", "configs", "x1", "run_list", "x1_runs.toml"))["x1_runs"]
+    run_keys = table6_007_run_keys(report, levels)
+    # The run list entry of each level: a Newton run at the 0.07 bar row itself (no departures,
+    # so not the MPC point), confirmed at its own tolerance (so not a TC run).
+    config_of = (key::Tuple) -> only(
+        entry["config"] for entry in entries
+            if entry["kind"] == "css" && get(entry, "P_L", nothing) == P_L && !haskey(entry, "departures") &&
+            (entry["ncells"], entry["max_dt"], entry["nonlinear_tolerance"]) == key &&
+            entry["confirm_nonlinear_tolerance"] == entry["nonlinear_tolerance"]
+    )
+    expected = Set(config_of(key) for key in values(run_keys))
+    @test length(expected) == length(run_keys)
+    path = joinpath(root, "experiments", "configs", "x1_table6_007", "batch.toml")
+    members = batch_members(path)
+    configs = [member["config"] for member in members]
+    @test Set(configs) == expected
+    @test allunique(configs)
+    @test all(member -> member["script"] == "experiments/css_cycle.jl" && member["replicates"] == 1, members)
+    # Q1 (ii) (b): the Newton-plain twins TC_plant and TC_finest are left out.
+    @test !any(config -> startswith(basename(config), "x1_tc_"), configs)
+    @test [phase["concurrency"] for phase in TOML.parsefile(path)["phases"]] == [1]
 end
