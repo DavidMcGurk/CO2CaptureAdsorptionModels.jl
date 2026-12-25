@@ -1,0 +1,16 @@
+# Smoke config of experiments/gp_timing.jl. The tests of test list 5 (test/gp_timing.jl)
+# replace fit_runs with a smoke fit under mktempdir(), and julia_threads with the
+# process's.
+seed = 20261225
+
+[execution]
+julia_threads = 1
+blas_threads = 1           # the timing condition (plan Sec. 11.5)
+
+[inputs]
+fit_runs = ["fixture/fit_run"]
+
+[timing]
+block_sizes = [1, 2, 4]
+warmup = 2
+repeats = 5

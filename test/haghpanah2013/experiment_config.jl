@@ -303,6 +303,8 @@ end
     Base.include(gp_evaluate, joinpath(root, "experiments", "gp_evaluate.jl"))
     gp_learning = Module(gensym(:gp_learning_curve))
     Base.include(gp_learning, joinpath(root, "experiments", "gp_learning_curve.jl"))
+    gp_timing = Module(gensym(:gp_timing))
+    Base.include(gp_timing, joinpath(root, "experiments", "gp_timing.jl"))
     # PR 2 of the official runs: the reports of items 6, 7a and 5, each checked by its own settings.
     # The interpolation check's report (official-runs plan Sec. 3.7; user, 2026-12-23) by its own settings.
     map_interpolation_report = Module(gensym(:map_interpolation_report))
@@ -421,6 +423,8 @@ end
                 @test call_sandbox(gp_evaluate, :evaluate_settings, config) isa NamedTuple
             elseif startswith(basename(file), "learning_")
                 @test call_sandbox(gp_learning, :learning_settings, config) isa NamedTuple
+            elseif startswith(basename(file), "timing_")
+                @test call_sandbox(gp_timing, :timing_settings, config) isa NamedTuple
             else
                 @test all(k -> config[k] isa AbstractVector, ("fitting", "test", "validation"))
             end
@@ -708,6 +712,7 @@ end
             joinpath("gp", "learning_check_warm_M1_beta.toml"), joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
             joinpath("gp", "learning_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
             joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
+            joinpath("gp", "timing_M1.toml"), joinpath("gp", "timing_smoke.toml"),
             "gp_dataset_report.toml", "gp_dataset_report_smoke.toml",
         ],
     )
