@@ -9,7 +9,8 @@
 
 A decision policy of the cycle driver. A policy `P` defines
 `initial_plan(policy::P, policy_state, nominal::CycleDecision) -> CycleDecision`, the
-plan in force from the start of adsorption (rule 0), and
+plan in force from the start of adsorption (rule 0), or instead the form with the run's
+`DecisionBounds` as a fourth argument when that plan depends on them, and
 `plan(policy::P, policy_state, observation::Observation) -> (Union{Nothing, CycleDecision}, policy_state)`,
 its answer at a decision point and its new state; any memory is in `policy_state`. Plan
 Sec. 2.4.
@@ -41,6 +42,76 @@ first decision point of the cycle and no plan at any later one.
 """
 struct SingleDecision{V <: Real} <: CyclePolicy
     decision::CycleDecision{V}
+end
+
+"""
+    BreakthroughRule{V <: Real} <: CyclePolicy
+
+The breakthrough-threshold rule (plan Sec. 2.4, operating modes; question 25 (a)): the
+adsorption step ends at the first sampled measurement of the `signal` at or above the
+`threshold` plus the `latency` (s). `index` is the signal's row in the measurement set's
+`signal_names`; `threshold` is in the signal's SI unit (1 for a CO2 fraction, mol s⁻¹
+for a flow, Pa, K); `sampling_interval` (s) is the set's. The stop of its initial plan is
+the upper bound `t_ads_max` of the run's `DecisionBounds` (`initial_plan` with the
+bounds). A project definition, not a cited method (plan Sec. 6).
+
+The rule reads the samples at its decision points, so the run's `DecisionTiming` must
+place them at the sample times (start = coarse = fine = the sampling interval of the
+`MeasurementSet`); its stop is then the crossing sample's time plus `latency`, known to
+within one sampling interval of the continuous crossing, and `plan` refuses a crossing
+sample before the decision point. The latency must be at least the run's `t_solve` (rule 2).
+
+    BreakthroughRule(set::MeasurementSet; signal::AbstractString, threshold::Real, latency::Real) -> BreakthroughRule
+
+`ArgumentError` naming the value and its unit for a `signal` that is not one of
+`signal_names(set)`; a `threshold` that is not finite, outside [0, 1] for a CO2 fraction
+(`y_*`), or not positive for a pressure or temperature (`P@`, `T@`, `T_w@`); a `latency`
+that is negative or not finite.
+"""
+struct BreakthroughRule{V <: Real} <: CyclePolicy
+    signal::String
+    index::Int
+    threshold::V
+    latency::V
+    sampling_interval::V
+end
+
+function BreakthroughRule(set::MeasurementSet; signal::AbstractString, threshold::Real, latency::Real)
+    names = signal_names(set)
+    index = findfirst(==(signal), names)
+    index === nothing && throw(
+        ArgumentError("signal = $(repr(signal)) is not a signal of the measurement set; its signals are $(join(names, ", "))"),
+    )
+    check_threshold(signal, threshold)
+    isfinite(latency) && latency >= 0 ||
+        throw(ArgumentError("latency = $(with_unit(latency, "s")) must be non-negative and finite"))
+    interval = set.sampling_interval
+    V = promote_type(typeof(threshold), typeof(latency), typeof(interval))
+    return BreakthroughRule{V}(String(signal), index, threshold, latency, interval)
+end
+
+"""
+    check_threshold(signal::AbstractString, threshold::Real) -> Real
+
+`threshold`, or an `ArgumentError` naming it with the unit of `signal` (`signal_names`)
+unless it is finite and, for a CO2 fraction (`y_*`, 1), in [0, 1], for a pressure
+(`P@`, Pa) or a temperature (`T@`, `T_w@`, K), positive. Flows (`F_*`, mol s⁻¹) need only
+be finite.
+"""
+function check_threshold(signal::AbstractString, threshold::Real)
+    if startswith(signal, "y_")
+        isfinite(threshold) && 0 <= threshold <= 1 || throw(
+            ArgumentError("threshold = $threshold for the CO2 fraction $signal must lie in [0, 1] (dimensionless)"),
+        )
+    elseif startswith(signal, "F_")
+        isfinite(threshold) ||
+            throw(ArgumentError("threshold = $(with_unit(threshold, "mol s⁻¹")) for the flow $signal must be finite"))
+    else
+        unit = startswith(signal, "P@") ? "Pa" : "K"
+        isfinite(threshold) && threshold > 0 ||
+            throw(ArgumentError("threshold = $(with_unit(threshold, unit)) for $signal must be positive and finite"))
+    end
+    return threshold
 end
 
 """
@@ -113,16 +184,25 @@ end
 
 """
     initial_plan(policy::CyclePolicy, policy_state::Any, nominal::CycleDecision) -> CycleDecision
+    initial_plan(policy::CyclePolicy, policy_state::Any, nominal::CycleDecision, bounds::DecisionBounds) -> CycleDecision
 
 The plan of `policy` in force from the start of adsorption (rule 0), given the `nominal`
-decision of the model's parameters: `nominal` for `NominalPolicy` and `SingleDecision`,
-the fixed decision for `PrecommittedPolicy`. Plan Sec. 2.4, rule 0.
+decision of the model's parameters and the run's decision `bounds` (s, Pa), which
+`run_cycle` passes: `nominal` for `NominalPolicy` and `SingleDecision`, the fixed decision
+for `PrecommittedPolicy`, and (`bounds.t_ads_max`, the nominal `P_I`) for
+`BreakthroughRule`, so that only the rule or rule 4 ends the step. A policy whose initial
+plan does not depend on the bounds defines the three-argument form, to which the
+four-argument form falls back. Plan Sec. 2.4, rule 0.
 """
 function initial_plan end
 
+initial_plan(policy::CyclePolicy, policy_state::Any, nominal::CycleDecision, bounds::DecisionBounds) =
+    initial_plan(policy, policy_state, nominal)
 initial_plan(policy::NominalPolicy, policy_state::Any, nominal::CycleDecision) = nominal
 initial_plan(policy::PrecommittedPolicy, policy_state::Any, nominal::CycleDecision) = policy.decision
 initial_plan(policy::SingleDecision, policy_state::Any, nominal::CycleDecision) = nominal
+initial_plan(policy::BreakthroughRule, policy_state::Any, nominal::CycleDecision, bounds::DecisionBounds) =
+    CycleDecision(bounds.t_ads_max, nominal.P_I)
 
 """
     plan(policy::CyclePolicy, policy_state::Any, observation::Observation) -> Tuple{Union{Nothing, CycleDecision}, Any}
@@ -130,7 +210,7 @@ initial_plan(policy::SingleDecision, policy_state::Any, nominal::CycleDecision) 
 The plan `policy` returns at a decision point, from what it is shown there, and its new
 state: no plan from `NominalPolicy` and `PrecommittedPolicy`; `SingleDecision` returns
 its decision at the first decision point of a cycle and no plan later. These three keep
-`policy_state` unchanged. Plan Sec. 2.4, rule 2.
+`policy_state` unchanged. `BreakthroughRule`: its own method. Plan Sec. 2.4, rule 2.
 """
 function plan end
 
@@ -139,6 +219,51 @@ plan(policy::PrecommittedPolicy, policy_state::Any, observation::Observation) = 
 
 function plan(policy::SingleDecision, policy_state::Any, observation::Observation)
     return (observation.point == 1 ? policy.decision : nothing), policy_state
+end
+
+"""
+    plan(policy::BreakthroughRule, policy_state::Union{Nothing, Integer}, observation::Observation) -> Tuple{Union{Nothing, CycleDecision}, Union{Nothing, Int}}
+
+The rule at the decision point τ = `observation.position.elapsed` (s): if a sample of
+the adsorption step since the previous decision point has the signal available and at or
+above the threshold, the plan (τ + `latency`, the `P_I` in force) and the new state
+`observation.cycle`; otherwise no plan. `policy_state` is `nothing` or the cycle whose
+stop the rule has already returned, in which it returns no further plan. Samples of other
+steps and unavailable samples are not read. `ArgumentError` naming both (s) if τ +
+`latency` is before the observation's earliest stop τ + t_solve, since rule 2 would refuse
+the plan; `ArgumentError` naming τ, the crossing sample's time and the sampling interval
+(s) if the first sample at or above the threshold is before τ (a decision point not at a
+sample time), since the stop τ + `latency` would then be later than that sample's time
+plus `latency`. Plan Sec. 2.4; question 25 (a).
+"""
+function plan(policy::BreakthroughRule, policy_state::Union{Nothing, Integer}, observation::Observation)
+    tau = observation.position.elapsed
+    stop = tau + policy.latency
+    stop >= observation.earliest_stop || throw(
+        ArgumentError(
+            "latency = $(with_unit(policy.latency, "s")) is shorter than t_solve = " *
+                "$(with_unit(observation.earliest_stop - tau, "s")): the rule's plan tau + latency = " *
+                "$(with_unit(stop, "s")) would be before the earliest stop $(with_unit(observation.earliest_stop, "s"))",
+        ),
+    )
+    policy_state == observation.cycle && return nothing, policy_state
+    i, threshold = policy.index, policy.threshold
+    t_cross = nothing
+    for series in observation.measurements
+        series.step === :ads || continue
+        k = findfirst(k -> series.available[i, k] && series.values[i, k] >= threshold, eachindex(series.t))
+        k === nothing || (t_cross = series.t[k]; break)
+    end
+    t_cross === nothing && return nothing, policy_state
+    t_cross < tau && throw(
+        ArgumentError(
+            "the first sample at or above the threshold is at $(with_unit(t_cross, "s")), before the decision point " *
+                "tau = $(with_unit(tau, "s")): the stop tau + latency would be later than the crossing sample's time " *
+                "plus the latency; the decision points must be at the sample times (DecisionTiming start = coarse = " *
+                "fine = the sampling interval $(with_unit(policy.sampling_interval, "s")))",
+        ),
+    )
+    return CycleDecision(stop, observation.in_force.P_I), observation.cycle
 end
 
 """
@@ -442,8 +567,9 @@ One cycle of the plant from `state` at `position`, the start of a cycle (`:press
 0 s), under the decision protocol of plan Sec. 2.4 with `timing`, the `policy` with its
 `policy_state`, and the feed trajectory `feed`, whose clock reads `t_run` (s) at the
 cycle's start:
-- rule 0: the policy's `initial_plan` (checked by `check_decision`) is in force from the
-  start of adsorption, and the pressurisation runs under it;
+- rule 0: the policy's `initial_plan` with the model's bounds (checked by
+  `check_decision`) is in force from the start of adsorption, and the pressurisation runs
+  under it;
 - rules 1-3: at each decision time τ (s) of `next_decision_time` the plant is stopped, the
   policy is shown an `Observation` (with the plant state if `state_access`), and its plan
   is admitted or refused by `admit_plan`; every adsorption segment runs under the latest
@@ -489,7 +615,7 @@ function run_cycle(
     for t in recording
         isfinite(t) && t > 0 || throw(ArgumentError("recording times must be positive and finite, got $(with_unit(t, "s"))"))
     end
-    initial = check_decision(initial_plan(policy, policy_state, nominal_decision(model.p)), o, bounds)
+    initial = check_decision(initial_plan(policy, policy_state, nominal_decision(model.p), bounds), o, bounds)
     V = record_type(model, initial, feed_at(feed, t_run), t_run, timing.t_solve, measurements.sampling_interval)
     initial = convert_decision(V, initial)
     times = V.(recording)

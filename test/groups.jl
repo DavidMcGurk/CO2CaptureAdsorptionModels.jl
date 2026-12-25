@@ -137,6 +137,9 @@ const FAST_GROUPS = [
         # The plant interface, stage 2, the cycle driver (PI12, PI13 (b), PI23) on the N = 10
         # fixture models.
         "plant/driver.jl",
+        # The breakthrough-threshold rule (W20a, stage 3; PI24) on synthetic observations and
+        # on the driver's N = 10 fixture with test-local decision bounds.
+        "plant/breakthrough.jl",
         # The plant-to-controller mapping (W16, PR B; PI27-PI29, PI33, CL38, CL44) on N = 100,
         # N = 10 and N = 5 models of the fixture's case.
         "plant/mapping.jl",
@@ -170,6 +173,9 @@ const FAST_GROUPS = [
         "mpc_training.jl",
         # The pilot report (W15; TD15), whose smoke run reuses the nominal run of mpc_training.jl.
         "mpc_training_report.jl",
+        # The controller-model predictions (W19, stage 3; TD16), from the saved states of
+        # mpc_training.jl's nominal run, reused when it exists.
+        "mpc_predictions.jl",
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",
@@ -178,6 +184,9 @@ const FAST_GROUPS = [
         "closed_loop.jl",
         "decision_timing.jl",
         "closed_loop_report.jl",
+        # The timing and profile of predict_cycle (W21, stage 3; W21-T1 to W21-T3): its smoke
+        # config in two roots, the timed call against a direct one, the config refusals.
+        "predict_timing.jl",
     ],
 ]
 
@@ -187,6 +196,7 @@ const FAST_GROUP_ORDER = [
     ("haghpanah2013/smoke.jl", "haghpanah2013/chunks.jl", "PF9 reads SMOKE_RUNS, filled by smoke.jl's test sets"),
     ("haghpanah2013/smoke.jl", "haghpanah2013/convergence_log.jl", "IR8 reuses SMOKE_RUNS when smoke.jl has run"),
     ("mpc_training.jl", "mpc_training_report.jl", "TD15 reuses mpc_training.jl's runs when they exist"),
+    ("mpc_training.jl", "mpc_predictions.jl", "TD16 reuses mpc_training.jl's nominal run when it exists"),
     ("closed_loop.jl", "closed_loop_report.jl", "CL21 reuses closed_loop.jl's smoke run when it exists"),
 ]
 

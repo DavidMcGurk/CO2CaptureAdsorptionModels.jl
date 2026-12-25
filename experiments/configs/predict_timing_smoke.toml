@@ -1,0 +1,76 @@
+# Smoke configuration of experiments/predict_timing.jl (W21 of the MPC plan, tests
+# W21-T1 to W21-T3): predict_cycle timed and profiled on an N = 5 controller model at
+# the step settings of the closed-loop smoke config, from the initial bed run to tau =
+# 4 s of adsorption, the four cases (one and two cycles, constant and piecewise feed), one
+# discarded and two timed repeats. The piecewise feed and every value here are smoke
+# inputs around the base case of Table 4, not design values. Not a result, and no
+# criterion: the kept run's config waits for the user's criterion.
+seed = 1    # required of every config; nothing is drawn at random
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[departures]
+
+# Bounds on the decision (s, Pa); the nominal decision lies inside.
+[decision_bounds]
+t_ads_min = 10.0
+t_ads_max = 20.0
+P_I_min = 15000.0
+P_I_max = 30000.0
+
+# The start of the timed predictions: the initial bed through pressurisation and
+# adsorption to tau (s, adsorption step-local, on the step grid) under the nominal
+# decision and the feed of [case] after [departures].
+[start]
+route = "initial_bed"
+tau = 4.0
+
+[repeats]
+discarded = 1   # flagged, compilation
+timed = 2
+
+[[numerics]]
+name = "smoke"
+ncells = 5
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s; 2^-6
+nonlinear_tolerance = 1e-6  # Mocca's default
+simulator = "fresh"
+
+[[cases]]
+name = "one_cycle_constant"
+cycles = 1
+feed = "constant"
+
+[[cases]]
+name = "one_cycle_piecewise"
+cycles = 1
+feed = "piecewise"
+
+[[cases]]
+name = "two_cycles_constant"
+cycles = 2
+feed = "constant"
+
+[[cases]]
+name = "two_cycles_piecewise"
+cycles = 2
+feed = "piecewise"
+
+# The forecast of the piecewise cases: hold starts (s, run time from the cycle's start),
+# CO2 fractions (1) and flow factors on the v_feed of [case] after [departures] (1), its end and rule 5's
+# min_gap (s). Holds change in adsorption (20 s), blowdown (50 s) and the second cycle.
+[piecewise_feed]
+t = [0.0, 20.0, 50.0, 120.0]
+y_feed = [0.15, 0.14, 0.16, 0.15]
+flow_factor = [1.0, 0.95, 1.05, 1.0]
+t_end = 250.0
+min_gap = 0.015625
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
