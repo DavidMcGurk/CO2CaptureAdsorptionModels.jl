@@ -701,7 +701,11 @@ end
         [
             joinpath("gp", "evaluate_M1_Pu.toml"), joinpath("gp", "evaluate_M1_Re.toml"), joinpath("gp", "evaluate_M1_beta.toml"),
             joinpath("gp", "evaluate_smoke.toml"), joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
-            joinpath("gp", "fit_smoke.toml"), joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
+            joinpath("gp", "fit_smoke.toml"), joinpath("gp", "learning_M1_Pu.toml"), joinpath("gp", "learning_M1_Re.toml"),
+            joinpath("gp", "learning_M1_beta.toml"), joinpath("gp", "learning_check_cold_M1_Pu.toml"),
+            joinpath("gp", "learning_check_cold_M1_Re.toml"), joinpath("gp", "learning_check_cold_M1_beta.toml"),
+            joinpath("gp", "learning_check_warm_M1_Pu.toml"), joinpath("gp", "learning_check_warm_M1_Re.toml"),
+            joinpath("gp", "learning_check_warm_M1_beta.toml"), joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
             joinpath("gp", "learning_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
             joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
             "gp_dataset_report.toml", "gp_dataset_report_smoke.toml",
