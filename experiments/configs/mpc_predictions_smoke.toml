@@ -1,0 +1,26 @@
+# Smoke configuration of experiments/mpc_predictions.jl (W19 of the MPC plan, test TD16):
+# one-cycle predictions of a controller model of N_c = 5 cells from the saved states of
+# TD2's N = 10 nominal smoke run of experiments/mpc_training.jl. Test TD16
+# (test/mpc_predictions.jl) replaces [inputs] batch and runs_root with paths under
+# mktempdir(). [controller.numerics] are the training smoke run's step settings. Not a result.
+seed = 1                    # required of every config; nothing is drawn at random
+state_source = "full_state" # the saved plant state restricted onto the controller grid (W16)
+feed_information = "held"   # the feed of the segment that ended at tau, from points.csv
+cycles = 1                  # one-cycle predictions
+
+[inputs]
+batch = "fixture/batch.toml"   # its [[members]] name the source runs by run_directory
+runs_root = "fixture/runs"
+
+[controller.numerics]
+ncells = 5
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1

@@ -119,7 +119,7 @@ export ar1_coefficient, ar1_noise, correlated_innovations, feed_innovations, loa
 export feed_trajectory, accepted_feed_trajectory
 export ExcitationPolicy, ExcitationBlock, ExcitationSchedule, EXCITATION_CLASSES, baseline_decision, class_counts
 export space_filling_count, excitation_schedule, excited_decision
-export CyclePolicy, NominalPolicy, PrecommittedPolicy, SingleDecision, initial_plan, plan
+export CyclePolicy, NominalPolicy, PrecommittedPolicy, SingleDecision, BreakthroughRule, initial_plan, plan
 export Observation, InputPiece, RecordedPoint, CycleRecord, run_cycle
 export write_states, read_state
 # Item 7a of the official runs: the u_ss(d) map (docs/plans/mpc-official-runs.md, Secs. 3.7, 10).

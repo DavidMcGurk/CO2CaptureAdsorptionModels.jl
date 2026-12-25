@@ -293,6 +293,14 @@ end
     # report_settings, likewise in a synthetic results root with a directory for each run.
     closed_loop_report = Module(gensym(:closed_loop_report))
     Base.include(closed_loop_report, joinpath(root, "experiments", "closed_loop_report.jl"))
+    # The controller-model predictions (W19 of the MPC plan) by their script's prediction_settings,
+    # which reads no source run.
+    mpc_predictions = Module(gensym(:mpc_predictions))
+    Base.include(mpc_predictions, joinpath(root, "experiments", "mpc_predictions.jl"))
+    # The timing and profile of predict_cycle (W21 of the MPC plan) by its script's
+    # timing_settings, which simulates nothing.
+    predict_timing = Module(gensym(:predict_timing))
+    Base.include(predict_timing, joinpath(root, "experiments", "predict_timing.jl"))
     gp_report = Module(gensym(:gp_dataset_report))
     Base.include(gp_report, joinpath(root, "experiments", "gp_dataset_report.jl"))
     gp_fit = Module(gensym(:gp_fit))
@@ -344,6 +352,8 @@ end
     pr2_report_configs = String[]
     map_interpolation_report_configs = String[]
     gp_configs = String[]
+    mpc_prediction_configs = String[]
+    predict_timing_configs = String[]
     iso_purity_configs = String[]
     omega_configs = String[]
     omega_data = String[]
@@ -429,6 +439,16 @@ end
                 @test all(k -> config[k] isa AbstractVector, ("fitting", "test", "validation"))
             end
             push!(gp_configs, relpath(file, root))
+            continue
+        end
+        if startswith(basename(file), "predict_timing")
+            @test call_sandbox(predict_timing, :timing_settings, config) isa NamedTuple
+            push!(predict_timing_configs, relpath(file, root))
+            continue
+        end
+        if startswith(basename(file), "mpc_predictions")
+            @test call_sandbox(mpc_predictions, :prediction_settings, config) isa NamedTuple
+            push!(mpc_prediction_configs, relpath(file, root))
             continue
         end
         if startswith(basename(file), "gp_dataset_report")
@@ -626,6 +646,9 @@ end
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
     @test mocca_reference_configs == joinpath.("experiments", "configs", ["mocca_reference.toml", "mocca_reference_smoke.toml"])
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
+    @test mpc_prediction_configs == [joinpath("experiments", "configs", "mpc_predictions_smoke.toml")]
+    # The smoke config only: the kept run's config waits for the user's criterion (W21).
+    @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
     # mpc_training_report_rehearsal_runs.toml (decision of 2026-12-16).

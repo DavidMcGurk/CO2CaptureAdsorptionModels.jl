@@ -275,12 +275,13 @@ function create_run_directory(
 end
 
 """
-    start_run(name::AbstractString, config_path::AbstractString; root, repository, start_time, clock, departures, purpose) -> Run
+    start_run(name::AbstractString, config_path::AbstractString; root, repository, start_time, clock, departures, purpose, state_source) -> Run
 
 Keywords: `root::AbstractString = results_root()`, `repository::AbstractString =
 package_root()`, `start_time::Union{DateTime, Nothing} = nothing`, `clock::Function =
 () -> now(UTC)`, `departures::AbstractVector = Departure[]`,
-`purpose::Union{AbstractString, Nothing} = nothing`.
+`purpose::Union{AbstractString, Nothing} = nothing`, `state_source::Union{AbstractString,
+Nothing} = nothing`.
 
 Start a run: create `<root>/<name>_<yyyymmddTHHMMSS.sssZ>_<short commit>/`, copy the
 config's bytes into it as `config.toml` (a regular file, also when `config_path` is a
@@ -294,7 +295,8 @@ the stated inputs (decision 9, see `apply_departures`) are recorded as `[[depart
 tables with `input = "group.field"` (or `"group.field.component"`), `spec_value` and `factor`; the `departures` field is
 an empty array when there are none. A `purpose`, such as `"cost probe, not a result"`
 for a run that measures cost only, is recorded as `purpose`; without one the key is
-absent.
+absent. A `state_source`, the state pass of a prediction run such as `"full_state"`, is
+recorded as `state_source`; without one the key is absent.
 
 The start time, a UTC time to the millisecond, names the directory. It is `start_time`
 when given; otherwise `clock()` is read, and read again while the directory it names
@@ -314,6 +316,7 @@ function start_run(
         clock::Function = () -> now(UTC),
         departures::AbstractVector = Departure[],
         purpose::Union{AbstractString, Nothing} = nothing,
+        state_source::Union{AbstractString, Nothing} = nothing,
     )
     is_plain_file_name(name) || throw(ArgumentError("run name must be a plain file name, got $(repr(name))"))
     # An empty root would put the run in the working directory, outside results/.
@@ -349,6 +352,7 @@ function start_run(
     )
     merge!(record, machine)
     purpose === nothing || (record["purpose"] = String(purpose))
+    state_source === nothing || (record["state_source"] = String(state_source))
     write_provenance(joinpath(directory, PROVENANCE_RECORD), record)
     return Run(directory, config, seed, Set{String}())
 end
