@@ -1,7 +1,9 @@
 # Learning curves of M1 for beta (docs/plans/pse-gaussian-processes.md, Sec. 7 and
 # question 4 (b)): the nominal fit, then for each of the 8 mismatched plants, 3 run
 # orders and n > 0 one refit warm-started from the nominal fit with 1 start (chosen by
-# the user 2026-12-25 after the pilots learning_pilot_{cold,warm}_Pu.toml).
+# the user 2026-12-25 after the pilots learning_pilot_{cold,warm}_Pu.toml), and one cold start
+# from the configured initial values, the higher bound kept (decided by the user 2026-12-26
+# after the start checks learning_check_{cold,warm}_M1_beta.toml).
 # Model, inputs, inducing count and fit settings from fit_M1_beta.toml except
 # g_abstol. Paths are relative to the repository root.
 seed = 20261224
@@ -51,5 +53,6 @@ plants = ["mild1", "mild2", "mild3", "mild4", "severe1", "severe2", "severe3", "
 sizes = [0, 25, 50, 100, 250, 500, 1000, 2000]   # plan question 4 (b)
 orders = 3                # plan question 4 (b)
 warm_start = true         # plan Sec. 7 (decided by the user 2026-12-25)
+cold_start = true         # also one cold start, the higher bound kept (plan Sec. 7, decided by the user 2026-12-26)
 restarts = 1              # starts of each refit; the nominal fit has [fit] restarts
 domain = [0.12, 0.15]     # plan Sec. 6

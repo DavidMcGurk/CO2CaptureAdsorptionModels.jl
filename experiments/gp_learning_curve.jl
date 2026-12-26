@@ -6,7 +6,9 @@
 # plant's test runs inside the evaluation domain (plan Sec. 6). Every fit keeps the
 # nominal fit's inducing inputs; it starts from the nominal fit's parameters if
 # `warm_start`, otherwise from the configured initial values, with `[learning] restarts`
-# starts (the nominal fit has `[fit] restarts`). The fits of the points run
+# starts (the nominal fit has `[fit] restarts`). With `cold_start` (warm starts only) each
+# refit is also run once from the configured initial values and the fit with the higher
+# final bound is kept (plan Sec. 7, decided 2026-12-26). The fits of the points run
 # in parallel over the process's Julia threads, each with its own seed drawn in a fixed
 # order, so the outputs do not depend on the thread count.
 #
@@ -14,7 +16,8 @@
 # inducing inputs), plant_samples.csv and orders.toml (each plant's thinned samples and
 # run orders), curve.csv (one row per plant, order and n), runs.csv (one row per point and
 # scored run), fits.toml (each refit's parameters, optimiser outcome, seed and inducing
-# rows), summary.toml (the excluded test samples per plant) and timing.csv.
+# rows, and with cold_start both final bounds and which fit was kept), summary.toml (the
+# excluded test samples per plant) and timing.csv.
 #
 #     julia --project --threads=<k> experiments/gp_learning_curve.jl experiments/configs/gp/learning_<name>.toml
 using CO2CaptureAdsorptionModels
@@ -24,7 +27,7 @@ using TOML: TOML
 
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "gp_common.jl"))
 
-const LC_LEARNING = ("plants", "sizes", "orders", "warm_start", "restarts", "domain")
+const LC_LEARNING = ("plants", "sizes", "orders", "warm_start", "cold_start", "restarts", "domain")
 const LC_BASE_PLANT = "nominal"
 
 """
@@ -34,7 +37,8 @@ The checked config of a learning-curve run: the fit settings of `gp_fit_settings
 `fit_runs = "training"`, `score_runs = "test"` and `samples_per_cycle = 1`, so that n
 counts cycles) and the `[learning]` table: `plants` (non-empty, distinct, not the nominal
 plant), `sizes` (strictly increasing integers from 0), `orders` (at least 1),
-`warm_start` (Boolean), `restarts` (starts of each refit, at least 1; the nominal fit
+`warm_start` (Boolean), `cold_start` (Boolean, true only with `warm_start`: each refit
+also from the configured initial values, `learning_keep`), `restarts` (starts of each refit, at least 1; the nominal fit
 keeps `[fit] restarts`; `point_fit` are the fit settings with it) and `domain` ([lo, hi],
 lo < hi, y_feed).
 """
@@ -54,13 +58,16 @@ function learning_settings(config::AbstractDict)
         throw(ArgumentError("config [learning]: sizes must be strictly increasing integers starting at 0, got $sizes"))
     l["orders"] isa Integer && l["orders"] >= 1 || throw(ArgumentError("config [learning]: orders must be an integer of at least 1, got $(l["orders"])"))
     l["warm_start"] isa Bool || throw(ArgumentError("config [learning]: warm_start must be true or false, got $(l["warm_start"])"))
+    l["cold_start"] isa Bool || throw(ArgumentError("config [learning]: cold_start must be true or false, got $(l["cold_start"])"))
+    l["cold_start"] && !l["warm_start"] &&
+        throw(ArgumentError("config [learning]: cold_start = true needs warm_start = true (a cold refit already starts from the initial values)"))
     l["restarts"] isa Integer && l["restarts"] >= 1 ||
         throw(ArgumentError("config [learning]: restarts must be an integer of at least 1, got $(l["restarts"])"))
     d = l["domain"]
     d isa AbstractVector && length(d) == 2 && d[1] < d[2] || throw(ArgumentError("config [learning]: domain must be [lo, hi] with lo < hi, got $d"))
     return (;
         settings..., plants = String.(plants), sizes = Int.(sizes), orders = Int(l["orders"]), warm_start = l["warm_start"],
-        point_fit = (; settings.fit..., restarts = Int(l["restarts"])), domain = (Float64(d[1]), Float64(d[2])),
+        cold_start = l["cold_start"], point_fit = (; settings.fit..., restarts = Int(l["restarts"])), domain = (Float64(d[1]), Float64(d[2])),
     )
 end
 
@@ -149,6 +156,20 @@ function learning_scores(
 end
 
 """
+    learning_keep(warm::GPFit, cold::GPFit) -> NamedTuple
+
+The refit kept with `cold_start` (plan Sec. 7, decided 2026-12-26): of the fit from the
+nominal fit's parameters (`warm`) and the fit from the configured initial values
+(`cold`), the one with the higher final bound (`fit`), the warm one on a tie; `kept`
+("warm" or "cold") and both final bounds (`warm_bound`, `cold_bound`).
+"""
+function learning_keep(warm::GPFit, cold::GPFit)
+    warm_bound, cold_bound = warm.start_bounds[warm.best_start], cold.start_bounds[cold.best_start]
+    cold_bound > warm_bound && return (; fit = cold, kept = "cold", warm_bound, cold_bound)
+    return (; fit = warm, kept = "warm", warm_bound, cold_bound)
+end
+
+"""
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
 Run the learning curves of the config at `config_path` and return the run directory. The
@@ -180,8 +201,11 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         X, y = gp_input_matrix(t.samples, inputs), gp_output(t.samples, output)
         f = gp_physics(t.samples, table, settings.kind, output)
         t0 = time()
-        fit = fit_gp(settings.kind, inputs, X, f, y, nominal.inducing, settings.point_fit, StableRNG(t.seed); start)
-        results[k] = (; fit, seconds = time() - t0)
+        refit = (s::Union{Nothing, AbstractVector{<:Real}}) ->
+        fit_gp(settings.kind, inputs, X, f, y, nominal.inducing, settings.point_fit, StableRNG(t.seed); start = s)
+        warm = refit(start)
+        choice = settings.cold_start ? learning_keep(warm, refit(nothing)) : nothing
+        results[k] = (; fit = choice === nothing ? warm : choice.fit, choice, seconds = time() - t0)
     end
 
     curve_rows, run_rows, fit_entries, excluded = Vector{Any}[], Vector{Any}[], Dict{String, Any}[], Dict{String, Any}()
@@ -214,6 +238,8 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
                     "best_start" => fit.best_start, "inducing" => fit.inducing,
                 )
             )
+            c = results[k].choice
+            c === nothing || merge!(fit_entries[end], Dict("warm_bound" => c.warm_bound, "cold_bound" => c.cold_bound, "kept" => c.kept))
         end
     end
 
@@ -235,7 +261,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     write_output(run, "fits.toml", sprint(TOML.print, Dict("fits" => fit_entries)))
     summary = Dict{String, Any}(
         "kind" => string(settings.kind), "output" => output, "plants" => settings.plants, "sizes" => settings.sizes, "orders" => settings.orders,
-        "warm_start" => settings.warm_start, "domain" => collect(settings.domain), "base_samples" => length(nominal.thinned), "excluded" => excluded,
+        "warm_start" => settings.warm_start, "cold_start" => settings.cold_start, "domain" => collect(settings.domain), "base_samples" => length(nominal.thinned), "excluded" => excluded,
     )
     write_output(run, "summary.toml", sprint(TOML.print, summary))
     write_output(run, "timing.csv", gp_csv(["plant", "order", "n", "fit_seconds"], timing_rows))

@@ -52,5 +52,6 @@ plants = ["severe1"]
 sizes = [0, 2000]
 orders = 1
 warm_start = true
+cold_start = false
 restarts = 1              # starts of the refit; the nominal fit has [fit] restarts
 domain = [0.12, 0.15]     # plan Sec. 6

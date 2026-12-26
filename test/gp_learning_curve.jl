@@ -2,7 +2,7 @@
 # Sec. 7, question 4 (b)): the learning sets (LC1-LC3), the base set and n = 0 (LC4), the
 # scored samples (LC5), fit_gp from a given start (LC6), the warm-start switch (LC7), the
 # inducing inputs (LC8), the measures (LC9), the smoke run (LC10) and the config checks
-# (LC11). The subsets themselves (run_orders, learning_curve_cycles) are tested by GD11.
+# (LC11), the extra cold start: which fit is kept (LC13) and the smoke run with it (LC14). The subsets themselves (run_orders, learning_curve_cycles) are tested by GD11.
 # Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
@@ -354,6 +354,10 @@ end
         # The refits take [learning] restarts; everything else, and the nominal fit, [fit].
         @test settings.point_fit.restarts == good["learning"]["restarts"] && settings.fit.restarts == good["fit"]["restarts"]
         @test settings.point_fit == (; settings.fit..., restarts = good["learning"]["restarts"])
+        @test settings.cold_start == good["learning"]["cold_start"]
+        both = deepcopy(good)
+        both["learning"]["warm_start"], both["learning"]["cold_start"] = true, true
+        @test lc_call(sandbox, :learning_settings, both).cold_start
         bad = Function[
             c -> c["learning"]["plants"] = String[],
             c -> c["learning"]["plants"] = ["mild1", "mild1"],
@@ -363,6 +367,9 @@ end
             c -> c["learning"]["sizes"] = [0, 2.5],
             c -> c["learning"]["orders"] = 0,
             c -> c["learning"]["warm_start"] = "yes",
+            c -> c["learning"]["cold_start"] = "yes",
+            c -> (c["learning"]["warm_start"] = false; c["learning"]["cold_start"] = true),
+            c -> delete!(c["learning"], "cold_start"),
             c -> c["learning"]["restarts"] = 0,
             c -> c["learning"]["domain"] = [0.15, 0.12],
             c -> c["model"]["fit_runs"] = "fitting",
@@ -378,4 +385,54 @@ end
             @test_throws ArgumentError lc_call(sandbox, :learning_settings, config)
         end
     end
+end
+
+@testset "LC13: with cold_start the refit with the higher final bound is kept, whichever start it came from; a tie keeps the warm one [plan Sec. 7, decided 2026-12-26]" begin
+    sandbox = lc_sandbox()
+    rng = StableRNG(131)
+    n = 40
+    X = hcat(40 .+ 70 .* rand(rng, n), 33_000 .+ 40_000 .* rand(rng, n))
+    y = 0.9 .+ 0.001 .* (X[:, 1] .- 75) .+ 0.002 .* randn(rng, n)
+    inducing = [2, 9, 17, 25, 33]
+    settings = gp_settings(; iterations = 0)
+    initial = CO2CaptureAdsorptionModels.gp_initial_params(:M1, 2, settings.initial)
+    # iterations = 0: each fit stays at its start, so the two bounds differ by construction.
+    fit_at = (start::AbstractVector{<:Real}) -> fit_gp(:M1, ["t_ads_s", "P_I_Pa"], X, nothing, y, inducing, settings, StableRNG(1); start)
+    a, b = fit_at(initial), fit_at(initial .+ [0.8, -0.6, 0.5, 1.5])
+    bound = (f::GPFit) -> f.start_bounds[f.best_start]
+    @test bound(a) != bound(b)
+    high, low = bound(a) > bound(b) ? (a, b) : (b, a)
+    for (warm, cold, kept) in ((high, low, "warm"), (low, high, "cold"))
+        choice = lc_call(sandbox, :learning_keep, warm, cold)
+        @test choice.fit === high && choice.kept == kept
+        @test choice.warm_bound == bound(warm) && choice.cold_bound == bound(cold)
+    end
+    tie = lc_call(sandbox, :learning_keep, a, fit_at(initial))
+    @test tie.fit === a && tie.kept == "warm"
+end
+
+@testset "LC14: the smoke run with cold_start: both bounds as fit_gp from the nominal parameters and from the initial values, the higher one's fit kept and its bound in curve.csv; none without cold_start [plan Sec. 7, decided 2026-12-26]" begin
+    sandbox = lc_sandbox()
+    dir = lc_smoke("warm and cold"; change = c -> (c["learning"]["warm_start"] = true; c["learning"]["cold_start"] = true; c))
+    nominal = Float64.(TOML.parsefile(joinpath(dir, "nominal.toml"))["params"])
+    curve = lc_rows(joinpath(dir, "curve.csv"))
+    fits = TOML.parsefile(joinpath(dir, "fits.toml"))["fits"]
+    # 2 plants x 2 orders x sizes 5 and 20.
+    @test length(fits) == 8
+    for entry in fits
+        r = lc_rebuild(sandbox, dir, entry["plant"], entry["order"], entry["n"])
+        inputs = r.settings.model["inputs"]
+        X, y = gp_input_matrix(r.samples, inputs), gp_output(r.samples, r.settings.model["output"])
+        refit = (start::Union{Nothing, AbstractVector{<:Real}}) ->
+        fit_gp(:M1, inputs, X, nothing, y, r.inducing, r.settings.point_fit, StableRNG(entry["seed"]); start)
+        warm, cold = refit(nominal), refit(nothing)
+        warm_bound, cold_bound = warm.start_bounds[warm.best_start], cold.start_bounds[cold.best_start]
+        @test entry["warm_bound"] == warm_bound && entry["cold_bound"] == cold_bound
+        @test entry["kept"] == (cold_bound > warm_bound ? "cold" : "warm")
+        @test Float64.(entry["params"]) == (cold_bound > warm_bound ? cold.params : warm.params)
+        row = only(filter(c -> c["plant"] == entry["plant"] && c["order"] == string(entry["order"]) && c["n"] == string(entry["n"]), curve))
+        @test parse(Float64, row["bound"]) == max(warm_bound, cold_bound)
+    end
+    without = TOML.parsefile(joinpath(lc_smoke("warm"), "fits.toml"))["fits"]
+    @test all(f -> !any(k -> haskey(f, k), ("warm_bound", "cold_bound", "kept")), without)
 end
