@@ -21,6 +21,20 @@ isdefined(@__MODULE__, :haghpanah2013_fixtures) || include("fixtures.jl")
 @isdefined(call_sandbox) || include("../sandbox.jl")
 @isdefined(smoke_repository_files) || include("smoke_helpers.jl")
 
+@testset "smoke_repository_files: a change in docs/plans/local is left out, a change elsewhere in the repository is not [experiments rule; tests rule]" begin
+    root = mktempdir()
+    mkpath(joinpath(root, "docs", "plans", "local"))
+    write(joinpath(root, "docs", "plans", "local", "state.md"), "a")
+    write(joinpath(root, "docs", "plans", "plan.md"), "a")
+    before = smoke_repository_files(root)
+    @test sort(collect(keys(before))) == [joinpath("docs", "plans", "plan.md")]
+    write(joinpath(root, "docs", "plans", "local", "state.md"), "ab")
+    write(joinpath(root, "docs", "plans", "local", "new.md"), "a")
+    @test smoke_repository_files(root) == before
+    write(joinpath(root, "docs", "plans", "plan.md"), "ab")
+    @test smoke_repository_files(root) != before
+end
+
 @testset "Smoke configs as committed run with one Julia thread and one BLAS thread [A2b W7]" begin
     configs = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs")
     @testset "$file" for file in SMOKE_CONFIGS
