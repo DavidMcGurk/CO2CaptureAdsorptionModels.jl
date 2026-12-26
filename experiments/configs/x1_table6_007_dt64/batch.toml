@@ -1,0 +1,22 @@
+# Item 1 of the official runs, the Table 6 row at 0.07 bar (plan docs/plans/mpc-official-runs.md
+# Sec. 6.1; test list docs/plans/mpc-official-runs-tests.md, item 1, Q2 (a) and Q6 (b), 2026-12-26):
+# Q2's trigger fired, so set TRF's (400, 1/64 s) run at 0.07 bar, the fourth run of that row's TTF,
+# is run at this commit; with it, the identity rerun of the shared (400, 1/8 s) run at 0.07 bar,
+# whose identity.csv must find every result file byte-identical to the kept run at 1b76617, so that
+# every item 1 run is reproducible at this commit. One at a time, as set TRF's batch.
+# Run from the repository root: julia --project experiments/launch.jl experiments/configs/x1_table6_007_dt64/batch.toml
+prepare = true
+seed = 1
+
+[[phases]]
+concurrency = 1
+
+    [[phases.members]]
+    config = "experiments/configs/x1/x1_trf_newton_n400_dt64_pl0.07bar.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
+
+    [[phases.members]]
+    config = "experiments/configs/x1_table6_007_dt64/x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar_identity.toml"
+    replicates = 1
+    script = "experiments/css_cycle.jl"
