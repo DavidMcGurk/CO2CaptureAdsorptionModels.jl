@@ -1,0 +1,18 @@
+# Input of tools/controller_step_configs.jl: the steady-state gain check across controller
+# max_dt (item 5 follow-up; docs/plans/mpc-official-runs.md, Sec. 3.5, amendment of
+# 2026-12-26). At each step, the N = 30 Newton steady state at the nominal point and at
+# ± the small excitation amplitudes in t_ads and P_I, as item 5 (C), with first_dt fixed at
+# the closed-loop controller's value (user decision (2), 2026-12-26). ncells, first_dt and
+# min_dt are read from the controller design's [controller.numerics]; the point, the
+# amplitudes and the model from the iso-purity design and the files it names. Times in s.
+#
+#     julia --project tools/controller_step_configs.jl tools/controller_step_design.toml experiments/configs/controller_step
+steps = [1.0, 0.5, 0.25, 0.125]   # s, the controller max_dt levels
+controller_design = "tools/closed_loop_design_phase_b.toml"
+iso_purity_design = "tools/iso_purity_design.toml"
+config_dir = "experiments/configs/controller_step"
+
+# The 20 runs on the Mac, one at a time, so that each run's wall time is not shared with
+# sibling runs (Open question 1 of the amendment, answered 2026-12-26).
+[batch]
+concurrency = 1
