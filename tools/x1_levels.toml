@@ -324,18 +324,22 @@ levels = [
 ]
 
 # Set TRF (plan docs/plans/mpc-official-runs.md Sec. 6.1, amended 2026-12-23; test list
-# docs/plans/mpc-official-runs-tests.md, item 1, Q2 (b)): the fine steps of the 0.02 bar row
-# for item 1's Table 6 reproduction, TR's (400, 1/8 s) run at 1/16 and 1/32 s, and 1/64 s by
-# the plan's 1/64 s rule (D004: NT4 resolved for purity), reported beside the row, not
-# combined. Run with TR's 0.02 bar runs from experiments/configs/x1_trf/batch.toml.
+# docs/plans/mpc-official-runs-tests.md, item 1, Q2): the fine steps of the 0.02 bar row for
+# item 1's Table 6 reproduction, TR's (400, 1/8 s) run at 1/16 and 1/32 s, and 1/64 s by the
+# plan's 1/64 s rule (D004: NT4 resolved for purity). Q2's trigger fired (test list, item 1,
+# Q2), so (a) applies at both rows: the 1/64 s run joins the four-run fine set TTF_pl0.02bar
+# (D018 amended), and a (400, 1/64 s) run at 0.07 bar joins that row's TTF. The 0.02 bar runs
+# run from experiments/configs/x1_trf/batch.toml, the 0.07 bar run from
+# experiments/configs/x1_table6_007_dt64/batch.toml (Q6 (b)).
 [[sets]]
 name = "TRF"
 status = "approved"
-purpose = "item 1, Table 6 row at 0.02 bar: fine steps 1/16, 1/32 s at N = 400 (TTF_pl0.02bar) and 1/64 s (TT4_pl0.02bar, reported beside)"
+purpose = "item 1, Table 6 rows at 0.02 and 0.07 bar: fine steps 1/16, 1/32, 1/64 s at N = 400 at 0.02 bar (TTF_pl0.02bar) and 1/64 s at 0.07 bar (TTF), four-run fine sets (Q2 (a))"
 routes = ["newton"]
 points = ["table6_002"]
 levels = [
     { ncells = 400, max_dt = 0.0625 },
     { ncells = 400, max_dt = 0.03125 },
     { ncells = 400, max_dt = 0.015625 },
+    { points = ["table6_007"], ncells = 400, max_dt = 0.015625 },
 ]
