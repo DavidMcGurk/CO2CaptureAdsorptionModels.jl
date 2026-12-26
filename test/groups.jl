@@ -46,6 +46,9 @@ const FAST_GROUPS = [
         "omega_configs.jl",
         # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
         "iso_purity_configs.jl",
+        # The configs of the steady-state gain check across controller max_dt (SG1-SG3,
+        # amendment 2026-12-26 of the official-runs plan's Sec. 3.5; no simulation).
+        "controller_step_configs.jl",
         # PR 2 of the official runs: the shared report inputs, the u_ss(d) map reader, and the
         # item 7a and item 5 reports on fabricated runs (no Mocca, no simulation).
         "report_inputs.jl",
@@ -58,6 +61,8 @@ const FAST_GROUPS = [
         "map_interpolation_configs.jl",
         "map_interpolation_report.jl",
         "controller_model_report.jl",
+        # Its report on fabricated runs (SG4-SG10).
+        "controller_step_report.jl",
         # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
         "omega_report.jl",
         # Option D of item 6 (Sec. 17.4): the report's optional C2b_d input on fabricated runs.

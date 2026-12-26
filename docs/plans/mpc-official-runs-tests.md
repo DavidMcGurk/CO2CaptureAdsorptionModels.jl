@@ -661,3 +661,49 @@ Test file `test/pai2021/efficiency.jl`. The group is set when the spec exists.
 - RY9: emit a `criteria.csv` row for R3. The no-row assertion fails.
 - EC1-EC4: planned when the spec exists. Each test is first run against a wrong expected value.
 
+
+## Item 5 follow-up: steady-state gains across controller `max_dt` (plan Sec. 3.5, amendment 2026-12-26)
+
+**Scope.** The check of the plan's amendment of 2026-12-26: at `max_dt` = 1, ½, ¼ and ⅛ s with `first_dt` fixed at 0.05 s, the N = 30 steady-state gains of Pu, Re, E_T and productivity in t_ads and P_I against item 5's plant gains, and one run's wall time at each step. Approved by the user on 2026-12-26 with the plan.
+
+All tests are fast tier. The config tests generate into `mktempdir()` and simulate nothing. The report tests use fabricated run directories with dyadic values (`test/controller_step_report_helpers.jl`, fixtures only), so every gain, resolution, time and median is exact; nothing reads `results/` or writes into the repository. "Exact" means `===` or byte comparison.
+
+### A. Configs: `tools/controller_step_design.toml` to `tools/controller_step_configs.jl` to `experiments/configs/controller_step/`
+File: `test/controller_step_configs.jl`, group `core`.
+
+| ID | Verifies | Expected value | Tolerance | Source | Tier |
+|---|---|---|---|---|---|
+| SG1 (a) | Each step's configs: `[numerics]` is the retune config's with `ncells` and `first_dt` from phase B's `[controller.numerics]` and `max_dt` the step; seed, `[case]`, `[css]` and `[execution]` are the retune config's; the departures are item 5's expressions | `first_dt` === phase B's value at all four steps; `max_dt` === the step; t_ads factor === (t_nom ± h_t)/row t_ads; P_I factor === (row P_I ± h_P)/row P_I, with t_ads === the nominal factor | exact | user decision (2), 2026-12-26; plan Sec. 3.5 (C); `tools/closed_loop_design_phase_b.toml` | fast |
+| SG1 (b) | At 1 s each generated config equals the committed item 5 config entry for entry (centre against `controller_model/cm_newton_n30_dt1.toml`, ± against `iso_purity/item5/gain_n30_*.toml`) | parsed TOML equal (`isequal`, bitwise) | exact | plan amendment 2026-12-26, the reuse argument | fast |
+| SG1 (c) | `batch.toml` lists the 20 configs once each, with `css_cycle.jl` and one replicate; concurrency from the design file; `prepare = true`; the retune's seed | 20 distinct members, equal as a set to the generated configs; a design copy with concurrency 2 gives 2 | exact | experiments rule; launcher format of item 5's batch | fast |
+| SG1 (d) | Every generated config is accepted by `css_cycle_settings` (parse only, no simulation) | no error | none | `experiments/css_cycle.jl` | fast |
+| SG2 | Regeneration twice into temporary directories is byte-identical, and equal to the committed `experiments/configs/controller_step/` | equal byte for byte | exact | precedent of PG2 and IP4 (b) | fast |
+| SG3 | The tool's refusals, each before anything is written, naming the key, value and unit | `ArgumentError` for: an existing output directory; a step that is not 1/k s (0.3 s); a repeated step; a step `check_whole_step_growth` refuses at phase B's `first_dt` and `min_dt` (1/32 s); phase B's `min_dt` above its `first_dt`; phase B's `nonlinear_tolerance` not the retune's; a base `[css]` entry not the retune's (`tol`); the base `[css] keep_step_pattern` not the retune's `[numerics]` one | none | plan amendment 2026-12-26; `experiments/closed_loop.jl` `controller_numerics`; `tools/closed_loop_configs.jl` | fast |
+
+### B. Report: `experiments/controller_step_report.jl`
+File: `test/controller_step_report.jl`, group `core`.
+
+| ID | Verifies | Expected value | Tolerance | Source | Tier |
+|---|---|---|---|---|---|
+| SG4 | Gains per step on fabricated runs: each step's centre and ± runs in their slots, the lever's amplitude per input, the plant triple from item 5's batches | `central`, `forward`, `backward` and `resolution` of the 40 `gains.csv` rows equal the closed forms g, g + e/h, g − e/h and \|e\|/h of the fixture | exact (dyadic) | plan Sec. 3.5 (C); amendment 2026-12-19 (resolution) | fast |
+| SG5 | Comparison with the plant per step and the summary rule, on three constructed sets. First: at 1 s a resolved opposite sign of ∂Re/∂t_ads; at ½ s that gain within its resolution; at ¼ s every Pu and Re gain the same sign (with resolved opposite signs of ∂E_T/∂t_ads and ∂productivity/∂t_ads, outside the rule); at ⅛ s one P_I run failing M1. Second: ½ s all the same sign, ¼ s one resolved sign difference (∂Pu/∂P_I), ⅛ s all the same sign. Third: 1 s as the first, ½ s and ⅛ s all the same sign, ¼ s a resolved sign difference of ∂Re/∂t_ads beside one P_I run failing M1 | First: statuses "resolved sign difference", "sign unresolved", "same sign", "not evaluated", both columns per row; E_T and productivity rows not in the rule; summary ¼ s, qualifying [¼ s], consistent, ⅛ s named as not evaluated in the note and in `not_evaluated_finer_max_dt_s`. Second: summary ½ s, qualifying [½ s, ⅛ s], "not consistent across finer steps" naming ¼ s. Third: summary ½ s, not consistent, ¼ s in `inconsistent_max_dt_s` and not in `not_evaluated_finer_max_dt_s`. No qualifying step gives "none", the note "no step qualifies" and no `consistent` key | exact | plan Sec. 3.5 Criteria (i); amendments 2026-12-19 and 2026-12-26 | fast |
+| SG6 | Wall times per run and per step, from fixture `timing.csv`, `load_timing.toml` and provenance | hand values: run time = end − start; Newton = row 0 wall − compile; scheduled cycle = median of rows C + 1 to 2C; Newton-step cycle = median of rows 1 to C; per-step medians over five runs; the lower-bound label in `timing.csv`, `timing_steps.csv` and `summary.toml` | exact (dyadic times) | user decision (2), 2026-12-26; `newton_route` docstring (row meaning) | fast |
+| SG7 | Each run's `config.toml` is checked bitwise against the expected model, and a mismatch is refused before the run directory, naming the run and the first differing key | refused: a ½ s run with scaled `first_dt`; a ± run at the wrong amplitude; a run filed under the wrong step; the plant's centre at N = 30 | none | plan Sec. 3.5 CM1 content | fast |
+| SG7 (b) | Every committed `experiments/configs/controller_step/*.toml` equals the report's `step_model` at its step and slot, on the repository's tracked inputs (the smoke config's `[inputs]`, the step design's steps and `config_dir`), and no other config is there | parsed TOML equal (`first_difference` none, bitwise); the 20 names are the directory's configs | exact | plan Sec. 3.5, amendment 2026-12-26; ties the tool's route to the point to the report's | fast |
+| SG8 | Batch and provenance refusals, before the run directory | refused: a dirty run; a run not on origin/main; a missing `end_time`; a member exit code other than 0; a batch whose members are not the committed `batch.toml`'s (another batch's ID) | none | experiments rule; `experiments/common/report_inputs.jl` | fast |
+| SG9 | Identity of the 1 s rerun against item 5's runs and kept gains | identical fixture: every row `identical`; item 5's centre purity one ulp off: `differs`, naming `purity`, and the n30 Pu gain rows naming `value_centre`; the report still writes every output | exact | plan amendment 2026-12-26, the reuse argument, point 4 | fast |
+| SG10 | Smoke run of `controller_step_report_smoke.toml` on a fixture repository and a separate results root under `mktempdir()` | every output with its header; `inputs.toml` lists every tracked file and every run-directory file read with its SHA-256; nothing written outside the run directory; a second run into the same directory (the same start time) refused | none | experiments rule | fast |
+
+Existing checks that also apply: `test/style.jl`, `test/groups_check.jl`, Aqua and the formatter. The kept item 5 report's tests (CM2), item 5's config tests (IP4) and the controller-model config tests (CM0) pass unchanged; nothing they test is edited.
+
+### Mutation checks
+- SG1: scale `first_dt` with `max_dt` (item 5's rule), take h from the second `[excitation]` entry, swap ±, or run P_I without the nominal t_ads; (a) must fail. Write a departure in an algebraically equal but not bitwise-equal form, or take `[css]` from another file; (b) must fail. Drop or repeat a member, or type the concurrency in the tool; (c) must fail. Misspell a key (`first_dt_s`); (d) must fail.
+- SG2: write the files unsorted, write the output directory's absolute path in a header, or edit a committed file; the test must fail.
+- SG3: remove each check; the growth check replaced by `first_dt ≤ step` alone must fail on phase B's `min_dt` above its `first_dt`.
+- SG4: swap plus and minus, take step k's centre from 1 s, use h_P for t_ads, or read the plant triple from the N = 30 batch; the test must fail.
+- SG5: count "sign unresolved" as qualifying, pick the finest step, count an M1 failure as evaluated, put E_T or productivity in the rule, drop the consistency note, drop the not-evaluated finer steps, let a "not evaluated" row excuse a step that also has a resolved sign difference, or write `consistent` when no step qualifies; the test must fail.
+- SG6: leave the compile time in, use rows 1 to C for the scheduled cycle, take a mean for the median (per run or per step: one run per step is an outlier), read a sibling run's timing, or drop the label; the test must fail.
+- SG7: remove the config check, or leave `first_dt` out of the comparison; the test must fail. (b): edit a committed config by one ulp, keep item 5's scaled `first_dt` in `step_model`, or swap ± in the report's P_I departures; the test must fail.
+- SG8: remove each check; the test must fail.
+- SG9: use `isapprox` for `isequal`, skip the comparison, or refuse a difference instead of flagging it; the test must fail.
+- SG10: drop an output, change a header, or read a file without recording it; the test must fail.
