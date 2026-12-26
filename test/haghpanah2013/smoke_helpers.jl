@@ -15,11 +15,13 @@ isdefined(@__MODULE__, :haghpanah2013_fixtures) || include("fixtures.jl")
     smoke_repository_files(root::AbstractString) -> Dict{String, Tuple{Float64, Int64}}
 
 The modification time and size of every file under the repository `root`, keyed by its
-path relative to `root`, leaving out git's own directory and the editor's state.
+path relative to `root`, leaving out git's own directory, the editor's state and the
+untracked working state of the plans (`docs/plans/local/`).
 """
 function smoke_repository_files(root::AbstractString)
-    # .git, .claude/.cache and .DS_Store change outside the code under test.
-    skipped = (joinpath(root, ".git"), joinpath(root, ".claude", ".cache"))
+    # .git, .claude/.cache, .DS_Store and the sessions' plan state files in docs/plans/local
+    # change outside the code under test.
+    skipped = (joinpath(root, ".git"), joinpath(root, ".claude", ".cache"), joinpath(root, "docs", "plans", "local"))
     files = Dict{String, Tuple{Float64, Int64}}()
     for (path, _, names) in walkdir(root)
         any(dir -> path == dir || startswith(path, joinpath(dir, "")), skipped) && continue
