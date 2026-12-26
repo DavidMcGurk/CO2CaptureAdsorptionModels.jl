@@ -61,6 +61,8 @@ const FAST_GROUPS = [
         "map_interpolation_configs.jl",
         "map_interpolation_report.jl",
         "controller_model_report.jl",
+        # Its report on fabricated runs (SG4-SG10).
+        "controller_step_report.jl",
         # The item 6 report on fabricated runs (docs/derivations/omega.md Sec. 17).
         "omega_report.jl",
         # Option D of item 6 (Sec. 17.4): the report's optional C2b_d input on fabricated runs.
