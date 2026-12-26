@@ -212,3 +212,16 @@ end
         @test occursin("5.0 s", message)
     end
 end
+
+@testset "CL49 (inputs): DelayModel refuses a t_solve_launch of 0 s or below, naming the field and the value in s, in $T [closed-loop plan Sec. 3, W37 input checks; review of 2026-12-26]" for T in CL49_TYPES
+    # A t_solve_launch of 0 s or below lets round_delay give d = 0 s, which PlanRecord
+    # refuses only mid-run; R(x)'s floor is t_solve_launch (question 13). t_solve <= 0 s
+    # would need t_solve_launch <= t_solve <= 0 s, so this one check covers both.
+    grid = (; form = :rounds, c_0 = T(-1), c_N = T(0), workers = 1, max_dt_plant = T(1) / 8, max_dt_controller = T(1), t_solve = T(4))
+    for t_solve_launch in (T(0), T(-3))
+        message = cl49_error_message(() -> DelayModel(; grid..., t_solve_launch))
+        @test occursin("t_solve_launch", message)
+        @test occursin("$(t_solve_launch) s", message)
+    end
+    @test DelayModel(; grid..., t_solve_launch = T(2)).t_solve_launch == 2
+end

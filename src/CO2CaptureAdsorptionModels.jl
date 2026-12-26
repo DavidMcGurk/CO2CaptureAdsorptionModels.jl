@@ -104,14 +104,16 @@ export bed_inventory, mean_temperatures, balance_residual, balance_bound
 export restriction_weights, bed_energy, wall_energy, restrict_state, pressure_gap
 export DecisionTiming, single_decision_timing, no_decision_timing, check_timing, earliest_stop, next_decision_time
 export check_closed_loop_timing, check_causal
+export DelayModel, DelayCounts, delay_rounds, delay_grid_step, raw_delay, round_delay, modelled_delay, check_delay_model
+export effect_time, early_effect, worst_case_counts, plan_delay
 export PredictedCycle, CyclePrediction, predict_cycle
 # W18: the independent state, the filter's transforms and the move into Mocca's bounds.
 export independent_state, from_independent, to_unconstrained, from_unconstrained
 export BoundCounts, merge_counts, move_into_bounds
 export NomadSettings, NomadEvaluation, NomadOutcome, nomad_search
-export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, search_decision, CandidateRefused
+export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, BlockTiming, search_decision, CandidateRefused
 export predicted_outcome, ClosedLoopPolicy, initial_closed_loop_state, end_cycle, decision_seed
-export Estimator, NoCorrection, FullState, EstimatorInput, ControllerState, estimator_input, cycle_end_input, initial_estimator_state, estimate, propagate
+export Estimator, NoCorrection, FullState, EstimatorInput, ControllerState, estimator_input, cycle_end_input, input_span, initial_estimator_state, estimate, propagate
 export PlanRecord, admit_plan, latest_accepted, plan_in_force, merge_boundaries, resolve_stop
 export MeasurementSet, Measurement, MeasurementSeries, signal_names, measure, measurement_series
 export FeedTrajectory, constant_feed, table_feed, feed_at, hold_times, segment_feed, FeedDesign

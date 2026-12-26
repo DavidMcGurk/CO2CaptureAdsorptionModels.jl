@@ -22,6 +22,17 @@
 #
 #     julia --project tools/closed_loop_configs.jl tools/closed_loop_design.toml experiments/configs/closed_loop/pilot
 #     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_phase_b.toml experiments/configs/closed_loop/phase_b
+#
+# January's configs (W39): a design in phase B's form with `[timing] t_solve_from =
+# "january_snapshot"` reads t_solve, and the modelled delay (d) where the report allows it,
+# from the snapshot of W21c's report (tools/closed_loop_t_solve_january.toml, written by
+# tools/decision_timing_snapshot.jl), labelled "W21c report <run ID>" (`january_t_solve`).
+#
+# A design with `kind = "w21c"` (W21c's timing batch, Sec. 2.1; W38) is written by
+# `w21c_main` into sets under the parent directory given, checked by test CL51:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c.toml experiments/configs/closed_loop
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c_smoke.toml experiments/configs/closed_loop
 using CO2CaptureAdsorptionModels: CO2CaptureAdsorptionModels, accepted_feed_trajectory
 using TOML: TOML
 
@@ -33,6 +44,8 @@ const DECISION_TIMING = Module(:DecisionTimingScript)
 Base.include(DECISION_TIMING, joinpath(@__DIR__, "..", "experiments", "decision_timing.jl"))
 const ARRAY = Module(:ClosedLoopArrayManifest)
 Base.include(ARRAY, joinpath(@__DIR__, "..", "experiments", "common", "array_manifest.jl"))
+const PREDICT_TIMING = Module(:PredictTimingScript)
+Base.include(PREDICT_TIMING, joinpath(@__DIR__, "..", "experiments", "predict_timing.jl"))
 
 const SCRIPT = "experiments/closed_loop.jl"
 const DESIGN_ENTRIES = ("set", "base", "provisional", "run", "timing", "controller", "decision_timing", "batch", "cluster", "seeds", "runs")
@@ -60,11 +73,14 @@ end
 """
     pilot_t_solve(timing::AbstractDict, repository::AbstractString) -> NamedTuple
 
-`(; t_solve, t_solve_launch, source)`: t_solve_launch (s) is the `[timing] t_solve` of the
-launch design file `timing["design"]`; t_solve is it (`t_solve_from = "design"`, phase A)
-or the `t_solve_s` of the snapshot `timing["snapshot"]` (`"snapshot"`, phase B, written by
-tools/decision_timing_snapshot.jl from W21b's kept run). `ArgumentError` for another
-source, a missing file, or a t_solve below t_solve_launch (Sec. 2.1).
+`(; t_solve, t_solve_launch, source, label, delay_model)`: t_solve_launch (s) is the
+`[timing] t_solve` of the launch design file `timing["design"]`; t_solve is it
+(`t_solve_from = "design"`, phase A) or the `t_solve_s` of the snapshot
+`timing["snapshot"]` (`"snapshot"`, phase B, written by tools/decision_timing_snapshot.jl
+from W21b's kept run); `label` is empty and `delay_model` `nothing` (question 2 (a')).
+`ArgumentError` for another source (January's `"january_snapshot"` is read by
+`january_t_solve`), a missing file, a W21c report's snapshot (`kind = "w21c"`, January's),
+or a t_solve below t_solve_launch (Sec. 2.1).
 """
 function pilot_t_solve(timing::AbstractDict, repository::AbstractString)
     design_path = joinpath(repository, timing["design"])
@@ -72,18 +88,110 @@ function pilot_t_solve(timing::AbstractDict, repository::AbstractString)
     t_solve_launch = Float64(TOML.parsefile(design_path)["timing"]["t_solve"])
     from = timing["t_solve_from"]
     if from == "design"
-        return (; t_solve = t_solve_launch, t_solve_launch, source = "t_solve_launch of $(timing["design"])")
+        return (; t_solve = t_solve_launch, t_solve_launch, source = "t_solve_launch of $(timing["design"])", label = "", delay_model = nothing)
     elseif from == "snapshot"
         snapshot_path = joinpath(repository, timing["snapshot"])
         isfile(snapshot_path) || throw(ArgumentError("[timing] snapshot = $(repr(timing["snapshot"])) is not a file of the repository"))
         snapshot = TOML.parsefile(snapshot_path)
+        get(snapshot["timing"], "kind", nothing) == "w21c" && throw(
+            ArgumentError(
+                "the snapshot $(timing["snapshot"]) is a W21c report's (kind = \"w21c\"), January's; phase B reads W21b's snapshot",
+            ),
+        )
         t_solve = Float64(snapshot["timing"]["t_solve_s"])
         t_solve >= t_solve_launch || throw(
             ArgumentError("t_solve = $t_solve s of the snapshot $(timing["snapshot"]) is below t_solve_launch = $t_solve_launch s"),
         )
-        return (; t_solve, t_solve_launch, source = "W21b run $(snapshot["run_id"]) through $(timing["snapshot"])")
+        return (; t_solve, t_solve_launch, source = "W21b run $(snapshot["run_id"]) through $(timing["snapshot"])", label = "", delay_model = nothing)
     end
-    throw(ArgumentError("[timing] t_solve_from must be \"design\" or \"snapshot\", got $(repr(from))"))
+    throw(ArgumentError("[timing] t_solve_from must be \"design\", \"snapshot\" or \"january_snapshot\", got $(repr(from))"))
+end
+
+"""
+    january_t_solve(timing::AbstractDict, repository::AbstractString, numerics::NamedTuple) -> NamedTuple
+
+January's t_solve from the snapshot `timing["snapshot"]` of W21c's report (`kind =
+"w21c"`, tools/decision_timing_snapshot.jl; Sec. 2.1, Result and t_solve; Sec. 3, W39):
+`(; t_solve, t_solve_launch, source, label, delay_model)`, times in s. `numerics` holds
+the base's `timing` table and both models' numerics tables, `plant` and `controller`.
+- With `t_solve_s`, unless it is the fallback target unconfirmed (`target` "fallback
+  <fallback target>" and `confirmed` not true): t_solve = `t_solve_s`, labelled with the
+  snapshot's `target`; the modelled delay (d) only with `delay_model_admissible = true`:
+  `delay_model` is then the `[delay_model]` config table (W37) of the snapshot's model,
+  `t_solve_launch` and the source "W21c report <run ID>".
+- Otherwise (no `t_solve_s`, or an unconfirmed fallback): (a') at the snapshot's
+  `fallback_target_s`, labelled "target, not met" (question 15, answer of 2026-12-25),
+  never (d).
+`ArgumentError`, before anything is written, for a snapshot that is not a W21c report's,
+a t_solve_launch other than the launch design's, and a t_solve that fails `check_timing`
+on either model's numerics (naming the value in s) or lies below t_solve_launch.
+"""
+function january_t_solve(timing::AbstractDict, repository::AbstractString, numerics::NamedTuple)
+    design_path = joinpath(repository, timing["design"])
+    isfile(design_path) || throw(ArgumentError("[timing] design = $(repr(timing["design"])) is not a file of the repository"))
+    t_solve_launch = Float64(TOML.parsefile(design_path)["timing"]["t_solve"])
+    snapshot_path = joinpath(repository, timing["snapshot"])
+    isfile(snapshot_path) || throw(ArgumentError("[timing] snapshot = $(repr(timing["snapshot"])) is not a file of the repository"))
+    snapshot = TOML.parsefile(snapshot_path)
+    entries = snapshot["timing"]
+    get(entries, "kind", nothing) == "w21c" ||
+        throw(ArgumentError("the snapshot $(timing["snapshot"]) is not a W21c report's (kind = \"w21c\"); t_solve_from = \"january_snapshot\" reads only those"))
+    Float64(entries["t_solve_launch_s"]) == t_solve_launch || throw(
+        ArgumentError(
+            "t_solve_launch_s = $(entries["t_solve_launch_s"]) s of the snapshot $(timing["snapshot"]) is not t_solve_launch = " *
+                "$t_solve_launch s of $(timing["design"])",
+        ),
+    )
+    run_id = String(snapshot["run_id"])
+    source = "W21c report $run_id"
+    fallback_target = Float64(entries["fallback_target_s"])
+    fallback_label = "fallback " * (isinteger(fallback_target) ? "$(Int(fallback_target)) s" : "$fallback_target s")
+    unconfirmed = get(entries, "target", nothing) == fallback_label && get(entries, "confirmed", nothing) !== true
+    met = haskey(entries, "t_solve_s") && !unconfirmed
+    t_solve = met ? Float64(entries["t_solve_s"]) : fallback_target
+    label = met ? String(entries["target"]) : "target, not met"
+    check = Dict{String, Any}(
+        "timing" => merge(Dict{String, Any}(numerics.timing), Dict{String, Any}("fine" => t_solve, "coarse" => t_solve, "t_solve" => t_solve)),
+        "numerics" => numerics.plant, "controller" => Dict{String, Any}("numerics" => numerics.controller),
+    )
+    w21c_check_t_solve(check, "t_solve of the January snapshot $(timing["snapshot"]) ($label)")
+    t_solve >= t_solve_launch ||
+        throw(ArgumentError("t_solve = $t_solve s of the January snapshot $(timing["snapshot"]) is below t_solve_launch = $t_solve_launch s"))
+    delay_model = nothing
+    if met && get(entries, "delay_model_admissible", nothing) === true
+        model = entries["delay_model"]
+        delay_model = Dict{String, Any}(
+            "form" => model["form"], "c_0" => model["c_0"], "c_r" => model["c_r"], "c_c" => model["c_c"], "c_N" => model["c_N"],
+            "workers" => model["workers"], "t_solve_launch" => t_solve_launch, "source" => source,
+        )
+        for key in ("t_GP", "t_U")
+            haskey(model, key) && (delay_model[key] = model[key])
+        end
+    end
+    return (; t_solve, t_solve_launch, source = "$source through $(timing["snapshot"])", label, delay_model)
+end
+
+"""
+    check_january_search(timing::AbstractDict, repository::AbstractString, search::AbstractDict) -> Nothing
+
+Refuse, before anything is written, a January design whose `[controller.search]`
+`search` has another `block_size` than the `[chosen]` configuration of the W21c snapshot
+`timing["snapshot"]` (where the snapshot has one): its t_solve and cost model were found
+on the chosen search (Sec. 2.1, Criterion: the report is re-run with another January
+search named in its config). The `ArgumentError` names both block sizes.
+"""
+function check_january_search(timing::AbstractDict, repository::AbstractString, search::AbstractDict)
+    snapshot_path = joinpath(repository, timing["snapshot"])
+    isfile(snapshot_path) || return nothing
+    chosen = get(TOML.parsefile(snapshot_path)["timing"], "chosen", nothing)
+    chosen === nothing && return nothing
+    chosen["block_size"] == search["block_size"] || throw(
+        ArgumentError(
+            "[controller.search] block_size = $(search["block_size"]), but the January snapshot $(timing["snapshot"]) chose " *
+                "$(chosen["search"]) at block_size = $(chosen["block_size"]); re-run the report on the January search",
+        ),
+    )
+    return nothing
 end
 
 """
@@ -95,22 +203,30 @@ or before the nominal stop `t_ads` (s): the points whose plan can still take eff
 decision_points(start::Real, t_solve::Real, t_ads::Real) = start + t_solve > t_ads ? 0 : floor(Int, (t_ads - t_solve - start) / t_solve) + 1
 
 """
-    run_config(base::AbstractDict, design::AbstractDict, spec::AbstractDict, t_solve::Real) -> Dict{String, Any}
+    run_config(base::AbstractDict, design::AbstractDict, spec::AbstractDict, t_solve::Real; delay_model::Union{Nothing, AbstractDict} = nothing) -> Dict{String, Any}
 
 The config of the run `spec`: `base` without `[excitation]` and `[layout]`, with the
-design's `[run]`, fine = coarse = t_solve = `t_solve` (s) in `[timing]`, `[estimator] kind`
+design's `[run]`, fine = coarse = t_solve = `t_solve` (s) in `[timing]` (and, with a
+`delay_model` table, `[timing] delay = "modelled"` and that `[delay_model]`, W37), `[estimator] kind`
 and `[rung] kind` of the run, and the design's `[controller]` tables with the base's
 `[css]` as `[controller.css]`; with the run's `plant = "nominal"`, `[departures]` keeps
 only its `operating` entries (the nominal point, none of the mismatch), and with
 `feed = "constant"`, `[feed]` is `kind = "constant"` (the design feed). The seed is the
 base's (`run_seed` sets the run's).
 """
-function run_config(base::AbstractDict, design::AbstractDict, spec::AbstractDict, t_solve::Real)
+function run_config(
+        base::AbstractDict, design::AbstractDict, spec::AbstractDict, t_solve::Real;
+        delay_model::Union{Nothing, AbstractDict} = nothing,
+    )
     config = deepcopy(Dict{String, Any}(name => value for (name, value) in base if !(name in ("excitation", "layout"))))
     config["run"] = deepcopy(design["run"])
     config["timing"]["fine"] = t_solve
     config["timing"]["coarse"] = t_solve
     config["timing"]["t_solve"] = t_solve
+    if delay_model !== nothing
+        config["timing"]["delay"] = "modelled"
+        config["delay_model"] = deepcopy(Dict{String, Any}(delay_model))
+    end
     config["estimator"] = Dict{String, Any}("kind" => spec["estimator"])
     config["rung"] = Dict{String, Any}("kind" => spec["rung"])
     config["controller"] = deepcopy(design["controller"])
@@ -237,13 +353,22 @@ function design_runs(design::AbstractDict, source::AbstractString, repository::A
     isfile(base_path) || throw(ArgumentError("base = $(repr(design["base"])) is not a file of the repository"))
     base = TOML.parsefile(base_path)
     seed = CO2CaptureAdsorptionModels.config_seed(base)
-    t = pilot_t_solve(timing, repository)
+    t = if get(timing, "t_solve_from", nothing) == "january_snapshot"
+        check_january_search(timing, repository, design["controller"]["search"])
+        january_t_solve(
+            timing, repository, (; timing = base["timing"], plant = base["numerics"], controller = design["controller"]["numerics"]),
+        )
+    else
+        pilot_t_solve(timing, repository)
+    end
     provisional = String.(design["provisional"])
     seeds = haskey(design, "seeds") ? design_table(design, "seeds", SEEDS_ENTRIES) : nothing
     header = [
         "Closed-loop pilot (docs/plans/mpc-closed-loop-harness.md, Sec. 5), set $set; script $SCRIPT.",
         "Plant, feed, mismatch, numerics, Newton start, bounds, recording, measurements and seed from $(design["base"]).",
         "t_solve = $(t.t_solve) s ($(t.source)); fine = coarse = t_solve (question 2 (a')).",
+        (isempty(t.label) ? String[] : ["Label of t_solve: $(t.label)."])...,
+        (t.delay_model === nothing ? String[] : ["Modelled delay (d), question 2 (d): [timing] delay = \"modelled\" with the report's cost model as [delay_model]."])...,
         "PROVISIONAL (closed-loop plan, decisions of 2026-12-18):",
         ("  - " * item for item in provisional)...,
     ]
@@ -255,7 +380,7 @@ function design_runs(design::AbstractDict, source::AbstractString, repository::A
         name in names && throw(ArgumentError("run name $(repr(name)) is repeated"))
         push!(names, name)
         spec["machine"] in MACHINES || throw(ArgumentError("machine of run $name must be one of $(join(MACHINES, ", ")), got $(repr(spec["machine"]))"))
-        config = run_config(base, design, spec, t.t_solve)
+        config = run_config(base, design, spec, t.t_solve; delay_model = spec["rung"] == "replanning" ? t.delay_model : nothing)
         settings = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
         chosen = Base.invokelatest(run_seed, spec, seed, settings, seeds, repository)
         config["seed"] = chosen.seed
@@ -311,7 +436,8 @@ end
     main(design_path::AbstractString, output::AbstractString; repository::AbstractString = CO2CaptureAdsorptionModels.package_root()) -> Vector{String}
 
 Write the configs of the design file at `design_path` into the directory `output`, which
-must be empty or absent, and return the paths written: `<stem>.toml` per run,
+must be empty or absent, and return the paths written (a design with `kind = "w21c"` goes
+to `w21c_main`, whose `output` is the parent of its sets): `<stem>.toml` per run,
 `decision_timing_<set>.toml` (W21b's kept run, checked by `decision_timing_settings`; only
 if the design has `[decision_timing]`), `run_list.toml`, `batch/closed_loop_<set>.toml`
 (the Mac runs, one phase at the design's `[batch]` concurrency; only if a run is on the
@@ -320,6 +446,7 @@ cluster runs, the design's `[cluster]` job). Nothing is written if the design is
 """
 function main(design_path::AbstractString, output::AbstractString; repository::AbstractString = CO2CaptureAdsorptionModels.package_root())
     design = TOML.parsefile(design_path)
+    get(design, "kind", nothing) == "w21c" && return w21c_main(design_path, output; repository)
     (isdir(output) && !isempty(readdir(output))) &&
         throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
     source = "tools/" * basename(design_path)
@@ -392,6 +519,360 @@ function write_batch(
             "#     julia --project experiments/launch.jl <this file>\n" * sprint(io -> TOML.print(io, batch_config; sorted = true)),
     )
     return path
+end
+
+# W21c's timing batch (docs/plans/mpc-closed-loop-harness.md, Sec. 2.1 "W21c"; W38, Sec. 3
+# "W21c interfaces"): a design with `kind = "w21c"`, written by `w21c_main`.
+const W21C_DESIGN_ENTRIES = (
+    "kind", "set", "base", "estimator", "provisional", "run", "timing", "controller", "searches", "workers", "ukf_members",
+    "ukf", "profile", "batch", "fallback",
+)
+const W21C_REQUIRED_ENTRIES = (
+    "kind", "set", "base", "estimator", "provisional", "run", "timing", "controller", "searches", "workers", "ukf_members", "batch",
+)
+const W21C_TIMING_ENTRIES = ("target_s", "design")
+const W21C_CONTROLLER_ENTRIES = ("Pu_min", "omega", "t_ads_scale", "P_I_scale", "numerics")
+const W21C_SEARCH_ENTRIES = ("name", "block_size", "max_evaluations", "direction_type", "initial_frame_size", "min_mesh_size")
+const W21C_UKF_ENTRIES = ("workers", "cycles", "warmup_cycles")
+const W21C_PROFILE_ENTRIES = ("repeats", "cases")
+const W21C_BATCH_ENTRIES = ("concurrency", "member_timeout", "prepare", "order")
+const W21C_FALLBACK_ENTRIES = ("target_s", "search", "workers")
+const PREDICT_TIMING_SCRIPT = "experiments/predict_timing.jl"
+
+"""
+    w21c_worker_counts(value::Any, name::AbstractString) -> Vector{Int}
+
+`value` as a non-empty list of distinct positive worker counts; an `ArgumentError` naming
+the entry `name` otherwise.
+"""
+function w21c_worker_counts(value::Any, name::AbstractString)
+    (value isa AbstractVector && !isempty(value) && all(w -> w isa Integer && !(w isa Bool) && w >= 1, value) && allunique(value)) ||
+        throw(ArgumentError("$name must be a non-empty list of distinct positive worker counts, got $(repr(value))"))
+    return Int.(value)
+end
+
+"""
+    w21c_member_config(base::AbstractDict, design::AbstractDict, search::AbstractDict, workers::Integer, t_solve::Real) -> Dict{String, Any}
+
+The closed-loop member config of the search `search` (a `[[searches]]` table) at
+`workers` workers: `base` without `[excitation]` and `[layout]` (its plant, feed, mismatch,
+numerics, Newton start, bounds, recording, measurements and seed), with the design's
+`[run]`, fine = coarse = t_solve = `t_solve` (s) in `[timing]`, the design's estimator,
+re-planning, the design's `[controller]` with the base's `[controller.css]`, `workers` and
+the search's entries (all but `name`) as `[controller.search]`, and `[execution]`
+julia_threads = `workers`, blas_threads = 1.
+"""
+function w21c_member_config(base::AbstractDict, design::AbstractDict, search::AbstractDict, workers::Integer, t_solve::Real)
+    config = deepcopy(Dict{String, Any}(name => value for (name, value) in base if !(name in ("excitation", "layout"))))
+    css = get(get(base, "controller", Dict{String, Any}()), "css", nothing)
+    css === nothing && throw(ArgumentError("base = $(repr(design["base"])) has no [controller.css], the controller's Newton start"))
+    config["run"] = deepcopy(design["run"])
+    config["timing"]["fine"] = t_solve
+    config["timing"]["coarse"] = t_solve
+    config["timing"]["t_solve"] = t_solve
+    config["estimator"] = Dict{String, Any}("kind" => design["estimator"])
+    config["rung"] = Dict{String, Any}("kind" => "replanning")
+    controller = deepcopy(Dict{String, Any}(design["controller"]))
+    controller["css"] = deepcopy(css)
+    controller["workers"] = workers
+    controller["search"] = Dict{String, Any}(name => deepcopy(value) for (name, value) in search if name != "name")
+    config["controller"] = controller
+    config["execution"] = Dict{String, Any}("julia_threads" => workers, "blas_threads" => 1)
+    return config
+end
+
+"""
+    w21c_check_t_solve(config::AbstractDict, name::AbstractString) -> Dict
+
+`config`, or an `ArgumentError` naming the design entry `name` and the value of
+t_solve (s) if `check_timing` refuses the config's `[timing]` on the plant's `[numerics]`
+or on the controller's `[controller.numerics]` (Sec. 2.1: both models' numerics).
+"""
+function w21c_check_t_solve(config::AbstractDict, name::AbstractString)
+    t = config["timing"]
+    timing = CO2CaptureAdsorptionModels.DecisionTiming(;
+        start = t["start"], coarse = t["coarse"], fine = t["fine"], window = t["window"], t_solve = t["t_solve"], min_gap = t["min_gap"],
+    )
+    for (model, n) in (("plant", config["numerics"]), ("controller", config["controller"]["numerics"]))
+        try
+            CO2CaptureAdsorptionModels.check_timing(timing; max_dt = n["max_dt"], first_dt = n["first_dt"], min_dt = n["min_dt"])
+        catch caught
+            caught isa ArgumentError || rethrow()
+            throw(
+                ArgumentError("$name = $(Float64(t["t_solve"])) s fails check_timing on the $model's numerics: $(caught.msg)"),
+            )
+        end
+    end
+    return config
+end
+
+"""
+    w21c_profile_config(base::AbstractDict, design::AbstractDict) -> Dict{String, Any}
+
+The per-candidate profile (Sec. 2.1): a config of experiments/predict_timing.jl with the
+base's seed, `[case]`, `[departures]` and `[decision_bounds]`, the start `route =
+"initial_bed"` to tau = the base's `[timing] start` (s, the first decision point), the
+design's `[profile]` repeats and cases, one numerics level `controller` at the design's
+`[controller.numerics]`, and `[execution]` = (1, 1): one candidate's prediction on one
+thread.
+"""
+function w21c_profile_config(base::AbstractDict, design::AbstractDict)
+    profile = design_table(design, "profile", W21C_PROFILE_ENTRIES)
+    level = Dict{String, Any}("name" => "controller")
+    merge!(level, deepcopy(design["controller"]["numerics"]))
+    return Dict{String, Any}(
+        "seed" => CO2CaptureAdsorptionModels.config_seed(base),
+        "case" => deepcopy(base["case"]),
+        "departures" => deepcopy(get(base, "departures", Dict{String, Any}())),
+        "decision_bounds" => deepcopy(base["decision_bounds"]),
+        "start" => Dict{String, Any}("route" => "initial_bed", "tau" => base["timing"]["start"]),
+        "repeats" => deepcopy(profile["repeats"]),
+        "numerics" => [level],
+        "cases" => deepcopy(profile["cases"]),
+        "execution" => Dict{String, Any}("julia_threads" => 1, "blas_threads" => 1),
+    )
+end
+
+"""
+    w21c_batch_text(seed::Integer, batch::AbstractDict, members::AbstractVector{<:Tuple}, header::AbstractString, source::AbstractString) -> String
+
+The text of a launcher batch config: one phase at the design's `[batch]` concurrency with
+`members` (`(script, config)` pairs, repository paths) in run order, one replicate each,
+the design's `prepare` and `member_timeout` (s), and `seed` (recorded; nothing draws from
+it).
+"""
+function w21c_batch_text(
+        seed::Integer, batch::AbstractDict, members::AbstractVector{<:Tuple}, header::AbstractString, source::AbstractString,
+    )
+    config = Dict{String, Any}(
+        "seed" => seed, "prepare" => batch["prepare"], "member_timeout" => batch["member_timeout"],
+        "phases" => [
+            Dict{String, Any}(
+                "concurrency" => batch["concurrency"],
+                "members" => [Dict{String, Any}("script" => s, "config" => c, "replicates" => 1) for (s, c) in members],
+            ),
+        ],
+    )
+    return generated_note(source) * "\n" * "# " * header * "\n" * "#     julia --project experiments/launch.jl <this file>\n" *
+        sprint(io -> TOML.print(io, config; sorted = true))
+end
+
+"""
+    w21c_output(output::AbstractString, set::AbstractString) -> String
+
+The directory `<output>/<set>`, which must be empty or absent; an `ArgumentError` otherwise.
+"""
+function w21c_output(output::AbstractString, set::AbstractString)
+    directory = joinpath(output, set)
+    (isdir(directory) && !isempty(readdir(directory))) &&
+        throw(ArgumentError("the output directory $(repr(directory)) is not empty; remove it first, so that no stale config is kept"))
+    return directory
+end
+
+"""
+    w21c_main(design_path::AbstractString, output::AbstractString; repository::AbstractString) -> Vector{String}
+
+Write the configs of W21c's timing batch (Sec. 2.1; W38) from the design at `design_path`
+(`kind = "w21c"`) into `<output>/<set>/` and, if the design has `[fallback]`,
+`<output>/<set>_fallback/`, each empty or absent first; `output` is the parent,
+experiments/configs/closed_loop for the repository. Return the paths written.
+
+In `<set>/`: one closed-loop member per search and worker count, `<set>_<search>_w<w>.toml`
+(`w21c_member_config` at t_solve = the design's `[timing] target_s`, s); with `[profile]`,
+`<set>_profile.toml` (`w21c_profile_config`); `run_list.toml` (`set`, `seed`, `t_solve_s`
+and one `[[members]]` per member: `name`, `kind`, `search`, `block_size`, `workers`,
+`config`); and `batch/closed_loop_<set>.toml`, the members in the design's `[batch] order`.
+In `<set>_fallback/`: the fallback search's members at its worker counts at fine = coarse =
+t_solve = `[fallback] target_s` (s), otherwise the 5 s members,
+`<set>_fallback_<search>_w<w>.toml`; `run_list.toml`; and per worker count
+`batch/closed_loop_<set>_fallback_w<w>.toml` holding the 1-worker member, then that count's
+(the 1-worker member once).
+
+Every member is checked by `check_timing` on both models' numerics and by closed_loop.jl's
+`closed_loop_settings`, and the profile by predict_timing.jl's `timing_settings`, before
+anything is written. `ArgumentError`, writing nothing, naming the value in s for: a target
+below t_solve_launch (the `[timing] t_solve` of the launch design `[timing] design`); a
+target or fallback target that `check_timing` refuses; a fallback target not above the
+target; and for an `order` that leaves out, repeats or adds a member, unknown or missing
+design entries, a repeated search name, a fallback search or worker count not in the
+design, a fallback without 1 worker, `ukf_members = true` (the UKF members come with the
+follow-up commit, Sec. 6 row 11a) and a non-empty output directory.
+"""
+function w21c_main(design_path::AbstractString, output::AbstractString; repository::AbstractString)
+    design = TOML.parsefile(design_path)
+    CLOSED_LOOP.TRAINING.check_known_entries(design, W21C_DESIGN_ENTRIES; table_name = "design")
+    missing_entries = [entry for entry in W21C_REQUIRED_ENTRIES if !haskey(design, entry)]
+    isempty(missing_entries) || throw(ArgumentError("the W21c design lacks the entries $(join(missing_entries, ", "))"))
+    design["kind"] == "w21c" || throw(ArgumentError("w21c_main needs a design with kind = \"w21c\", got $(repr(design["kind"]))"))
+    source = "tools/" * basename(design_path)
+    set = String(design["set"])
+    design_table(design, "run", RUN_ENTRIES)
+    timing = design_table(design, "timing", W21C_TIMING_ENTRIES)
+    design_table(design, "controller", W21C_CONTROLLER_ENTRIES)
+    design["ukf_members"] isa Bool || throw(ArgumentError("ukf_members must be true or false, got $(repr(design["ukf_members"]))"))
+    design["ukf_members"] && throw(
+        ArgumentError("ukf_members = true: the UKF members come with the follow-up commit once the UKF's estimate is merged (Sec. 6, row 11a)"),
+    )
+    haskey(design, "ukf") && design_table(design, "ukf", W21C_UKF_ENTRIES)
+    workers = w21c_worker_counts(design["workers"], "workers")
+
+    base_path = joinpath(repository, design["base"])
+    isfile(base_path) || throw(ArgumentError("base = $(repr(design["base"])) is not a file of the repository"))
+    base = TOML.parsefile(base_path)
+    seed = CO2CaptureAdsorptionModels.config_seed(base)
+    launch_path = joinpath(repository, timing["design"])
+    isfile(launch_path) || throw(ArgumentError("[timing] design = $(repr(timing["design"])) is not a file of the repository"))
+    t_solve_launch = Float64(TOML.parsefile(launch_path)["timing"]["t_solve"])
+    target = Float64(timing["target_s"])
+    target >= t_solve_launch || throw(
+        ArgumentError("[timing] target_s = $target s is below t_solve_launch = $t_solve_launch s of $(timing["design"])"),
+    )
+
+    searches = design["searches"]
+    (searches isa AbstractVector && !isempty(searches) && all(s -> s isa AbstractDict, searches)) ||
+        throw(ArgumentError("the design needs a non-empty array of tables [[searches]]"))
+    for (k, search) in enumerate(searches)
+        CLOSED_LOOP.TRAINING.check_known_entries(search, (W21C_SEARCH_ENTRIES..., "extra"); table_name = "searches.$k")
+        lacking = [entry for entry in W21C_SEARCH_ENTRIES if !haskey(search, entry)]
+        isempty(lacking) || throw(ArgumentError("[searches.$k] lacks the entries $(join(lacking, ", "))"))
+    end
+    search_names = [String(search["name"]) for search in searches]
+    allunique(search_names) || throw(ArgumentError("a search name is repeated in [[searches]]: $(join(search_names, ", "))"))
+
+    provisional = String.(design["provisional"])
+    header = (t_solve::Real, what::AbstractString) -> [
+        "W21c timing batch (docs/plans/mpc-closed-loop-harness.md, Sec. 2.1), set $set; script $SCRIPT.",
+        "Plant, feed, mismatch, numerics, Newton start, bounds, recording, measurements and seed from $(design["base"]).",
+        "t_solve = $t_solve s ($what); fine = coarse = t_solve (question 2 (a')).",
+        "Members of one search differ only in [controller] workers and [execution] julia_threads (CL12).",
+        "PROVISIONAL (closed-loop plan, Sec. 2.1 and questions 12 (a), 14 (a)):",
+        ("  - " * item for item in provisional)...,
+    ]
+    target_header = header(target, "the design's [timing] target_s, the user's target of 2026-12-24")
+    config_path = (directory::AbstractString, stem::AbstractString) -> "experiments/configs/closed_loop/$directory/$stem.toml"
+    members = NamedTuple[]
+    for search in searches, w in workers
+        name = String(search["name"])
+        stem = "$(set)_$(name)_w$w"
+        config = w21c_member_config(base, design, search, w, target)
+        w21c_check_t_solve(config, "[timing] target_s")
+        Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+        push!(
+            members, (;
+                stem, kind = "closed_loop", script = SCRIPT, search = name, block_size = search["block_size"], workers = w, config,
+                text = config_text(config, target_header, source),
+            ),
+        )
+    end
+    if haskey(design, "profile")
+        profile = w21c_profile_config(base, design)
+        Base.invokelatest(PREDICT_TIMING.timing_settings, profile)
+        profile_header = [
+            "W21c per-candidate profile (docs/plans/mpc-closed-loop-harness.md, Sec. 2.1), set $set; script $PREDICT_TIMING_SCRIPT.",
+            "The base's plant ($(design["base"])) at the controller numerics, from the initial bed to tau = its [timing] start.",
+            "PROVISIONAL (closed-loop plan, Sec. 2.1):",
+            ("  - " * item for item in provisional if startswith(item, "profile.") || item == "controller.numerics")...,
+        ]
+        push!(
+            members, (;
+                stem = "$(set)_profile", kind = "predict_timing", script = PREDICT_TIMING_SCRIPT, search = "", block_size = 0, workers = 1,
+                config = profile, text = config_text(profile, profile_header, source),
+            ),
+        )
+    end
+
+    batch = design_table(design, "batch", W21C_BATCH_ENTRIES)
+    order = batch["order"]
+    (order isa AbstractVector && all(o -> o isa AbstractString, order)) ||
+        throw(ArgumentError("[batch] order must be a list of member names, got $(repr(order))"))
+    stems = [member.stem for member in members]
+    for stem in order
+        stem in stems || throw(ArgumentError("[batch] order names $(repr(stem)), which is not a member of set $set"))
+        count(==(stem), order) == 1 || throw(ArgumentError("[batch] order repeats the member $(repr(stem))"))
+    end
+    left_out = [stem for stem in stems if !(stem in order)]
+    isempty(left_out) || throw(ArgumentError("[batch] order leaves out the members $(join(left_out, ", "))"))
+    by_stem = Dict(member.stem => member for member in members)
+
+    fallback_set = "$(set)_fallback"
+    fallback_members = NamedTuple[]
+    fallback_target = nothing
+    if haskey(design, "fallback")
+        fallback = design_table(design, "fallback", W21C_FALLBACK_ENTRIES)
+        fallback_target = Float64(fallback["target_s"])
+        fallback_target > target || throw(
+            ArgumentError("[fallback] target_s = $fallback_target s is not above the target, [timing] target_s = $target s"),
+        )
+        name = fallback["search"]
+        name in search_names || throw(ArgumentError("[fallback] search = $(repr(name)) is not a search of [[searches]]"))
+        fallback_workers = w21c_worker_counts(fallback["workers"], "[fallback] workers")
+        for w in fallback_workers
+            w in workers || throw(ArgumentError("[fallback] workers holds $w, which is not a worker count of the design"))
+        end
+        1 in fallback_workers || throw(ArgumentError("[fallback] workers must hold 1, the CL12 reference of every confirmation batch"))
+        search = searches[findfirst(==(name), search_names)]
+        fallback_header = header(
+            fallback_target, "the design's [fallback] target_s, the 10 s fallback of question 15 (d); confirmation batch",
+        )
+        for w in fallback_workers
+            config = w21c_member_config(base, design, search, w, fallback_target)
+            w21c_check_t_solve(config, "[fallback] target_s")
+            Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+            push!(
+                fallback_members, (;
+                    stem = "$(fallback_set)_$(name)_w$w", kind = "closed_loop", script = SCRIPT, search = name,
+                    block_size = search["block_size"], workers = w, config,
+                    text = config_text(config, [fallback_header; "Set $fallback_set: the confirmation batch of the fallback target."], source),
+                ),
+            )
+        end
+    end
+
+    directory = w21c_output(output, set)
+    fallback_directory = isempty(fallback_members) ? nothing : w21c_output(output, fallback_set)
+    written = String[]
+    write_set = (directory::AbstractString, set_name::AbstractString, set_members::AbstractVector, t_solve::Real) -> begin
+        mkpath(directory)
+        for member in set_members
+            path = joinpath(directory, "$(member.stem).toml")
+            write(path, member.text)
+            push!(written, path)
+        end
+        entries = map(set_members) do member
+            entry = Dict{String, Any}("name" => member.stem, "kind" => member.kind, "config" => config_path(set_name, member.stem))
+            if member.kind == "closed_loop"
+                entry["search"] = member.search
+                entry["block_size"] = member.block_size
+                entry["workers"] = member.workers
+            end
+            entry
+        end
+        run_list = Dict{String, Any}("set" => set_name, "seed" => seed, "t_solve_s" => t_solve, "members" => entries)
+        path = joinpath(directory, "run_list.toml")
+        write(path, generated_note(source) * "\n" * sprint(io -> TOML.print(io, run_list; sorted = true)))
+        push!(written, path)
+    end
+    write_set(directory, set, [by_stem[stem] for stem in order], target)
+    batch_members = [(by_stem[stem].script, config_path(set, stem)) for stem in order]
+    path = joinpath(mkpath(joinpath(directory, "batch")), "closed_loop_$set.toml")
+    write(path, w21c_batch_text(seed, batch, batch_members, "Launcher batch of W21c's timing runs, set $set (PROVISIONAL member_timeout).", source))
+    push!(written, path)
+    fallback_directory === nothing && return written
+
+    write_set(fallback_directory, fallback_set, fallback_members, fallback_target)
+    reference = only(member for member in fallback_members if member.workers == 1)
+    for member in fallback_members
+        listed = member.workers == 1 ? [reference] : [reference, member]
+        path = joinpath(mkpath(joinpath(fallback_directory, "batch")), "closed_loop_$(fallback_set)_w$(member.workers).toml")
+        text = w21c_batch_text(
+            seed, batch, [(m.script, config_path(fallback_set, m.stem)) for m in listed],
+            "Confirmation batch of the $(fallback_target) s fallback at $(member.workers) workers, with the 1-worker CL12 reference (question 15 (d)).",
+            source,
+        )
+        write(path, text)
+        push!(written, path)
+    end
+    return written
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__

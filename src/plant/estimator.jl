@@ -66,6 +66,17 @@ struct ControllerState{S <: PlantState, P <: CyclePosition, L <: Ledger}
 end
 
 """
+    input_span(input::EstimatorInput) -> Real
+
+The plant time the call's input covers (s): the sum of `t_end - t_start` over
+`input.pieces`, zero without pieces. The source of `span_s` in the closed-loop outputs.
+Closed-loop plan Sec. 3, W35.
+"""
+function input_span(input::EstimatorInput{V}) where {V <: Real}
+    return sum(piece -> piece.t_end - piece.t_start, input.pieces; init = zero(V))
+end
+
+"""
     estimator_input(observation::Observation, estimator::Estimator) -> EstimatorInput
 
 The input of `estimator` at a decision point: the observation's position, input pieces

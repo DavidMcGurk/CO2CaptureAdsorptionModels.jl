@@ -6,6 +6,41 @@
 # number-type genericity (CL24).
 
 """
+    NOMAD_WRAPPER_PARAMETERS -> Tuple
+
+The NOMAD parameters the wrapper sets itself (`nomad_parameter_lines`,
+`add_nomad_directions!` and the `add_nomad_array!` calls of `nomad_search`), refused in a
+`NomadSettings`'s `extra` (W36).
+"""
+const NOMAD_WRAPPER_PARAMETERS = (
+    "BB_OUTPUT_TYPE", "DISPLAY_DEGREE", "NB_THREADS_PARALLEL_EVAL", "MAX_BB_EVAL", "BB_MAX_BLOCK_SIZE", "SEED",
+    "DIRECTION_TYPE", "LOWER_BOUND", "UPPER_BOUND", "INITIAL_FRAME_SIZE", "MIN_MESH_SIZE",
+)
+
+"""
+    NOMAD_EXTRA_PARAMETERS -> Tuple
+
+The NOMAD parameters a `NomadSettings`'s `extra` may set (W36), as named in the installed
+`NOMAD_jll` 4.5.1+0 artifact's include/nomad/Attribute/: MAX_BLOCK_EVAL
+(evaluatorControlGlobalAttributesDefinition.hpp:13), MEGA_SEARCH_POLL and
+TRIAL_POINT_MAX_ADD_UP (runAttributesDefinition.hpp:25, :14).
+"""
+const NOMAD_EXTRA_PARAMETERS = ("MAX_BLOCK_EVAL", "MEGA_SEARCH_POLL", "TRIAL_POINT_MAX_ADD_UP")
+
+"""
+    NOMAD_EXTRA_RESETS -> Tuple
+
+NOMAD 4.5.1's defaults of the `NOMAD_EXTRA_PARAMETERS` as parameter lines (attribute
+definitions of the installed artifact; MAX_BLOCK_EVAL's INF is read by NOMAD as the
+largest `int`), passed to every problem before its own lines. NOMAD keeps every line
+passed to any problem in a process-wide set (`Parameters::_paramEntries`, static, GH
+src/Param/Parameters.hpp:159) that each later problem reads, a name being replaced only
+when it is given again (GH src/Param/AllParameters.cpp:106-151); without these lines an
+extra parameter of one search would apply to every later search of the process.
+"""
+const NOMAD_EXTRA_RESETS = ("MAX_BLOCK_EVAL INF", "MEGA_SEARCH_POLL no", "TRIAL_POINT_MAX_ADD_UP 0")
+
+"""
     NomadSettings
 
 The settings of one NOMAD search, all config values: `max_evaluations`, the evaluation
@@ -15,12 +50,14 @@ and `min_mesh_size`, one entry per variable in its scaled unit (INITIAL_FRAME_SI
 MIN_MESH_SIZE; the minimum is set on the mesh, since NOMAD maps a stop on the mesh size to
 its status 1 and a stop on the frame size to none, GH MainStep.cpp getRunFlag); `direction_type`, the poll directions (DIRECTION_TYPE); `seed` (SEED,
 non-negative); `block_size`, the candidates per block (BB_MAX_BLOCK_SIZE; never derived
-from the worker count, since NOMAD applies opportunism per block).
+from the worker count, since NOMAD applies opportunism per block); `extra`, further NOMAD
+parameters as name and NOMAD's value text, sorted by name (W36).
 
-    NomadSettings(; max_evaluations::Integer, initial_frame_size::AbstractVector{<:Real}, min_mesh_size::AbstractVector{<:Real}, direction_type::AbstractString, seed::Integer, block_size::Integer) -> NomadSettings
+    NomadSettings(; max_evaluations::Integer, initial_frame_size::AbstractVector{<:Real}, min_mesh_size::AbstractVector{<:Real}, direction_type::AbstractString, seed::Integer, block_size::Integer, extra::Union{AbstractDict{<:AbstractString}, AbstractVector{<:Pair{<:AbstractString}}} = Pair{String, String}[]) -> NomadSettings
 
 `ArgumentError` naming the value for a budget or block size below 1, a negative seed,
-frame sizes that are not positive and finite, or of different lengths.
+frame sizes that are not positive and finite, or of different lengths. `extra` is checked
+by `nomad_extra_parameters`.
 """
 struct NomadSettings
     max_evaluations::Int
@@ -29,11 +66,13 @@ struct NomadSettings
     direction_type::String
     seed::Int
     block_size::Int
+    extra::Vector{Pair{String, String}}
 end
 
 function NomadSettings(;
         max_evaluations::Integer, initial_frame_size::AbstractVector{<:Real}, min_mesh_size::AbstractVector{<:Real},
         direction_type::AbstractString, seed::Integer, block_size::Integer,
+        extra::Union{AbstractDict{<:AbstractString}, AbstractVector{<:Pair{<:AbstractString}}} = Pair{String, String}[],
     )
     max_evaluations >= 1 || throw(ArgumentError("max_evaluations must be at least 1, got $max_evaluations"))
     block_size >= 1 || throw(ArgumentError("block_size must be at least 1, got $block_size"))
@@ -46,8 +85,74 @@ function NomadSettings(;
     )
     return NomadSettings(
         max_evaluations, Float64.(initial_frame_size), Float64.(min_mesh_size), String(direction_type), seed, block_size,
+        nomad_extra_parameters(extra, direction_type, block_size),
     )
 end
+
+"""
+    nomad_extra_parameters(extra::Union{AbstractDict{<:AbstractString}, AbstractVector{<:Pair{<:AbstractString}}}, direction_type::AbstractString, block_size::Integer) -> Vector{Pair{String, String}}
+
+The extra NOMAD parameters `extra` (name => value) as name and NOMAD's value text, sorted
+by name: MEGA_SEARCH_POLL a `Bool` (`yes` or `no`); MAX_BLOCK_EVAL an `Integer`, not a
+`Bool`, at least 1; TRIAL_POINT_MAX_ADD_UP an `Integer`, not a `Bool`, from 1 to
+`block_size`, and only with `direction_type` "ORTHO 2N" (with other poll directions NOMAD
+fails only at solve, with status -7, after which later solves in the process fail).
+`ArgumentError` naming the parameter, in this order: a name the wrapper sets
+(`NOMAD_WRAPPER_PARAMETERS`, compared without case, as NOMAD reads names); a name not in
+`NOMAD_EXTRA_PARAMETERS`; a repeated name; a value of the wrong kind or range; the -7
+combination. Closed-loop plan Sec. 3, W36.
+"""
+function nomad_extra_parameters(
+        extra::Union{AbstractDict{<:AbstractString}, AbstractVector{<:Pair{<:AbstractString}}}, direction_type::AbstractString,
+        block_size::Integer,
+    )
+    entries = [String(name) => value for (name, value) in pairs_of(extra)]
+    for (name, _) in entries
+        uppercase(name) in NOMAD_WRAPPER_PARAMETERS && throw(
+            ArgumentError("the extra NOMAD parameter $name is set by the wrapper itself and cannot be given in extra"),
+        )
+    end
+    for (name, _) in entries
+        name in NOMAD_EXTRA_PARAMETERS || throw(
+            ArgumentError("unknown extra NOMAD parameter $name; the allowed names are $(join(NOMAD_EXTRA_PARAMETERS, ", "))"),
+        )
+    end
+    names = first.(entries)
+    for name in names
+        count(==(name), names) > 1 && throw(ArgumentError("the extra NOMAD parameter $name is given more than once"))
+    end
+    lines = Pair{String, String}[]
+    for (name, value) in entries
+        text = if name == "MEGA_SEARCH_POLL"
+            value isa Bool || throw(ArgumentError("MEGA_SEARCH_POLL must be true or false, got $(repr(value))"))
+            value ? "yes" : "no"
+        else
+            bounded = name == "TRIAL_POINT_MAX_ADD_UP"
+            value isa Integer && !(value isa Bool) && value >= 1 && (!bounded || value <= block_size) || throw(
+                ArgumentError(
+                    "$name must be an integer from 1" * (bounded ? " to block_size = $block_size" : "") * ", got $(repr(value))",
+                ),
+            )
+            string(value)
+        end
+        push!(lines, name => text)
+    end
+    "TRIAL_POINT_MAX_ADD_UP" in names && direction_type != "ORTHO 2N" && throw(
+        ArgumentError(
+            "TRIAL_POINT_MAX_ADD_UP needs direction_type = \"ORTHO 2N\", got $(repr(direction_type)) " *
+                "(NOMAD 4.5.1 fails such a solve with status -7)",
+        ),
+    )
+    return sort!(lines; by = first)
+end
+
+"""
+    pairs_of(extra::Union{AbstractDict, AbstractVector{<:Pair}}) -> Any
+
+The name-value pairs of a table or of a vector of pairs, in the vector's order.
+"""
+pairs_of(extra::AbstractDict) = collect(extra)
+pairs_of(extra::AbstractVector{<:Pair}) = extra
 
 """
     NomadEvaluation
@@ -245,7 +350,7 @@ function check_nomad_settings(settings::NomadSettings)
     )
     problem == C_NULL && error("NOMAD could not create the problem")
     try
-        for line in nomad_parameter_lines(settings)
+        for line in (NOMAD_EXTRA_RESETS..., nomad_parameter_lines(settings)...)
             add_nomad_parameter!(problem, line)
         end
         add_nomad_directions!(problem, settings.direction_type)
@@ -260,13 +365,13 @@ end
 
 The parameter lines `nomad_search` passes: outputs `OBJ PB`, display off, one NOMAD thread,
 and the budget, block size and seed of `settings` (the poll directions go through
-`add_nomad_directions!`).
+`add_nomad_directions!`), then one line per entry of `settings.extra`, in name order (W36).
 """
 function nomad_parameter_lines(settings::NomadSettings)
     return [
         "BB_OUTPUT_TYPE OBJ PB", "DISPLAY_DEGREE 0", "NB_THREADS_PARALLEL_EVAL 1",
         "MAX_BB_EVAL $(settings.max_evaluations)", "BB_MAX_BLOCK_SIZE $(settings.block_size)",
-        "SEED $(settings.seed)",
+        "SEED $(settings.seed)", ("$name $value" for (name, value) in settings.extra)...,
     ]
 end
 
@@ -361,7 +466,7 @@ function nomad_search(
     result = ccall((:createNomadResult, NOMAD_jll.libnomadCInterface), Ptr{Cvoid}, ())
     status, chosen, feasible = 0, Float64[], false
     try
-        for line in nomad_parameter_lines(settings)
+        for line in (NOMAD_EXTRA_RESETS..., nomad_parameter_lines(settings)...)
             add_nomad_parameter!(problem, line)
         end
         add_nomad_directions!(problem, settings.direction_type)

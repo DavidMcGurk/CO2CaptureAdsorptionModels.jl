@@ -190,7 +190,7 @@ end
     with_extra = (extra::AbstractDict) -> (parsed::AbstractDict) -> parsed["controller"]["search"]["extra"] = Dict{String, Any}(extra)
     cases = (
         # Not as the prefix of MEGA_SEARCH_POLL, which a list of the allowed names would contain.
-        ("an unknown key in [controller.search.extra]", with_extra(Dict("MEGA_SEARCH_POL" => true)), r"MEGA_SEARCH_POL(?!L)"),
+        ("an unknown key in [controller.search.extra]", with_extra(Dict("MEGA_SEARCH_POL" => 1)), r"MEGA_SEARCH_POL(?!L)"),
         ("a name the wrapper sets in [controller.search.extra]", with_extra(Dict("SEED" => 3)), "SEED"),
         ("MAX_BLOCK_EVAL = 0", with_extra(Dict("MAX_BLOCK_EVAL" => 0)), "MAX_BLOCK_EVAL"),
         # The smoke config's poll directions are ORTHO N+1 QUAD: the -7 combination.
@@ -367,10 +367,16 @@ cl_number(row::AbstractDict, name::AbstractString) = parse(Float64, row[name])
     walls = cl_rows(joinpath(first, "timing.csv"))
     key = (row::AbstractDict) -> (row["cycle"], row["point"])
 
-    @testset "CL47 (a): decision_timing.csv has one row per decision; input_s, estimate_s and search_s finite and > 0 [Sec. 3, W35]" begin
+    @testset "CL47 (a): decision_timing.csv has one row per decision; input_s finite and >= 0, estimate_s and search_s finite and > 0 [Sec. 3, W35; answer of 2026-12-26]" begin
         @test !isempty(decisions)
         @test map(key, rows) == map(key, decisions)
-        for row in rows, name in ("input_s", "estimate_s", "search_s")
+        # NoCorrection's estimator_input can take less than one tick of time_ns (41.67 ns on
+        # the Mac), so input_s may be exactly 0; CL47 (i) shows the timer brackets it.
+        for row in rows
+            x = cl_number(row, "input_s")
+            @test (key(row), "input_s", isfinite(x) && x >= 0) == (key(row), "input_s", true)
+        end
+        for row in rows, name in ("estimate_s", "search_s")
             x = cl_number(row, name)
             @test (key(row), name, isfinite(x) && x > 0) == (key(row), name, true)
         end

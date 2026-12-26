@@ -367,7 +367,7 @@ end
         @test Set(CO2CaptureAdsorptionModels.NOMAD_EXTRA_PARAMETERS) == Set(("MEGA_SEARCH_POLL", "MAX_BLOCK_EVAL", "TRIAL_POINT_MAX_ADD_UP"))
         @testset "an unknown name: MEGA_SEARCH_POL" begin
             # Not as the prefix of MEGA_SEARCH_POLL, which a list of the allowed names would contain.
-            @test occursin(r"MEGA_SEARCH_POL(?!L)", nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => true])))
+            @test occursin(r"MEGA_SEARCH_POL(?!L)", nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => 1])))
         end
         # The same value as the wrapper-name cases below, so a value quoted in a refusal cannot make the two differ.
         unknown = nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => 1]))
@@ -378,6 +378,10 @@ end
                 # Refused as a wrapper name, not as an unknown one: the two refusals differ beyond the name.
                 @test replace(message, name => "NAME") != replace(unknown, "MEGA_SEARCH_POL" => "NAME")
             end
+        end
+        @testset "the wrapper-name refusal comes before the unknown-name one, whatever the entries' order [W36's order; review of 2026-12-26]" begin
+            @test nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => 1, "SEED" => 1])) ==
+                nomad_refusal(() -> NomadSettings(; base..., extra = ["SEED" => 1]))
         end
         @testset "a wrapper name in lower case: seed" begin
             @test occursin("seed", nomad_refusal(() -> NomadSettings(; base..., extra = ["seed" => 3])))

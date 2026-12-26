@@ -1,0 +1,27 @@
+# Smoke configuration of experiments/decision_timing_report.jl (W39 of the closed-loop plan,
+# docs/plans/mpc-closed-loop-harness.md, Sec. 2.1 "W21c"; test CL53): the report on the smoke
+# batch of experiments/configs/closed_loop/w21c_smoke/ (two members, 1 and 2 workers, block 2,
+# t_solve 4 s, 1 warm-up and 1 timed cycle). CL53 replaces `batch` with the ID of the batch it
+# launches into a temporary results root. Target 4 s (the smoke members' t_solve) and a
+# fallback of 8 s, both on the smoke numerics' 1 s grid; the one timed cycle is fitted and
+# none is held out. No gp_timing run: "GP not counted". Smoke inputs, not a result.
+seed = 1
+mode = "main"
+batch = "batch_closed_loop_w21c_smoke_placeholder"
+january_search = "current_b2"
+
+[criterion]
+target_s = 4.0           # s
+margin_s = 0.5           # s
+fallback_target_s = 8.0  # s
+fallback_margin_s = 0.5  # s
+load_excess = 2.0        # 1-minute load above the worker count that flags a cycle
+
+[fit]
+form = "rounds"
+fitted_cycles = [1]
+held_out_cycles = []
+
+[execution]
+julia_threads = 1
+blas_threads = 1

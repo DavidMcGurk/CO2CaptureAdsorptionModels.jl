@@ -1,0 +1,132 @@
+# Design file of W21c's timing batch (docs/plans/mpc-closed-loop-harness.md, Sec. 2.1 "W21c";
+# W38, Sec. 3 "W21c interfaces"; questions 12 (a), 14 (a) and 15 (d), answered 2026-12-25).
+# tools/closed_loop_configs.jl turns it into the member configs of the fifteen
+# configurations (three searches at 1, 2, 4, 8 and 10 workers), the per-candidate profile
+# (a predict_timing config), the run list and the launcher batch config in
+# experiments/configs/closed_loop/w21c/, and the confirmation batch of the 10 s fallback in
+# experiments/configs/closed_loop/w21c_fallback/:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c.toml experiments/configs/closed_loop
+#
+# Each member is the base (phase B's r3: the severe plant, its feed draw and seed) with
+# NoCorrection, re-planning, the design's [run], fine = coarse = t_solve = target_s and the
+# design's [controller] with one search and one worker count; [execution] julia_threads =
+# workers and blas_threads = 1. Times in s, pressures in Pa, fractions dimensionless.
+kind = "w21c"
+set = "w21c"
+base = "experiments/configs/closed_loop/phase_b/closed_loop_phase_b_r3.toml"
+estimator = "no_correction"
+provisional = [
+    "run.warmup_cycles", "run.cycles", "controller.omega", "controller.t_ads_scale", "controller.P_I_scale",
+    "controller.numerics", "searches", "batch.member_timeout", "profile.repeats", "profile.cases",
+]
+# Sec. 2.1, Configurations and processes.
+workers = [1, 2, 4, 8, 10]
+# PR C's design: the UKF members come with the follow-up commit (Sec. 6, row 11a).
+ukf_members = false
+
+# Sec. 2.1, Population: 2 warm-up cycles and 6 timed.
+[run]
+cycles = 8
+warmup_cycles = 2
+states_cycles_per_file = 8
+
+# The target set by the user on 2026-12-24; t_solve_launch is the launch design's
+# [timing] t_solve. Under question 2 (a') fine = coarse = t_solve; start, window and
+# min_gap are the base's.
+[timing]
+target_s = 5.0
+design = "tools/mpc_training_design_launch.toml"
+
+# Phase B's controller (Sec. 2.3; PROVISIONAL values unchanged) with the January numerics,
+# phase B's N = 30 controller. workers and search are set per member.
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 20.0
+P_I_scale = 20000.0
+
+[controller.numerics]
+ncells = 30
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# Question 12 (a): the current search at phase B's budget 20, at block sizes 4 and 8.
+[[searches]]
+name = "current_b4"
+block_size = 4
+max_evaluations = 20
+direction_type = "ORTHO N+1 QUAD"
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+
+[[searches]]
+name = "current_b8"
+block_size = 8
+max_evaluations = 20
+direction_type = "ORTHO N+1 QUAD"
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+
+# Question 14 (a): the block-filling variant; initial frame and minimum mesh the current
+# search's.
+[[searches]]
+name = "variant_b10"
+block_size = 10
+max_evaluations = 40
+direction_type = "ORTHO 2N"
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+
+[searches.extra]
+MEGA_SEARCH_POLL = true
+TRIAL_POINT_MAX_ADD_UP = 10
+MAX_BLOCK_EVAL = 6
+
+# Sec. 2.1, UKF members: the current search at block 4, 1 warm-up and 1 timed cycle;
+# generated only when ukf_members is true.
+[ukf]
+workers = [1, 2, 4, 8, 10]
+cycles = 2
+warmup_cycles = 1
+
+# Sec. 2.1, Per-candidate profile: experiments/predict_timing.jl on the base's plant at the
+# controller numerics, from the initial bed to tau = the base's [timing] start (the first
+# decision point), one cycle under a constant feed (the controller's hold forecast).
+# PROVISIONAL repeats: W21b's 2 discarded and 10 timed.
+[profile]
+
+[profile.repeats]
+discarded = 2
+timed = 10
+
+[[profile.cases]]
+name = "one_cycle_constant"
+cycles = 1
+feed = "constant"
+
+# Sec. 2.1, Run: concurrency 1, member_timeout 2 h (PROVISIONAL). Order: the profile; the
+# variant (1, 10, 8, 4, 2); the current search at block 4 at 1 and 10 workers; the UKF
+# members, if in the set; block 4 at 8, 4 and 2; block 8 (1, 10, 8, 4, 2).
+[batch]
+concurrency = 1
+member_timeout = 7200.0
+prepare = true
+order = [
+    "w21c_profile",
+    "w21c_variant_b10_w1", "w21c_variant_b10_w10", "w21c_variant_b10_w8", "w21c_variant_b10_w4", "w21c_variant_b10_w2",
+    "w21c_current_b4_w1", "w21c_current_b4_w10",
+    "w21c_current_b4_w8", "w21c_current_b4_w4", "w21c_current_b4_w2",
+    "w21c_current_b8_w1", "w21c_current_b8_w10", "w21c_current_b8_w8", "w21c_current_b8_w4", "w21c_current_b8_w2",
+]
+
+# Question 15 (d): the confirmation batch of the 10 s fallback target, the January search
+# (the current search at block 4) at every worker count, each batch with the 1-worker run
+# as its CL12 reference.
+[fallback]
+target_s = 10.0
+search = "current_b4"
+workers = [1, 2, 4, 8, 10]

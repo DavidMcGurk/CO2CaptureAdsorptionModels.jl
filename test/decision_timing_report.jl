@@ -578,6 +578,20 @@ function dtr_member_directory(root::AbstractString, batch::AbstractString, label
 end
 
 """
+    dtr_edit_batch(edit::Function, root::AbstractString, batch::AbstractString) -> String
+
+Rewrite the batch's batch.toml with `edit(record)` applied to its parsed record (as the
+launcher would have written it, for example with `failed` and `problems`); returns `batch`.
+"""
+function dtr_edit_batch(edit::Function, root::AbstractString, batch::AbstractString)
+    path = joinpath(root, batch, "batch.toml")
+    record = TOML.parsefile(path)
+    edit(record)
+    open(io -> TOML.print(io, record; sorted = true), path, "w")
+    return batch
+end
+
+"""
     dtr_has_labels(result::AbstractDict, present::AbstractVector{<:AbstractString}, absent::AbstractVector{<:AbstractString}) -> Bool
 
 Whether t_solve.toml's labels hold every one of `present` and none of `absent`.
@@ -1104,15 +1118,18 @@ function dtr_confirmation_members(;
 end
 
 """
-    dtr_main_report(root::AbstractString, batch::AbstractString) -> String
+    dtr_main_report(root::AbstractString, batch::AbstractString; id::AbstractString = "decision_timing_report_20261230T080000.000Z_0000000", changes::AbstractDict = Dict{String, Any}(), drop::AbstractVector{<:AbstractString} = String[]) -> String
 
-A hand main report in `root` (its t_solve.toml): the 5 s `batch`'s fallback result, chosen
-current_b4 at 2 workers, fallback target 10 s and margin 0.5 s, unconfirmed, with the cost
-model c_0 = 2, c_r = 0.25, c_N = 0.0625 at 2 workers (no t_GP), admissible: at its largest
-round count (20) and span 40 s it gives 2 + 5 + 2.5 = 9.5 s <= 10 s. Returns its run ID.
+A hand main report `id` in `root` (its t_solve.toml): the 5 s `batch`'s fallback result,
+chosen current_b4 at 2 workers, fallback target 10 s and margin 0.5 s, unconfirmed, with
+the cost model c_0 = 2, c_r = 0.25, c_N = 0.0625 at 2 workers (no t_GP), admissible: at its
+largest round count (20) and span 40 s it gives 2 + 5 + 2.5 = 9.5 s <= 10 s; the entries of
+`changes` replace or add to these, and those named in `drop` are left out. Returns its run ID.
 """
-function dtr_main_report(root::AbstractString, batch::AbstractString)
-    id = "decision_timing_report_20261230T080000.000Z_0000000"
+function dtr_main_report(
+        root::AbstractString, batch::AbstractString; id::AbstractString = "decision_timing_report_20261230T080000.000Z_0000000",
+        changes::AbstractDict = Dict{String, Any}(), drop::AbstractVector{<:AbstractString} = String[],
+    )
     directory = mkpath(joinpath(root, id))
     result = Dict{String, Any}(
         "kind" => "w21c", "mode" => "main", "batch" => batch, "target_s" => 5.0, "margin_s" => 0.5, "fallback_target_s" => 10.0,
@@ -1126,6 +1143,8 @@ function dtr_main_report(root::AbstractString, batch::AbstractString)
             "held_out_under_predictions" => 0, "largest_under_prediction_s" => 0.0, "label" => "",
         ),
     )
+    merge!(result, changes)
+    foreach(key -> delete!(result, key), drop)
     open(io -> TOML.print(io, result), joinpath(directory, "t_solve.toml"), "w")
     provenance = Dict{String, Any}(
         "start_time" => "2026-12-30T08:00:00.000Z", "end_time" => "2026-12-30T08:01:00.000Z", "seed" => 1, "commit" => "0"^40,
@@ -1209,5 +1228,264 @@ end
             # The same snapshot on phase B's 1 s grid is accepted, at 10 s.
             @test dtr_january_configs(snapshot).message == ""
         end
+    end
+end
+
+@testset "CL52 (o): CL12's reference is the 1-worker run: a search without a finished 1-worker member fails CL12, and a confirmation batch without one is refused [closed-loop plan Sec. 2.1, Decision independence; Confirmation batch; review of 2026-12-26]" begin
+    @testset "main mode, the 1-worker member not run: \"CL12 failed\", no t_solve_s, no cost model" begin
+        root = mktempdir()
+        members = [m.workers == 1 ? merge(m, (; exitcode = 1)) : m for m in dtr_main_members(; variant = false)]
+        not_run = only(m for m in members if m.workers == 1)
+        # The launcher records the not-run member's exit as a problem; that one is allowed.
+        batch = dtr_edit_batch(root, w21c_batch(root, members)) do record
+            record["failed"] = true
+            record["problems"] = ["member $(not_run.label): exit code 1, signal 0"]
+        end
+        result = dtr_result(dtr_report(root, batch; gp = dtr_gp_run(root)))
+        @test result["cl12"] === false
+        @test "CL12 failed" in result["labels"]
+        @test any(d -> occursin("current_b4", d) && occursin("1-worker", d), result["cl12_differences"])
+        @test result["not_run"] == [not_run.stem]
+        @test !haskey(result, "t_solve_s")
+        @test !haskey(result, "delay_model")
+        @test !haskey(result, "chosen")
+    end
+    @testset "confirmation mode, $name: refused, naming the 1-worker reference" for (name, members) in (
+            ("only the chosen 2-worker member", dtr_confirmation_members(; workers = (2,))),
+            ("the 1-worker member not run", [m.workers == 1 ? merge(m, (; exitcode = 1)) : m for m in dtr_confirmation_members()]),
+        )
+        fallback = dtr_case("fallback")
+        main_report = get!(() -> dtr_main_report(fallback.root, fallback.batch), DTR_CACHE, "n_main")
+        batch = w21c_batch(fallback.root, members)
+        message = dtr_refusal(() -> dtr_report(fallback.root, batch; mode = "confirmation", main_report))
+        @test occursin("1-worker", message)
+    end
+end
+
+@testset "CL52 (p): confirmation against a main report without a cost model (negative coefficient) decides 10 s from measured times; the GP term is the main report's [closed-loop plan Sec. 2.1, Confirmation batch; review of 2026-12-26]" begin
+    fallback = dtr_case("fallback")
+    root = fallback.root
+    no_model = get!(DTR_CACHE, "p_no_model") do
+        dtr_main_report(
+            root, fallback.batch; id = "decision_timing_report_20261230T090000.000Z_0000000", drop = ["delay_model"],
+            changes = Dict{String, Any}("delay_model_admissible" => false, "delay_model_status" => "negative coefficient"),
+        )
+    end
+    confirm = (members::AbstractVector{<:NamedTuple}; main_report::AbstractString = no_model, gp::Union{Nothing, AbstractString} = nothing) ->
+    dtr_report(root, w21c_batch(root, members); mode = "confirmation", main_report, gp)
+    @testset "maxima of exactly 9.5 s: confirmed at 10 s, no model, not admissible" begin
+        result = dtr_result(confirm(dtr_confirmation_members()))
+        @test result["confirmed"] === true
+        @test result["t_solve_s"] == 10.0
+        @test result["target"] == "fallback 10 s"
+        @test !haskey(result, "delay_model")
+        @test result["delay_model_admissible"] === false
+        @test result["delay_model_status"] == "negative coefficient"
+    end
+    @testset "a maximum of 9.500001 s: not confirmed, no t_solve_s" begin
+        result = dtr_result(confirm(dtr_confirmation_members(; changes = Dict((3, 1) => (; search = 8.0 + 1.0e-6)))))
+        @test result["confirmed"] === false
+        @test !haskey(result, "t_solve_s")
+    end
+    @testset "the main report records its gp_timing run, or none" begin
+        @test dtr_result(dtr_case("main").report)["gp_timing_run"] == "gp_timing_20261229T000000.000Z_0000000"
+        @test !haskey(dtr_result(dtr_case("main_no_gp").report), "gp_timing_run")
+    end
+    @testset "a [gp] timing_run other than the main report's: refused, naming it" begin
+        gp = dtr_gp_run(root)
+        with_gp = get!(DTR_CACHE, "p_with_gp") do
+            dtr_main_report(
+                root, fallback.batch; id = "decision_timing_report_20261230T100000.000Z_0000000",
+                changes = Dict{String, Any}("gp_timing_run" => gp),
+            )
+        end
+        # The main report counted no GP; the confirmation config counts one.
+        @test occursin(gp, dtr_refusal(() -> confirm(dtr_confirmation_members(); main_report = get!(() -> dtr_main_report(root, fallback.batch), DTR_CACHE, "n_main"), gp)))
+        # The main report counted one; the confirmation config counts none.
+        @test occursin(gp, dtr_refusal(() -> confirm(dtr_confirmation_members(); main_report = with_gp)))
+        # The same run in both: accepted.
+        @test dtr_refusal(() -> confirm(dtr_confirmation_members(); main_report = with_gp, gp)) == ""
+    end
+end
+
+@testset "CL52 (q): batch.toml problems of a finished member, a problem of no member, and a repeated label are refused [closed-loop plan W39; experiments/launch.jl batch_problems; review of 2026-12-26]" begin
+    root = mktempdir()
+    members = dtr_main_members(; variant = false)
+    for (name, edit, expected) in (
+            (
+                "a finished member recorded dirty", (record::AbstractDict) -> begin
+                    record["failed"] = true
+                    record["problems"] = ["member $(members[2].label): dirty = true, not false"]
+                end, ["dirty = true", members[2].label],
+            ),
+            (
+                "a problem that names no member", (record::AbstractDict) -> begin
+                    record["failed"] = true
+                    record["problems"] = ["prepare left the tree dirty"]
+                end, ["prepare left the tree dirty"],
+            ),
+            ("a repeated label", (record::AbstractDict) -> push!(record["members"], deepcopy(record["members"][3])), [members[3].label, "more than once"]),
+        )
+        @testset "$name" begin
+            batch = dtr_edit_batch(edit, root, w21c_batch(root, members))
+            message = dtr_refusal(() -> dtr_report(root, batch))
+            @test all(text -> occursin(text, message), expected)
+        end
+    end
+end
+
+@testset "CL52 (r): a W21c snapshot is refused by phase B's reader and written only to the January file; a January design whose search's block size is not the report's chosen one is refused [closed-loop plan Sec. 2.1, Result and t_solve; W39; review of 2026-12-26]" begin
+    entries = Dict{String, Any}(
+        "kind" => "w21c", "mode" => "main", "batch" => "batch_closed_loop_w21c_001", "target_s" => 5.0, "margin_s" => 0.5,
+        "fallback_target_s" => 10.0, "fallback_margin_s" => 0.5, "t_solve_launch_s" => DTR_T_SOLVE_LAUNCH, "t_solve_measured_s" => 5.0,
+        "cl12" => true, "fallback_evaluated" => false, "labels" => ["GP not counted", "UKF not counted", "provisional"],
+        "delay_model_admissible" => false, "delay_model_status" => "refused", "configurations" => Dict{String, Any}[],
+        "t_solve_s" => 5.0, "target" => "target 5 s",
+    )
+    @testset "pilot_t_solve (phase B) refuses a W21c snapshot" begin
+        design = TOML.parsefile(DTR_DESIGN_B)
+        fake = mktempdir()
+        mkpath(dirname(joinpath(fake, design["timing"]["design"])))
+        cp(joinpath(DTR_ROOT, design["timing"]["design"]), joinpath(fake, design["timing"]["design"]))
+        mkpath(joinpath(fake, "tools"))
+        w21c_snapshot(joinpath(fake, "tools", "snapshot.toml"), entries)
+        timing = Dict{String, Any}("t_solve_from" => "snapshot", "design" => design["timing"]["design"], "snapshot" => "tools/snapshot.toml")
+        message = dtr_refusal(() -> Base.invokelatest(sandbox_global(shared_sandbox(DTR_CONFIGS_TOOL), :pilot_t_solve), timing, fake))
+        @test occursin("w21c", message)
+    end
+    @testset "the snapshot tool writes a W21c report only to closed_loop_t_solve_january.toml, and a W21b run never there" begin
+        tool = shared_sandbox(DTR_SNAPSHOT_TOOL)
+        clean = (directory::AbstractString) -> begin
+            copy = joinpath(mktempdir(), basename(directory))
+            cp(directory, copy)
+            path = joinpath(copy, "provenance.toml")
+            provenance = TOML.parsefile(path)
+            provenance["dirty"], provenance["on_origin_main"] = false, true
+            chmod(path, 0o644)
+            open(io -> TOML.print(io, provenance), path, "w")
+            copy
+        end
+        report = clean(dtr_case("main").report)
+        output = joinpath(mktempdir(), "closed_loop_t_solve.toml")
+        @test occursin("closed_loop_t_solve_january.toml", dtr_refusal(() -> call_sandbox(tool, :main, report, output)))
+        @test !isfile(output)
+        w21b = mkpath(joinpath(mktempdir(), "decision_timing_20261220T000000.000Z_0000000"))
+        timing = Dict{String, Any}("maximum_decision_s" => 1.5, "t_solve_launch_s" => 2.0, "t_solve_s" => 2.0, "repeats" => 10, "discarded" => 2)
+        open(io -> TOML.print(io, timing), joinpath(w21b, "t_solve.toml"), "w")
+        provenance = Dict{String, Any}("end_time" => "2026-12-20T01:00:00.000Z", "dirty" => false, "on_origin_main" => true)
+        open(io -> TOML.print(io, provenance), joinpath(w21b, "provenance.toml"), "w")
+        january = joinpath(mktempdir(), "closed_loop_t_solve_january.toml")
+        @test occursin("closed_loop_t_solve_january.toml", dtr_refusal(() -> call_sandbox(tool, :main, w21b, january)))
+        @test !isfile(january)
+    end
+    @testset "a January design at block 4 against a snapshot chosen at block $block_size" for (block_size, accepted) in ((10, false), (4, true))
+        chosen = Dict{String, Any}("search" => block_size == 4 ? "current_b4" : "variant_b10", "block_size" => block_size, "workers" => 2)
+        snapshot = w21c_snapshot(joinpath(mktempdir(), "decision_timing_report_r_b$block_size.toml"), merge(entries, Dict{String, Any}("chosen" => chosen)))
+        generated = dtr_january_configs(snapshot)
+        if accepted
+            @test generated.message == ""
+        else
+            @test occursin("block_size", generated.message)
+            # Both block sizes as whole numbers, not digits of another value.
+            @test occursin(r"(?<![0-9.])10(?![0-9.])", generated.message) && occursin(r"(?<![0-9.])4(?![0-9.])", generated.message)
+            @test !isdir(generated.output) || isempty(readdir(generated.output))
+        end
+    end
+end
+
+@testset "CL52 (s): a member of the batch not run labels the result \"incomplete batch\" and \"provisional\", naming the member; a complete batch gets neither from this rule [closed-loop plan Sec. 3, t_solve.toml labels; answer of 2026-12-26]" begin
+    # A not-run member as the launcher records it: exit code 1, no end_time, its exit a problem.
+    not_run_batch = (root::AbstractString, members::AbstractVector{<:NamedTuple}, stems::AbstractVector{<:AbstractString}) -> begin
+        marked = [m.stem in stems ? merge(m, (; exitcode = 1, finished = false)) : m for m in members]
+        dtr_edit_batch(root, w21c_batch(root, marked)) do record
+            record["failed"] = true
+            record["problems"] = ["member $(m.label): exit code 1, signal 0" for m in marked if m.stem in stems]
+        end
+    end
+    @testset "main mode, $name not run" for (name, stem, chosen_workers) in (
+            ("the chosen search's 2-worker member", "w21c_current_b4_w2", 10),
+            ("the other search's 10-worker member", "w21c_variant_b10_w10", 2),
+        )
+        root = mktempdir()
+        batch = not_run_batch(root, dtr_main_members(), [stem])
+        result = dtr_result(dtr_report(root, batch; gp = dtr_gp_run(root)))
+        @test dtr_has_labels(result, ["incomplete batch", "provisional"], String[])
+        @test result["not_run"] == [stem]
+        # The fewest-workers choice among the members that ran, which the label marks as unsafe.
+        @test result["chosen"]["workers"] == chosen_workers
+    end
+    @testset "main mode, the complete batch: no \"incomplete batch\" and no not_run" begin
+        result = dtr_result(dtr_case("main").report)
+        @test dtr_has_labels(result, String[], ["incomplete batch"])
+        @test !haskey(result, "not_run")
+    end
+    @testset "confirmation mode, the profile member not run" begin
+        fallback = dtr_case("fallback")
+        main_report = get!(() -> dtr_main_report(fallback.root, fallback.batch), DTR_CACHE, "n_main")
+        profile = (; label = "w21c_profile-r1", stem = "w21c_profile", config = Dict{String, Any}("seed" => 1), tables = Dict{String, Any}())
+        batch = not_run_batch(fallback.root, [dtr_confirmation_members(); profile], ["w21c_profile"])
+        result = dtr_result(dtr_report(fallback.root, batch; mode = "confirmation", main_report))
+        @test result["confirmed"] === true
+        @test dtr_has_labels(result, ["incomplete batch", "provisional"], String[])
+        @test result["not_run"] == ["w21c_profile"]
+    end
+    @testset "confirmation mode, the complete batch: no \"incomplete batch\"" begin
+        fallback = dtr_case("fallback")
+        main_report = get!(() -> dtr_main_report(fallback.root, fallback.batch), DTR_CACHE, "n_main")
+        result = dtr_result(dtr_report(fallback.root, w21c_batch(fallback.root, dtr_confirmation_members()); mode = "confirmation", main_report))
+        @test dtr_has_labels(result, String[], ["incomplete batch"])
+        @test !haskey(result, "main_not_run")
+    end
+    @testset "main mode, the 2-worker member died before its run directory: counted as not run" begin
+        # The launcher's member_directory! writes run_directory only for exactly one run
+        # directory; it records the exit and the missing directory as problems.
+        root = mktempdir()
+        stem = "w21c_current_b4_w2"
+        marked = [m.stem == stem ? merge(m, (; exitcode = 1, finished = false)) : m for m in dtr_main_members()]
+        batch = dtr_edit_batch(root, w21c_batch(root, marked)) do record
+            record["failed"] = true
+            entry = only(e for e in record["members"] if startswith(e["label"], stem * "-"))
+            rm(entry["run_directory"]; recursive = true)
+            delete!(entry, "run_directory")
+            record["problems"] = [
+                "member $(entry["label"]): exit code 1, signal 0",
+                "member $(entry["label"]): 0 run directories record its label and the batch, not 1: ",
+            ]
+        end
+        result = dtr_result(dtr_report(root, batch; gp = dtr_gp_run(root)))
+        @test dtr_has_labels(result, ["incomplete batch", "provisional"], String[])
+        @test result["not_run"] == [stem]
+        @test result["chosen"]["workers"] == 10
+    end
+    @testset "confirmation mode, the main report's batch incomplete, the confirmation batch complete: the main report's incompleteness carried" begin
+        # A main report whose 5 s batch lacked current_b4 at 2 workers, so it chose 10 workers.
+        fallback = dtr_case("fallback")
+        root = fallback.root
+        main_report = get!(DTR_CACHE, "s_main_incomplete") do
+            dtr_main_report(
+                root, fallback.batch; id = "decision_timing_report_20261230T080000.000Z_0000001",
+                changes = Dict{String, Any}(
+                    "labels" => ["GP not counted", "UKF not counted", "incomplete batch", "fallback, unconfirmed", "provisional"],
+                    "not_run" => ["w21c_current_b4_w2"],
+                    "chosen" => Dict{String, Any}("search" => "current_b4", "block_size" => 4, "workers" => 10),
+                    "delay_model" => Dict{String, Any}(
+                        "form" => "rounds", "c_0" => 2.0, "c_r" => 0.25, "c_c" => 0.0, "c_N" => 0.0625, "c_0_raise_s" => 0.0,
+                        "workers" => 10, "held_out_under_predictions" => 0, "largest_under_prediction_s" => 0.0, "label" => "",
+                    ),
+                ),
+            )
+        end
+        batch = w21c_batch(root, dtr_confirmation_members(; workers = (1, 10)))
+        result = dtr_result(dtr_report(root, batch; mode = "confirmation", main_report))
+        @test result["confirmed"] === true
+        @test !haskey(result, "not_run")
+        @test dtr_has_labels(result, ["incomplete batch", "provisional"], String[])
+        @test result["main_not_run"] == ["w21c_current_b4_w2"]
+    end
+    @testset "the provisional rule: \"incomplete batch\" alone makes a result provisional; none of the triggers does not" begin
+        is_provisional = sandbox_global(shared_sandbox(DTR_SCRIPT), :is_provisional)
+        @test Base.invokelatest(is_provisional, ["incomplete batch"]) === true
+        @test Base.invokelatest(is_provisional, ["CL12 failed", "GP time without contention"]) === false
+        @test Base.invokelatest(is_provisional, String[]) === false
     end
 end

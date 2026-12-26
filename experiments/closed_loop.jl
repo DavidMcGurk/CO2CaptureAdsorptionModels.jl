@@ -24,9 +24,24 @@ const LOADED = time()
 """
     CLOSED_LOOP_TABLES -> Tuple
 
-The tables a closed-loop config adds to those of an mpc_training config.
+The tables a closed-loop config adds to those of an mpc_training config; `[delay_model]`
+is optional (W37).
 """
-const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung")
+const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung", "delay_model")
+
+"""
+    DELAY_KINDS, DELAY_MODEL_ENTRIES, DELAY_MODEL_OPTIONAL -> Tuple
+
+The values of `[timing] delay` (absent meaning "fixed", question 2 (a′); "modelled", the
+modelled delay (d) of W37), and the required and optional entries of `[delay_model]`:
+the form ("rounds" or "candidates"), the coefficients c_0 (s), c_r (s per round), c_c (s
+per candidate) and c_N (s per s of span), the worker count of the fit, t_solve_launch (s),
+the `source` of the coefficients (text); optionally the taken t_GP and t_U (s), absent
+when not counted. Closed-loop plan Sec. 3, W37.
+"""
+const DELAY_KINDS = ("fixed", "modelled")
+const DELAY_MODEL_ENTRIES = ("form", "c_0", "c_r", "c_c", "c_N", "workers", "t_solve_launch", "source")
+const DELAY_MODEL_OPTIONAL = ("t_GP", "t_U")
 
 """
     CLOSED_LOOP_TOP_ENTRIES -> Tuple
@@ -44,7 +59,8 @@ The entries of `[controller]`: Pu_min (1), omega (1), the scales of the search v
 `t_ads_scale` (s) and `P_I_scale` (Pa), the worker count, and the tables `numerics` (the
 controller model's, entries as an mpc_training `[numerics]`), `css` (its Newton route,
 entries as an mpc_training `[css]`) and `search` (`SEARCH_ENTRIES`: NOMAD's budget, initial
-frame and minimum mesh sizes in the scaled variables, poll directions, block size).
+frame and minimum mesh sizes in the scaled variables, poll directions, block size; and the
+one optional entry, the table `extra` of further NOMAD parameters, W36).
 """
 const CONTROLLER_ENTRIES = ("Pu_min", "omega", "t_ads_scale", "P_I_scale", "workers", "numerics", "css", "search")
 const SEARCH_ENTRIES = ("max_evaluations", "initial_frame_size", "min_mesh_size", "direction_type", "block_size")
@@ -103,16 +119,20 @@ function check_controller_positions(set::MeasurementSet, N::Integer)
 end
 
 """
-    controller_table(controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}) -> AbstractDict
+    controller_table(controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}; optional::Tuple{Vararg{AbstractString}} = ()) -> AbstractDict
 
-The table `[controller.<name>]` holding exactly `entries`; an `ArgumentError` naming the
-table and the unknown or missing entries otherwise.
+The table `[controller.<name>]` holding all of `entries` and possibly some of `optional`,
+nothing else; an `ArgumentError` naming the table and the unknown or missing entries
+otherwise.
 """
-function controller_table(controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}})
+function controller_table(
+        controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}};
+        optional::Tuple{Vararg{AbstractString}} = (),
+    )
     label = "controller.$name"
     table = get(controller, name, nothing)
     table isa AbstractDict || throw(ArgumentError("[$label] must be a table, got $(repr(table))"))
-    TRAINING.check_known_entries(table, entries; table_name = label)
+    TRAINING.check_known_entries(table, (entries..., optional...); table_name = label)
     missing_entries = [entry for entry in entries if !haskey(table, entry)]
     isempty(missing_entries) || throw(ArgumentError("[$label] lacks the entries $(join(missing_entries, ", "))"))
     return table
@@ -166,16 +186,18 @@ must be `newton` or `initial_bed`; `estimator` and `rung` (Symbols); `state_acce
 [timing] of the training tables, checked by `check_closed_loop_timing`, `:single` one point
 at tau = 0, the start of adsorption); `p_controller`, the case's parameters with the run's operating departures
 only; `controller_numerics`; `controller_css` (as mpc_training's `css`); `controller`, the
-`ControllerSettings` with a placeholder NOMAD seed (each decision's is `decision_seed`);
-`workers`. `ArgumentError` naming the table, entry and value for every violation, before any
+`ControllerSettings` with a placeholder NOMAD seed (each decision's is `decision_seed`) and
+the extra NOMAD parameters of `[controller.search.extra]`, checked by `NomadSettings`;
+`workers`; `delay_model`, the `DelayModel` of `[delay_model]` under `[timing] delay =
+"modelled"` (`delay_model_settings`), else `nothing`. `[timing] delay` is removed before
+the training reader sees `[timing]` (`plant_config`). `ArgumentError` naming the table, entry and value for every violation, before any
 run directory is made, including a temperature position outside the controller grid's
 cell centres (`check_controller_positions`).
 """
 function closed_loop_settings(config::AbstractDict)
     TRAINING.check_known_entries(config, CLOSED_LOOP_TOP_ENTRIES; table_name = "config")
-    training_config = Dict{String, Any}(name => value for (name, value) in config if !(name in CLOSED_LOOP_TABLES))
-    training_config["excitation"] = Dict{String, Any}("policy" => "nominal")
-    training = TRAINING.mpc_training_settings(training_config)
+    delay = timing_delay(config)
+    training = TRAINING.mpc_training_settings(plant_config(config))
     training.initial in (:newton, :initial_bed) ||
         throw(ArgumentError("[initial] route must be \"newton\" or \"initial_bed\" in a closed-loop run, got \"$(training.initial)\""))
 
@@ -203,13 +225,15 @@ function closed_loop_settings(config::AbstractDict)
         keep_step_pattern = TRAINING.boolean_entry(css_table, "keep_step_pattern"; table_name = "controller.css"),
         css = TRAINING.newton_css_settings(css_table),
     )
-    search = controller_table(table, "search", SEARCH_ENTRIES)
+    search = controller_table(table, "search", SEARCH_ENTRIES; optional = ("extra",))
+    extra = get(search, "extra", Dict{String, Any}())
+    extra isa AbstractDict || throw(ArgumentError("[controller.search.extra] must be a table, got $(repr(extra))"))
     nomad = NomadSettings(;
         max_evaluations = TRAINING.positive_integer(search, "max_evaluations"; table_name = "controller.search"),
         initial_frame_size = TRAINING.real_list(search, "initial_frame_size", ""; table_name = "controller.search", length = 2),
         min_mesh_size = TRAINING.real_list(search, "min_mesh_size", ""; table_name = "controller.search", length = 2),
         direction_type = String(search["direction_type"]), seed = 0,
-        block_size = TRAINING.positive_integer(search, "block_size"; table_name = "controller.search"),
+        block_size = TRAINING.positive_integer(search, "block_size"; table_name = "controller.search"), extra,
     )
     CO2CaptureAdsorptionModels.check_nomad_settings(nomad)
     departures = TRAINING.config_departures(config)
@@ -225,10 +249,95 @@ function closed_loop_settings(config::AbstractDict)
         P_I_scale = TRAINING.positive_real(table, "P_I_scale", "Pa"; table_name = "controller"), nomad,
     )
     workers = TRAINING.positive_integer(table, "workers"; table_name = "controller")
+    delay_model = delay_model_settings(config, delay, rung, timing, training, numerics, nomad)
     return (;
         training, estimator, rung, state_access, timing, p_controller, controller_numerics = numerics, controller_css,
-        controller, workers,
+        controller, workers, delay_model,
     )
+end
+
+"""
+    timing_delay(config::AbstractDict) -> Symbol
+
+`[timing] delay` of `config`: `:fixed` (absent or "fixed", question 2 (a′)) or `:modelled`
+(question 2 (d), W37); an `ArgumentError` naming the value otherwise.
+"""
+function timing_delay(config::AbstractDict)
+    timing = get(config, "timing", nothing)
+    timing isa AbstractDict || return :fixed
+    return TRAINING.choice(Dict("delay" => get(timing, "delay", "fixed")), "delay", DELAY_KINDS; table_name = "timing")
+end
+
+"""
+    plant_config(config::AbstractDict) -> Dict{String, Any}
+
+The tables of a closed-loop `config` that mpc_training_settings reads: every table but
+`CLOSED_LOOP_TABLES`, with the nominal excitation and `[timing]` without its `delay`
+entry, so that the training reader (the frozen path) sees an mpc_training `[timing]`.
+"""
+function plant_config(config::AbstractDict)
+    plant = Dict{String, Any}(name => value for (name, value) in config if !(name in CLOSED_LOOP_TABLES))
+    plant["excitation"] = Dict{String, Any}("policy" => "nominal")
+    timing = get(plant, "timing", nothing)
+    if timing isa AbstractDict && haskey(timing, "delay")
+        plant["timing"] = Dict{String, Any}(name => value for (name, value) in timing if name != "delay")
+    end
+    return plant
+end
+
+"""
+    delay_model_settings(config::AbstractDict, delay::Symbol, rung::Symbol, timing::DecisionTiming, training::NamedTuple, numerics::NamedTuple, nomad::NomadSettings) -> Union{Nothing, DelayModel}
+
+The `DelayModel` of `[delay_model]` under `delay` `:modelled`, `nothing` under `:fixed`.
+Its grid is the plant's `max_dt` (`[numerics]`) and the controller's
+(`[controller.numerics]`), its t_solve the `[timing]` one. `ArgumentError` naming the
+table, entry and value, before any run directory: a `[delay_model]` under "fixed" or none
+under "modelled"; an unknown or missing entry; a rung other than "replanning", or `fine`
+and `coarse` not both equal to t_solve; the errors of `DelayModel`; and
+`check_delay_model` at the search's largest round count (`worst_case_counts` with the
+model's workers) and the first decision's span t_press + start (s, the plant's).
+Closed-loop plan Sec. 3, W37.
+"""
+function delay_model_settings(
+        config::AbstractDict, delay::Symbol, rung::Symbol, timing::DecisionTiming, training::NamedTuple,
+        numerics::NamedTuple, nomad::NomadSettings,
+    )
+    if delay === :fixed
+        haskey(config, "delay_model") && throw(ArgumentError("[delay_model] is given, but [timing] delay is \"fixed\""))
+        return nothing
+    end
+    haskey(config, "delay_model") || throw(ArgumentError("[timing] delay = \"modelled\" needs a [delay_model] table"))
+    rung === :replanning ||
+        throw(ArgumentError("[timing] delay = \"modelled\" needs [rung] kind = \"replanning\", got \"$rung\""))
+    (; fine, coarse, t_solve) = timing
+    fine == coarse == t_solve || throw(
+        ArgumentError(
+            "[timing] delay = \"modelled\" needs fine = coarse = t_solve, got fine = $fine s, coarse = $coarse s " *
+                "and t_solve = $t_solve s",
+        ),
+    )
+    name = "delay_model"
+    table = TRAINING.config_table(config, name)
+    TRAINING.check_known_entries(table, (DELAY_MODEL_ENTRIES..., DELAY_MODEL_OPTIONAL...); table_name = name)
+    missing_entries = [entry for entry in DELAY_MODEL_ENTRIES if !haskey(table, entry)]
+    isempty(missing_entries) || throw(ArgumentError("[$name] lacks the entries $(join(missing_entries, ", "))"))
+    get(table, "source", nothing) isa AbstractString ||
+        throw(ArgumentError("[$name] source must be text, got $(repr(get(table, "source", nothing)))"))
+    optional = function (entry::AbstractString)
+        return haskey(table, entry) ? TRAINING.finite_real(table, entry, "s"; table_name = name) : nothing
+    end
+    model = DelayModel(;
+        form = TRAINING.choice(table, "form", ("rounds", "candidates"); table_name = name),
+        c_0 = TRAINING.finite_real(table, "c_0", "s"; table_name = name),
+        c_r = TRAINING.finite_real(table, "c_r", "s"; table_name = name),
+        c_c = TRAINING.finite_real(table, "c_c", "s"; table_name = name),
+        c_N = TRAINING.finite_real(table, "c_N", "1"; table_name = name), t_GP = optional("t_GP"), t_U = optional("t_U"),
+        workers = TRAINING.positive_integer(table, "workers"; table_name = name),
+        max_dt_plant = training.numerics.max_dt, max_dt_controller = numerics.max_dt,
+        t_solve_launch = TRAINING.finite_real(table, "t_solve_launch", "s"; table_name = name), t_solve = timing.t_solve,
+    )
+    first_span = training.p.operating.t_press + timing.start
+    return check_delay_model(model, worst_case_counts(nomad, model.workers, first_span))
 end
 
 """
@@ -283,12 +392,16 @@ end
     check_cycle_causal(timing::DecisionTiming, record::CycleRecord) -> Nothing
 
 `check_causal` of every decision point of `record` against the earlier ones of its cycle
-(closed-loop plan Sec. 2.4, the check after each cycle).
+(closed-loop plan Sec. 2.4, the check after each cycle), each earlier plan at its own
+effect time: with the records' modelled delays (s) where they have one (W37), a record
+without one counting t_solve; under (a′), where none has one, against tau_prev + t_solve.
 """
 function check_cycle_causal(timing::DecisionTiming, record::CycleRecord)
     taus = [r.tau for r in record.plans]
+    modelled = any(r -> r.delay !== nothing, record.plans)
+    delays = [r.delay === nothing ? timing.t_solve : r.delay for r in record.plans]
     for k in eachindex(taus)
-        check_causal(timing, taus[k], taus[1:(k - 1)])
+        check_causal(timing, taus[k], taus[1:(k - 1)]; delays = modelled ? delays[1:(k - 1)] : nothing)
     end
     return nothing
 end
@@ -301,10 +414,14 @@ end
 quoted(text::AbstractString) = "\"" * replace(replace(text, "\"" => "\"\""), r"[\r\n]+" => " ") * "\""
 
 """
-    CYCLE_COLUMNS, DECISION_COLUMNS, CANDIDATE_COLUMNS, ESTIMATE_COLUMNS, DECISION_TIMING_COLUMNS, CYCLE_TIMING_COLUMNS -> Vector{String}
+    CYCLE_COLUMNS, DECISION_COLUMNS, CANDIDATE_COLUMNS, ESTIMATE_COLUMNS, DECISION_TIMING_COLUMNS, CYCLE_TIMING_COLUMNS, CYCLE_END_TIMING_COLUMNS, BLOCK_TIMING_COLUMNS -> Vector{String}
 
 The columns of `cycles.csv`, `decisions.csv`, `candidates.csv`, `estimates.csv`,
-`decision_timing.csv` and `timing.csv`; SI units in the names.
+`decision_timing.csv`, `timing.csv`, `cycle_end_timing.csv` and `block_timing.csv`; SI
+units in the names. W35's columns follow the earlier ones, which keep their places
+(closed-loop plan Sec. 3, W35), and so do W37's `d_s` (the decision's modelled delay, or
+t_solve under (a′), s) and `early_effect` (`early_effect` of the plan in force at tau) in
+`decisions.csv`.
 """
 const CYCLE_COLUMNS = [
     "cycle", "warmup", "t_run_start_s", "t_run_end_s", "t_ads_s", "P_I_Pa", "source", "upper_bound", "merged",
@@ -313,7 +430,7 @@ const CYCLE_COLUMNS = [
 ]
 const DECISION_COLUMNS = [
     "cycle", "warmup", "point", "tau_s", "status", "reason", "plan_t_ads_s", "plan_P_I_Pa", "Pu", "Re", "beta", "Re_omega",
-    "infeasible", "candidates", "failed", "nomad_status", "causal",
+    "infeasible", "candidates", "failed", "nomad_status", "causal", "d_s", "early_effect",
 ]
 const CANDIDATE_COLUMNS = ["cycle", "point", "tau_s", "block", "t_ads_s", "P_I_Pa", "ok", "Pu", "Re", "beta", "Re_omega", "reason"]
 const ESTIMATE_COLUMNS = [
@@ -321,8 +438,10 @@ const ESTIMATE_COLUMNS = [
     "estimate_adsorbed_N2_mol", "plant_gas_CO2_mol", "plant_gas_N2_mol", "plant_adsorbed_CO2_mol", "plant_adsorbed_N2_mol",
     "E_bed_est_J", "E_bed_plant_J", "E_wall_est_J", "E_wall_plant_J", "P_c_gap_max_Pa",
 ]
-const DECISION_TIMING_COLUMNS = ["cycle", "point", "estimate_s", "search_s", "threads"]
-const CYCLE_TIMING_COLUMNS = ["cycle", "wall_s", "maxrss_bytes"]
+const DECISION_TIMING_COLUMNS = ["cycle", "point", "estimate_s", "search_s", "threads", "input_s", "span_s"]
+const CYCLE_TIMING_COLUMNS = ["cycle", "wall_s", "maxrss_bytes", "load_1min_start", "load_1min_end"]
+const CYCLE_END_TIMING_COLUMNS = ["cycle", "input_s", "estimate_s", "span_s", "threads"]
+const BLOCK_TIMING_COLUMNS = ["cycle", "point", "block", "candidates", "wall_s", "slowest_s"]
 
 """
     inventory_values(inventory::NamedTuple) -> Vector
@@ -354,11 +473,15 @@ function chosen_candidate(search::SearchResult)
 end
 
 """
-    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, wall_s::Real, pending::AbstractVector) -> Nothing
+    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector) -> Nothing
 
 Appends the rows of the cycle `record` to the run's tables: its cycle row; per decision
-point its decision row (with the chosen candidate's prediction), candidates, timing and
-estimate row; the cycle-end estimate row; its timing row; and the plant states at its
+point its decision row (with the chosen candidate's prediction), candidates, timing
+(`input_s`, `estimate_s`, `search_s`, s, and `span_s`, the plant time its input covers,
+s), block timings (one row per block of its search) and estimate row; the cycle-end
+estimate row; the cycle-end call's timing row (`cycle_end_timing`, `nothing` for the
+nominal rung, which writes none); its timing row (`wall_s`, s, with the 1-minute load
+average before `harness_cycle` and after `end_cycle`); and the plant states at its
 decision points and end to `pending`, written to `states_<n>.bin` and `states_index.csv`
 every `states_cycles_per_file` cycles and at the last cycle (as the training generator). `searches`,
 `timings` are the cycle's (one per decision point), `controllers` its controller states
@@ -369,7 +492,8 @@ the cells (J; `bed_energy`, `wall_energy`) and, for `FullState`, whose estimate 
 """
 function write_closed_loop_cycle(
         run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel},
-        record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, wall_s::Real,
+        record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector,
+        cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real,
         pending::AbstractVector,
     )
     t, csv_line = settings.training, TRAINING.csv_line
@@ -388,10 +512,14 @@ function write_closed_loop_cycle(
         ),
     )
     decisions = filter(q -> q.label === :decision, record.points)
+    timing_k = settings.timing
     for (j, plan_record) in enumerate(record.plans)
         search = j <= length(searches) ? searches[j] : nothing
         chosen = search === nothing ? nothing : chosen_candidate(search)
         plan = plan_record.plan
+        d = plan_record.delay === nothing ? timing_k.t_solve : plan_record.delay
+        in_force = plan_in_force(timing_k, plan_record.tau, record.initial, record.plans)
+        early = early_effect(timing_k, plan_record.tau, d, in_force, t.bounds)
         append_output(
             run, "decisions.csv",
             csv_line(
@@ -401,7 +529,8 @@ function write_closed_loop_cycle(
                     chosen === nothing ? "" : chosen.Pu, chosen === nothing ? "" : chosen.Re,
                     chosen === nothing ? "" : chosen.beta, chosen === nothing ? "" : chosen.Re_omega,
                     search === nothing ? "" : search.infeasible, search === nothing ? 0 : length(search.rows),
-                    search === nothing ? 0 : count(r -> !r.ok, search.rows), search === nothing ? "" : search.status, true,
+                    search === nothing ? 0 : count(r -> !r.ok, search.rows), search === nothing ? "" : search.status, true, d,
+                    early,
                 ],
             ),
         )
@@ -411,10 +540,13 @@ function write_closed_loop_cycle(
                 for r in search.rows
         ]
         isempty(rows) || append_output(run, "candidates.csv", join(rows))
+        timing = timings[j]
         append_output(
             run, "decision_timing.csv",
-            csv_line(Any[k, j, timings[j].estimate_s, timings[j].search_s, Threads.nthreads()]),
+            csv_line(Any[k, j, timing.estimate_s, timing.search_s, Threads.nthreads(), timing.input_s, timing.span_s]),
         )
+        blocks = [csv_line(Any[k, j, b.block, b.candidates, b.wall_s, b.slowest_s]) for b in search.blocks]
+        isempty(blocks) || append_output(run, "block_timing.csv", join(blocks))
     end
     if estimator_model !== nothing
         calls = [(("decision", j, decisions[j].position.elapsed, decisions[j].state)) for j in eachindex(decisions)]
@@ -436,7 +568,12 @@ function write_closed_loop_cycle(
             )
         end
     end
-    append_output(run, "timing.csv", csv_line(Any[k, wall_s, Sys.maxrss()]))
+    if cycle_end_timing !== nothing
+        e = cycle_end_timing
+        e.cycle == k || error("the cycle-end timing is of cycle $(e.cycle), the record of cycle $k")
+        append_output(run, "cycle_end_timing.csv", csv_line(Any[k, e.input_s, e.estimate_s, e.span_s, Threads.nthreads()]))
+    end
+    append_output(run, "timing.csv", csv_line(Any[k, wall_s, Sys.maxrss(), load_1min_start, load_1min_end]))
     append!(pending, Tuple[(k, j, "decision", decisions[j].state) for j in eachindex(decisions)])
     push!(pending, (k, 0, "cycle_end", last(record.points).state))
     if k % t.states_cycles_per_file == 0 || k == t.cycles
@@ -492,6 +629,7 @@ function main(config_path::AbstractString)
                 ("cycles.csv", CYCLE_COLUMNS), ("decisions.csv", DECISION_COLUMNS), ("candidates.csv", CANDIDATE_COLUMNS),
                 ("estimates.csv", ESTIMATE_COLUMNS), ("decision_timing.csv", DECISION_TIMING_COLUMNS),
                 ("timing.csv", CYCLE_TIMING_COLUMNS), ("states_index.csv", TRAINING.STATES_INDEX_HEADER),
+                ("cycle_end_timing.csv", CYCLE_END_TIMING_COLUMNS), ("block_timing.csv", BLOCK_TIMING_COLUMNS),
             )
             create_output(run, file, TRAINING.csv_header(columns))
         end
@@ -504,6 +642,7 @@ function main(config_path::AbstractString)
             policy = ClosedLoopPolicy(
                 estimator, pool, settings.controller, settings.timing, t.bounds,
                 settings.p_controller.operating; run_seed = CO2CaptureAdsorptionModels.config_seed(config),
+                settings.delay_model,
             )
             policy_state = initial_closed_loop_state(policy, start, position)
         end
@@ -511,17 +650,23 @@ function main(config_path::AbstractString)
         for k in 1:t.cycles
             searches_before = controlled ? length(policy_state.searches) : 0
             controllers_before = controlled ? length(policy_state.controllers) : 0
+            load_1min_start = Sys.loadavg()[1]
             started = time()
             state, next, policy_state, record = harness_cycle(settings, model, state, position, policy, policy_state; feed = trajectory, t_run)
             if controlled
                 policy_state = end_cycle(policy, policy_state, record, next)
             end
+            load_1min_end = Sys.loadavg()[1]
             check_cycle_causal(settings.timing, record)
             wall_s = time() - started
             searches = controlled ? policy_state.searches[(searches_before + 1):end] : SearchResult[]
             controllers = controlled ? policy_state.controllers[(controllers_before + 1):end] : ControllerState[]
             timings = controlled ? policy_state.timings[(searches_before + 1):end] : NamedTuple[]
-            write_closed_loop_cycle(run, settings, model, estimator_model, record, searches, controllers, timings, wall_s, pending)
+            cycle_end_timing = controlled ? last(policy_state.cycle_end_timings) : nothing
+            write_closed_loop_cycle(
+                run, settings, model, estimator_model, record, searches, controllers, timings, cycle_end_timing, wall_s,
+                load_1min_start, load_1min_end, pending,
+            )
             position, t_run = next, record.t_run_end
         end
         finish_run(run)
