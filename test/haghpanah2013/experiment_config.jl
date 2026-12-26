@@ -788,7 +788,10 @@ end
         sort([name * suffix for name in ("omega_report", "iso_purity_report", "controller_model_report") for suffix in (".toml", "_smoke.toml")]),
     )
     # The kept config joins the smoke config once the batch has run (amendment 2026-12-26).
-    @test controller_step_report_configs == [joinpath("experiments", "configs", "controller_step_report_smoke.toml")]
+    @test controller_step_report_configs == [
+        joinpath("experiments", "configs", "controller_step_report.toml"),
+        joinpath("experiments", "configs", "controller_step_report_smoke.toml"),
+    ]
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")
     rehearsal = joinpath("experiments", "configs", "mpc_training", "rehearsal")
