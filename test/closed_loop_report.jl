@@ -1,4 +1,5 @@
-# Test CL21 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W29): the pilot report
+# Tests CL21 (W29) and CL47 (e) (W35, W37; PR C: the same criteria with W21c's columns and
+# files added) of docs/plans/mpc-closed-loop-harness.md, Sec. 4: the pilot report
 # experiments/closed_loop_report.jl on fabricated run directories of
 # experiments/closed_loop.jl, every criterion CP1-CP9 of Sec. 5 against the value computed
 # here by hand from the synthetic inputs (exactly: the inputs are dyadic where a sum or
@@ -680,4 +681,129 @@ end
     run = only(clr_rows(directory, "runs.csv"))
     @test (run["complete"], run["rung"], run["estimator"]) == ("true", "replanning", "no_correction")
     @test only(clr_rows(directory, "cp8.csv"))["cycles_used"] == "1"
+end
+
+if !@isdefined(CLR_PRE_W21C_COLUMNS)
+    # The columns of the three tables W21c extends, as experiments/closed_loop.jl wrote them
+    # before W21c (commit bf241cd): W35 and W37 append their columns at the end.
+    const CLR_PRE_W21C_COLUMNS = Dict(
+        "decisions.csv" => [
+            "cycle", "warmup", "point", "tau_s", "status", "reason", "plan_t_ads_s", "plan_P_I_Pa", "Pu", "Re", "beta",
+            "Re_omega", "infeasible", "candidates", "failed", "nomad_status", "causal",
+        ],
+        "decision_timing.csv" => ["cycle", "point", "estimate_s", "search_s", "threads"],
+        "timing.csv" => ["cycle", "wall_s", "maxrss_bytes"],
+    )
+    # CL21's phase A runs (clr_fabricated), each with the factor of its W21c timings: r2's
+    # differ from r6's, so that CP4 must leave the new timing files out to pass.
+    const CLR_W21C_RUNS = [("closed_loop_r2", 2.0), ("closed_loop_r5", 1.0), ("closed_loop_r6", 1.0), ("mac/closed_loop_r7", 1.0)]
+end
+
+"""
+    clr_w21c_root(with_w21c::Bool) -> String
+
+A copy of CL21's fabricated results root (`clr_fabricated`) in a new temporary directory,
+its phase A runs rewritten: with `with_w21c` false, decisions.csv, decision_timing.csv and
+timing.csv in their pre-W21c columns and no cycle_end_timing.csv or block_timing.csv; with
+it true, the W35 and W37 columns of closed_loop.jl filled with hand values that are not
+zero (decisions: d_s 4 s = the smoke t_solve, early_effect false; decisions' input_s
+0.0625 s, span_s 19 s at a cycle's first point and 4 s after; loads 1.5 and 2.5), and
+cycle_end_timing.csv (one row per cycle of a controlled run) and block_timing.csv (one row
+per block of candidates.csv), every time scaled by the run's factor in `CLR_W21C_RUNS`.
+"""
+function clr_w21c_root(with_w21c::Bool)
+    root = joinpath(mktempdir(), "root")
+    cp(clr_fabricated().root, root)
+    loop = shared_sandbox(CLR_LOOP_SCRIPT)
+    constant = (symbol::Symbol) -> sandbox_global(loop, symbol)
+    for (name, scale) in CLR_W21C_RUNS
+        directory = joinpath(root, name)
+        tables = Dict(file => clr_rows(directory, file) for file in keys(CLR_PRE_W21C_COLUMNS))
+        if !with_w21c
+            for (file, columns) in CLR_PRE_W21C_COLUMNS
+                clr_write_csv(joinpath(directory, file), columns, tables[file])
+            end
+            rm(joinpath(directory, "cycle_end_timing.csv"); force = true)
+            rm(joinpath(directory, "block_timing.csv"); force = true)
+            continue
+        end
+        for row in tables["decisions.csv"]
+            row["d_s"], row["early_effect"] = "4.0", "false"
+        end
+        for row in tables["decision_timing.csv"]
+            row["input_s"] = string(0.0625 * scale)
+            row["span_s"] = row["point"] == "1" ? "19.0" : "4.0"
+        end
+        for row in tables["timing.csv"]
+            row["load_1min_start"], row["load_1min_end"] = string(1.5 * scale), string(2.5 * scale)
+        end
+        clr_write_csv(joinpath(directory, "decisions.csv"), constant(:DECISION_COLUMNS), tables["decisions.csv"])
+        clr_write_csv(joinpath(directory, "decision_timing.csv"), constant(:DECISION_TIMING_COLUMNS), tables["decision_timing.csv"])
+        clr_write_csv(joinpath(directory, "timing.csv"), constant(:CYCLE_TIMING_COLUMNS), tables["timing.csv"])
+        controlled = !isempty(tables["decisions.csv"])
+        cycle_end = [
+            Dict{String, Any}(
+                "cycle" => row["cycle"], "input_s" => 0.03125 * scale, "estimate_s" => 0.25 * scale, "span_s" => 70.0,
+                "threads" => 1,
+            ) for row in clr_rows(directory, "cycles.csv") if controlled
+        ]
+        clr_write_csv(joinpath(directory, "cycle_end_timing.csv"), constant(:CYCLE_END_TIMING_COLUMNS), cycle_end)
+        counts = Dict{Tuple{String, String, String}, Int}()
+        for row in clr_rows(directory, "candidates.csv")
+            block = (row["cycle"], row["point"], row["block"])
+            counts[block] = get(counts, block, 0) + 1
+        end
+        blocks = [
+            Dict{String, Any}(
+                "cycle" => k, "point" => j, "block" => b, "candidates" => m, "wall_s" => 0.5 * scale, "slowest_s" => 0.25 * scale,
+            ) for ((k, j, b), m) in sort!(collect(counts))
+        ]
+        clr_write_csv(joinpath(directory, "block_timing.csv"), constant(:BLOCK_TIMING_COLUMNS), blocks)
+    end
+    return root
+end
+
+@testset "CL47 (e): the closed-loop report gives the same criteria.csv on CL21's runs with W21c's columns and files added, and CL21's hand values [closed-loop plan Sec. 4, CL47; Sec. 3, Changes to existing files]" begin
+    (; manifest) = clr_fabricated()
+    phase_a = [("r2", "cluster", "closed_loop_r2"), ("r5", "cluster", "closed_loop_r5"), ("r6", "cluster", "closed_loop_r6"), ("r7", "mac", "mac/closed_loop_r7")]
+    config = clr_config(
+        joinpath(mktempdir(), "closed_loop_report_w21c.toml"), phase_a;
+        inputs = Dict{String, Any}(
+            "array_manifest" => manifest, "array_check" => "array_check_pass", "sacct_export" => "sacct_pass.txt",
+            "backup_log" => "backup_pass.log", "timed_budget_run" => "decision_timing_w21b",
+        ),
+        tables = Dict{String, Any}(
+            "determinism" => Dict("runs" => ["r2", "r6"]), "machines" => Dict("runs" => ["r7", "r6"]),
+            "sizing" => Dict("runs" => ["r5", "r6"]),
+        ),
+    )
+    roots = Dict(with_w21c => clr_w21c_root(with_w21c) for with_w21c in (false, true))
+    # Precondition: the two roots differ as intended.
+    @test isfile(joinpath(roots[true], "closed_loop_r6", "block_timing.csv"))
+    @test !isfile(joinpath(roots[false], "closed_loop_r6", "block_timing.csv"))
+    @test !occursin("input_s", readline(joinpath(roots[false], "closed_loop_r6", "decision_timing.csv")))
+    @test occursin("input_s", readline(joinpath(roots[true], "closed_loop_r6", "decision_timing.csv")))
+    directories = Dict(with_w21c => clr_report(config, roots[with_w21c]) for with_w21c in (false, true))
+    # The roots differ only in their paths, which a detail may name.
+    criteria = map((false, true)) do with_w21c
+        root = roots[with_w21c]
+        text = read(joinpath(directories[with_w21c], "criteria.csv"), String)
+        foldl((t, r) -> replace(t, r => "<root>"), unique([realpath(root), root]); init = text)
+    end
+    @test criteria[1] == criteria[2]
+    # CL21's hand values (CL21's first test set), on the runs with W21c's columns.
+    status = clr_criteria(directories[true])
+    s = (x::Any) -> string(x)
+    for name in ("CP1 (outputs)", "CP1 (exit codes)", "CP1 (array_check)", "CP1 (backup)", "CP1", "CP3", "CP4")
+        @test (name, status[name]) == (name, ("pass", "0"))
+    end
+    @test status["CP2"] == ("pass", s((2.0^-20 + 2.0^-50) / 2.0^-20))
+    @test status["CP5"] == ("pass", "0.75")
+    @test status["CP6"] == ("pass", "9000.0")
+    @test status["CP7"] == ("reported", "3")
+    @test status["CP8 (real time)"] == ("pass", "8")
+    sd = (a::Real, b::Real) -> (m = (a + b) / 2; sqrt(((a - m)^2 + (b - m)^2) / (2 - 1)))
+    @test status["CP9 (SD Pu)"] == ("reported", s(sd(0.84375, 0.90625)))
+    @test status["CP9 (SD Re)"] == ("reported", s(sd(0.5, 0.6875)))
+    @test status["CP9 (SD Re_omega)"] == ("reported", s(sd(0.5, 0.75)))
 end

@@ -1,5 +1,6 @@
-# Tests CL24, CL31 and CL32 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W30; CL31 and
-# CL32 from PR B's test list, the hard cap): the wrapper of NOMAD's C interface on synthetic
+# Tests CL24, CL31, CL32 and CL48 (a)-(d) of docs/plans/mpc-closed-loop-harness.md, Sec. 4
+# (W30; CL31 and CL32 from PR B's test list, the hard cap; CL48 from W21c, W36's extra NOMAD
+# parameters, with expected lines written by hand): the wrapper of NOMAD's C interface on synthetic
 # problems, no simulation. Expected values come from the
 # evaluator itself (each recorded output against the function at its point), from the
 # record (the chosen point is the best of the evaluated points) and from determinism.
@@ -310,4 +311,180 @@ end
     @test small.refused >= 1
     @test length(small.evaluations) == budget && length(large.evaluations) >= budget
     @test all(k -> all(name -> isequal(getfield(small.evaluations[k], name), getfield(large.evaluations[k], name)), fieldnames(NomadEvaluation)), 1:budget)
+end
+
+"""
+    pool_evaluator(pool::WorkerPool, constraint::Function, orders::AbstractVector) -> Function
+
+An evaluator for `nomad_search` that evaluates each point of a block as one job on
+`pool` (`run_jobs`, as `search_decision` does), returning
+`[quadratic_objective(x); constraint(x)]` and success for every point. The earlier a point
+in its block, the longer its job sleeps, so that with several workers later points finish
+first; each block's completion order (positions in the block) is pushed to `orders`.
+"""
+function pool_evaluator(pool::WorkerPool, constraint::Function, orders::AbstractVector)
+    guard = ReentrantLock()
+    return function (points::AbstractMatrix)
+        k = size(points, 2)
+        finished = Int[]
+        job = function (model::Any, item::Tuple{Int, Vector{Float64}})
+            i, x = item
+            sleep(2.0e-3 * (k - i + 1))
+            lock(() -> push!(finished, i), guard)
+            return [quadratic_objective(x), constraint(x)]
+        end
+        results = CO2CaptureAdsorptionModels.run_jobs(pool, job, [(i, points[:, i]) for i in 1:k])
+        push!(orders, finished)
+        return reshape(reduce(vcat, results), 2, k), fill(true, k)
+    end
+end
+
+@testset "CL48: W36's extra NOMAD parameters: refusals at construction, parameter lines, MAX_BLOCK_EVAL caps the blocks, determinism [closed-loop plan Sec. 3, W36 and W21c interfaces; NOMAD 4.5.1 attribute definitions]" begin
+    # CL24's synthetic problem and settings.
+    base = (;
+        max_evaluations = 120, initial_frame_size = [0.5, 0.5], min_mesh_size = [1.0e-4, 1.0e-4],
+        direction_type = "ORTHO N+1 QUAD", seed = 7, block_size = 4,
+    )
+    x0, lower, upper = [0.0, 0.0], [-1.0, -1.0], [1.0, 1.0]
+    cut = (x::AbstractVector) -> 1.0e6 * (x[1] - 0.1)
+    # The lines nomad_parameter_lines writes today (nomad.jl), for CL24's settings.
+    today_lines = (budget::Integer, block::Integer, seed::Integer) -> [
+        "BB_OUTPUT_TYPE OBJ PB", "DISPLAY_DEGREE 0", "NB_THREADS_PARALLEL_EVAL 1",
+        "MAX_BB_EVAL $budget", "BB_MAX_BLOCK_SIZE $block", "SEED $seed",
+    ]
+    ortho2n = (; base..., direction_type = "ORTHO 2N")
+    # W36's list of the names the wrapper sets itself (nomad.jl, nomad_parameter_lines,
+    # add_nomad_directions! and the add_nomad_array! calls of nomad_search).
+    wrapper_names = (
+        "BB_OUTPUT_TYPE", "DISPLAY_DEGREE", "NB_THREADS_PARALLEL_EVAL", "MAX_BB_EVAL", "BB_MAX_BLOCK_SIZE", "SEED",
+        "DIRECTION_TYPE", "LOWER_BOUND", "UPPER_BOUND", "INITIAL_FRAME_SIZE", "MIN_MESH_SIZE",
+    )
+
+    @testset "CL48 (a): refused at construction, an ArgumentError naming the parameter [W36; plan Sec. 3]" begin
+        # The two lists, as W36 states them.
+        @test length(CO2CaptureAdsorptionModels.NOMAD_WRAPPER_PARAMETERS) == 11
+        @test Set(CO2CaptureAdsorptionModels.NOMAD_WRAPPER_PARAMETERS) == Set(wrapper_names)
+        @test Set(CO2CaptureAdsorptionModels.NOMAD_EXTRA_PARAMETERS) == Set(("MEGA_SEARCH_POLL", "MAX_BLOCK_EVAL", "TRIAL_POINT_MAX_ADD_UP"))
+        @testset "an unknown name: MEGA_SEARCH_POL" begin
+            # Not as the prefix of MEGA_SEARCH_POLL, which a list of the allowed names would contain.
+            @test occursin(r"MEGA_SEARCH_POL(?!L)", nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => true])))
+        end
+        # The same value as the wrapper-name cases below, so a value quoted in a refusal cannot make the two differ.
+        unknown = nomad_refusal(() -> NomadSettings(; base..., extra = ["MEGA_SEARCH_POL" => 1]))
+        for name in wrapper_names
+            @testset "a name the wrapper sets: $name" begin
+                message = nomad_refusal(() -> NomadSettings(; base..., extra = [name => 1]))
+                @test occursin(name, message)
+                # Refused as a wrapper name, not as an unknown one: the two refusals differ beyond the name.
+                @test replace(message, name => "NAME") != replace(unknown, "MEGA_SEARCH_POL" => "NAME")
+            end
+        end
+        @testset "a wrapper name in lower case: seed" begin
+            @test occursin("seed", nomad_refusal(() -> NomadSettings(; base..., extra = ["seed" => 3])))
+        end
+        @testset "a repeated name: MAX_BLOCK_EVAL twice" begin
+            message = nomad_refusal(() -> NomadSettings(; base..., extra = ["MAX_BLOCK_EVAL" => 3, "MAX_BLOCK_EVAL" => 3]))
+            @test occursin("MAX_BLOCK_EVAL", message)
+        end
+        for (label, name, value, settings) in (
+                ("MAX_BLOCK_EVAL 0", "MAX_BLOCK_EVAL", 0, base),
+                ("MAX_BLOCK_EVAL true (a Bool)", "MAX_BLOCK_EVAL", true, base),
+                ("MAX_BLOCK_EVAL 3.0 (not an Integer)", "MAX_BLOCK_EVAL", 3.0, base),
+                ("TRIAL_POINT_MAX_ADD_UP 5, above block_size 4", "TRIAL_POINT_MAX_ADD_UP", 5, ortho2n),
+                ("TRIAL_POINT_MAX_ADD_UP 0", "TRIAL_POINT_MAX_ADD_UP", 0, ortho2n),
+                ("TRIAL_POINT_MAX_ADD_UP true (a Bool)", "TRIAL_POINT_MAX_ADD_UP", true, ortho2n),
+                ("MEGA_SEARCH_POLL 2", "MEGA_SEARCH_POLL", 2, base),
+                ("MEGA_SEARCH_POLL \"yes\" (text, not a Bool)", "MEGA_SEARCH_POLL", "yes", base),
+                # The -7 combination: refused here, never solved in this process (later solves would fail).
+                ("TRIAL_POINT_MAX_ADD_UP 2 with ORTHO N+1 QUAD", "TRIAL_POINT_MAX_ADD_UP", 2, base),
+            )
+            @testset "a wrong value: $label" begin
+                @test occursin(name, nomad_refusal(() -> NomadSettings(; settings..., extra = [name => value])))
+            end
+        end
+        @testset "the edges of the ranges are accepted: MAX_BLOCK_EVAL 1, TRIAL_POINT_MAX_ADD_UP 1 and block_size, MEGA_SEARCH_POLL false" begin
+            @test NomadSettings(; base..., extra = ["MAX_BLOCK_EVAL" => 1]).extra == ["MAX_BLOCK_EVAL" => "1"]
+            @test NomadSettings(; ortho2n..., extra = ["TRIAL_POINT_MAX_ADD_UP" => 1]).extra == ["TRIAL_POINT_MAX_ADD_UP" => "1"]
+            @test NomadSettings(; ortho2n..., extra = ["TRIAL_POINT_MAX_ADD_UP" => 4]).extra == ["TRIAL_POINT_MAX_ADD_UP" => "4"]
+            @test NomadSettings(; base..., extra = ["MEGA_SEARCH_POLL" => false]).extra == ["MEGA_SEARCH_POLL" => "no"]
+        end
+    end
+
+    @testset "CL48 (b): parameter lines for the variant given unsorted, and today's lines exactly for an empty extra [W36; question 14 (a)]" begin
+        # Question 14 (a): block 10, ORTHO 2N, MEGA_SEARCH_POLL yes, TRIAL_POINT_MAX_ADD_UP 10,
+        # MAX_BLOCK_EVAL 6, budget 40; frame, mesh and seed are test inputs. Given in neither
+        # sorted nor reverse-sorted order.
+        variant = (; base..., max_evaluations = 40, block_size = 10, direction_type = "ORTHO 2N")
+        given = Pair{String, Any}["MEGA_SEARCH_POLL" => true, "TRIAL_POINT_MAX_ADD_UP" => 10, "MAX_BLOCK_EVAL" => 6]
+        settings = NomadSettings(; variant..., extra = given)
+        expected_extra = Pair{String, String}["MAX_BLOCK_EVAL" => "6", "MEGA_SEARCH_POLL" => "yes", "TRIAL_POINT_MAX_ADD_UP" => "10"]
+        @test settings.extra == expected_extra && eltype(settings.extra) === Pair{String, String}
+        @test CO2CaptureAdsorptionModels.nomad_parameter_lines(settings) == [
+            "BB_OUTPUT_TYPE OBJ PB", "DISPLAY_DEGREE 0", "NB_THREADS_PARALLEL_EVAL 1",
+            "MAX_BB_EVAL 40", "BB_MAX_BLOCK_SIZE 10", "SEED 7",
+            "MAX_BLOCK_EVAL 6", "MEGA_SEARCH_POLL yes", "TRIAL_POINT_MAX_ADD_UP 10",
+        ]
+        # A config table (a Dict) gives the same lines.
+        from_table = NomadSettings(; variant..., extra = Dict{String, Any}(given))
+        @test CO2CaptureAdsorptionModels.nomad_parameter_lines(from_table) == CO2CaptureAdsorptionModels.nomad_parameter_lines(settings)
+        # NOMAD accepts the lines (nothing is solved).
+        @test CO2CaptureAdsorptionModels.check_nomad_settings(settings) === settings
+        # The per-decision seed keeps the extra parameters.
+        controller = ControllerSettings(;
+            Pu_min = 0.9, omega = 0.7, t_ads_nominal = 15.0, P_I_nominal = 20000.0, t_ads_scale = 5.0, P_I_scale = 5000.0,
+            nomad = settings,
+        )
+        reseeded = CO2CaptureAdsorptionModels.with_seed(controller, 3).nomad
+        @test reseeded.seed == 3 && reseeded.extra == expected_extra
+        @testset "an empty extra: today's six lines exactly" begin
+            for empty in (NomadSettings(; base...), NomadSettings(; base..., extra = Pair{String, String}[]), NomadSettings(; base..., extra = Dict{String, Any}()))
+                @test isempty(empty.extra)
+                @test CO2CaptureAdsorptionModels.nomad_parameter_lines(empty) == today_lines(120, 4, 7)
+            end
+        end
+    end
+
+    @testset "CL48 (c): MAX_BLOCK_EVAL 3 with B = 4 on CL24's problem: at most 3 blocks of at most 4 points [NOMAD 4.5.1 evaluatorControlGlobalAttributesDefinition.hpp:13, MAX_BLOCK_EVAL]" begin
+        uncapped_sizes = Int[]
+        uncapped = nomad_search(counting_evaluator(block_evaluator(cut), uncapped_sizes), x0, lower, upper, NomadSettings(; base...))
+        # Precondition: without MAX_BLOCK_EVAL the same seed takes more than 3 blocks.
+        @test length(uncapped_sizes) > 3 && maximum(e -> e.block, uncapped.evaluations) > 3
+        sizes = Int[]
+        capped = nomad_search(
+            counting_evaluator(block_evaluator(cut), sizes), x0, lower, upper, NomadSettings(; base..., extra = ["MAX_BLOCK_EVAL" => 3]),
+        )
+        @test 1 <= length(sizes) <= 3
+        @test maximum(e -> e.block, capped.evaluations) <= 3
+        @test all(<=(4), sizes)
+        @test length(capped.evaluations) == sum(sizes) <= 12
+    end
+
+    @testset "CL48 (d): the variant's settings are deterministic: the same seed twice, and 1 and 3 workers with outputs returned out of order [CL24 (a), (b)]" begin
+        # Question 14 (a)'s form at block size 4: ORTHO 2N, MEGA_SEARCH_POLL yes,
+        # TRIAL_POINT_MAX_ADD_UP = the block size, MAX_BLOCK_EVAL 6, budget 40.
+        settings = NomadSettings(;
+            ortho2n..., max_evaluations = 40,
+            extra = Pair{String, Any}["MEGA_SEARCH_POLL" => true, "TRIAL_POINT_MAX_ADD_UP" => 4, "MAX_BLOCK_EVAL" => 6],
+        )
+        sizes = Int[]
+        reference = nomad_search(counting_evaluator(block_evaluator(cut), sizes), x0, lower, upper, settings)
+        # Preconditions: several evaluations, some block of more than one point, at most 6 blocks.
+        @test length(reference.evaluations) >= 2 && maximum(sizes) >= 2 && length(sizes) <= 6
+        @test same_outcome(nomad_search(block_evaluator(cut), x0, lower, upper, settings), reference)
+        @test all(e -> e.outputs == [quadratic_objective(e.x), cut(e.x)], reference.evaluations)
+        for workers in (1, 3)
+            @testset "$workers worker(s)" begin
+                orders = Vector{Int}[]
+                pool = WorkerPool(() -> nothing, workers)
+                outcome = try
+                    nomad_search(pool_evaluator(pool, cut, orders), x0, lower, upper, settings)
+                finally
+                    close(pool)
+                end
+                @test same_outcome(outcome, reference)
+                # Precondition with 3 workers: some block finished out of order.
+                workers == 3 && @test any(order -> !issorted(order), orders)
+            end
+        end
+    end
 end

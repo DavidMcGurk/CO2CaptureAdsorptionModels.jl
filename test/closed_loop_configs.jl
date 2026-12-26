@@ -1,4 +1,4 @@
-# Tests CL20, CL29, CL30 and CL46 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W28; PR B items
+# Tests CL20, CL29, CL30, CL46 and CL51 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W28; PR B items
 # B9, B10): the pilot's configs (phase A, tools/closed_loop_design.toml) and phase B's
 # (tools/closed_loop_design_phase_b.toml) and phase B's check run r12
 # (tools/closed_loop_design_phase_b_check.toml) regenerated against the committed trees, the reading
@@ -353,5 +353,316 @@ end
         @test length(manifest["members"]) == 1
         member = only(manifest["members"])
         @test member["config"] == stem && member["script"] == "experiments/closed_loop.jl"
+    end
+end
+
+# CL51 (docs/plans/mpc-closed-loop-harness.md, Sec. 4; W38, Sec. 3 "W21c interfaces"): the W21c
+# timing batch's configs (tools/closed_loop_design_w21c.toml into w21c/ and w21c_fallback/) and
+# its smoke set (tools/closed_loop_design_w21c_smoke.toml into w21c_smoke/). Expected values
+# are the plan's: the target 5 s (user, 2026-12-24), the fallback target 10 s (question 15 (d)),
+# the worker counts, run order, [run] and budgets of Sec. 2.1 and questions 12 (a) and 14 (a).
+if !@isdefined(CC_DESIGN_W21C)
+    const CC_DESIGN_W21C = joinpath(pkgdir(CO2CaptureAdsorptionModels), "tools", "closed_loop_design_w21c.toml")
+    const CC_DESIGN_W21C_SMOKE = joinpath(pkgdir(CO2CaptureAdsorptionModels), "tools", "closed_loop_design_w21c_smoke.toml")
+    const CC_COMMITTED_PARENT = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "closed_loop")
+    const CC_PREDICT_TIMING = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "predict_timing.jl")
+    # Sec. 2.1, Configurations and processes: 1, 2, 4, 8 and 10 workers per search.
+    const CC_W21C_WORKERS = [1, 2, 4, 8, 10]
+    # Sec. 2.1, Run: each search's 1-worker run first (the CL12 reference), then 10, 8, 4, 2.
+    const CC_W21C_RUN_ORDER = [1, 10, 8, 4, 2]
+    # W38's search names with their block size and budget: questions 12 (a) and 14 (a).
+    const CC_W21C_SEARCHES = (
+        current_b4 = (block_size = 4, max_evaluations = 20),
+        current_b8 = (block_size = 8, max_evaluations = 20),
+        variant_b10 = (block_size = 10, max_evaluations = 40),
+    )
+end
+
+"""
+    cc_w21c_stem(set::AbstractString, search::AbstractString, workers::Integer) -> String
+
+The member stem of W38: `<set>_<search>_w<workers>`.
+"""
+cc_w21c_stem(set::AbstractString, search::AbstractString, workers::Integer) = "$(set)_$(search)_w$(workers)"
+
+"""
+    cc_w21c_path(set::AbstractString, stem::AbstractString) -> String
+
+The repository path of the member config `stem` of the set `set`, as a batch config names it.
+"""
+cc_w21c_path(set::AbstractString, stem::AbstractString) = "experiments/configs/closed_loop/$set/$stem.toml"
+
+"""
+    cc_batch_members(path::AbstractString) -> Vector{Tuple{String, String, Int}}
+
+`(script, config, concurrency)` of every member of the launcher batch config at `path`,
+phases in order, members in order within each phase.
+"""
+function cc_batch_members(path::AbstractString)
+    members = Tuple{String, String, Int}[]
+    for phase in TOML.parsefile(path)["phases"], member in phase["members"]
+        push!(members, (member["script"], member["config"], phase["concurrency"]))
+    end
+    return members
+end
+
+"""
+    cc_without_workers(config::AbstractDict) -> Dict
+
+A copy of the run config `config` without `[controller] workers` and
+`[execution] julia_threads`, the two entries in which members of one search may differ.
+"""
+function cc_without_workers(config::AbstractDict)
+    stripped = deepcopy(Dict{String, Any}(config))
+    delete!(stripped["controller"], "workers")
+    delete!(stripped["execution"], "julia_threads")
+    return stripped
+end
+
+"""
+    cc_check_both_numerics(config::AbstractDict) -> Bool
+
+Whether `check_timing` accepts the `[timing]` of the run config `config` on the plant's
+`[numerics]` and on the controller's `[controller.numerics]`; an error of `check_timing`
+propagates.
+"""
+function cc_check_both_numerics(config::AbstractDict)
+    t = config["timing"]
+    timing = DecisionTiming(; start = t["start"], coarse = t["coarse"], fine = t["fine"], window = t["window"], t_solve = t["t_solve"], min_gap = t["min_gap"])
+    for n in (config["numerics"], config["controller"]["numerics"])
+        check_timing(timing; max_dt = n["max_dt"], first_dt = n["first_dt"], min_dt = n["min_dt"])
+    end
+    return true
+end
+
+@testset "CL51: the W21c batch, fallback and smoke configs regenerate byte for byte; members differ only in workers; t_solve the design's target on both grids; run order of Sec. 2.1; refusals [closed-loop plan Sec. 2.1, W38; as CL20]" begin
+    tool = shared_sandbox(CC_TOOL)
+    main = sandbox_global(tool, :main)
+    closed_loop_settings = sandbox_global(sandbox_global(tool, :CLOSED_LOOP), :closed_loop_settings)
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    design = TOML.parsefile(CC_DESIGN_W21C)
+    base = TOML.parsefile(joinpath(repository, design["base"]))
+    base_seed = CO2CaptureAdsorptionModels.config_seed(base)
+    t_solve_launch = TOML.parsefile(joinpath(repository, design["timing"]["design"]))["timing"]["t_solve"]
+    set = design["set"]
+    fallback_set = "$(set)_fallback"
+    committed = joinpath(CC_COMMITTED_PARENT, set)
+    committed_fallback = joinpath(CC_COMMITTED_PARENT, fallback_set)
+    output = mktempdir()
+    Base.invokelatest(main, CC_DESIGN_W21C, output)
+    member = (stem::AbstractString) -> TOML.parsefile(joinpath(output, set, "$stem.toml"))
+    fallback_member = (stem::AbstractString) -> TOML.parsefile(joinpath(output, fallback_set, "$stem.toml"))
+    closed_loop_stems = [cc_w21c_stem(set, String(search), w) for search in keys(CC_W21C_SEARCHES) for w in CC_W21C_WORKERS]
+
+    @testset "CL51 (design): set w21c, target 5 s, fallback 10 s of current_b4 at 1-10 workers, no UKF members yet [Sec. 2.1; questions 12 (a), 15 (d)]" begin
+        @test design["kind"] == "w21c" && set == "w21c"
+        # The user's target of 2026-12-24 and the fallback target of question 15 (d).
+        @test design["timing"]["target_s"] == 5.0
+        @test design["fallback"]["target_s"] == 10.0
+        @test design["fallback"]["search"] == "current_b4" && design["fallback"]["workers"] == CC_W21C_WORKERS
+        @test design["workers"] == CC_W21C_WORKERS
+        @test sort!([s["name"] for s in design["searches"]]) == sort!(String.(collect(keys(CC_W21C_SEARCHES))))
+        # PR C's design; the follow-up commit that sets ukf_members (Sec. 6, row 11a) adds the UKF members' case here.
+        @test design["ukf_members"] == false
+        @test design["estimator"] == "no_correction"
+        @test design["batch"]["concurrency"] == 1
+        # Precondition of the off-grid refusals: the controller's max_dt is 1 s, so 4.9 s and 9.9 s are off its grid.
+        @test design["controller"]["numerics"]["max_dt"] == 1.0
+        @test t_solve_launch == 2.0
+    end
+
+    @testset "CL51 (a): w21c/ and w21c_fallback/ regenerated byte-identical to the committed trees, and nothing else written [Sec. 2.1, W38]" begin
+        @test sort!(readdir(output)) == sort!([set, fallback_set])
+        expected = sort!(
+            [
+                ["$stem.toml" for stem in closed_loop_stems]; "$(set)_profile.toml"; "run_list.toml"; joinpath("batch", "closed_loop_$set.toml")
+            ]
+        )
+        @test cc_files(committed) == expected
+        @test cc_files(joinpath(output, set)) == cc_files(committed)
+        for file in cc_files(committed)
+            @test read(joinpath(output, set, file)) == read(joinpath(committed, file))
+        end
+        expected_fallback = sort!(
+            [
+                ["$(cc_w21c_stem(fallback_set, "current_b4", w)).toml" for w in CC_W21C_WORKERS];
+                "run_list.toml";
+                [joinpath("batch", "closed_loop_$(fallback_set)_w$w.toml") for w in CC_W21C_WORKERS]
+            ]
+        )
+        @test cc_files(committed_fallback) == expected_fallback
+        @test cc_files(joinpath(output, fallback_set)) == cc_files(committed_fallback)
+        for file in cc_files(committed_fallback)
+            @test read(joinpath(output, fallback_set, file)) == read(joinpath(committed_fallback, file))
+        end
+    end
+
+    @testset "CL51 (b): every member: the base's seed, plant and feed; blas_threads 1, julia_threads = workers; NoCorrection, re-planning; 2 warm-up of 8 cycles; accepted by closed_loop_settings [Sec. 2.1]" begin
+        for search in keys(CC_W21C_SEARCHES), w in CC_W21C_WORKERS
+            config = member(cc_w21c_stem(set, String(search), w))
+            @test config["seed"] == base_seed
+            for table in ("case", "departures", "feed", "numerics", "decision_bounds", "measurements")
+                @test config[table] == base[table]
+            end
+            @test config["execution"]["blas_threads"] == 1
+            @test config["execution"]["julia_threads"] == w && config["controller"]["workers"] == w
+            @test config["estimator"]["kind"] == "no_correction" && config["rung"]["kind"] == "replanning"
+            # Sec. 2.1, Population: 2 warm-up cycles and 6 timed.
+            @test config["run"]["warmup_cycles"] == 2 && config["run"]["cycles"] == 8
+            @test Base.invokelatest(closed_loop_settings, config) isa NamedTuple
+        end
+    end
+
+    @testset "CL51 (c): members of one search differ only in [controller] workers and [execution] julia_threads; block size and budget as questions 12 (a), 14 (a) [Sec. 2.1, W38]" begin
+        current = TOML.parsefile(CC_DESIGN_B)["controller"]["search"]
+        for (search, expected) in pairs(CC_W21C_SEARCHES)
+            reference = member(cc_w21c_stem(set, String(search), 1))
+            for w in CC_W21C_WORKERS[2:end]
+                @test cc_without_workers(member(cc_w21c_stem(set, String(search), w))) == cc_without_workers(reference)
+            end
+            s = reference["controller"]["search"]
+            @test (s["block_size"], s["max_evaluations"]) == (expected.block_size, expected.max_evaluations)
+            # Question 14 (a): initial frame and minimum mesh stay the current search's (phase B's).
+            @test (s["initial_frame_size"], s["min_mesh_size"]) == (current["initial_frame_size"], current["min_mesh_size"])
+            if search === :variant_b10
+                @test s["direction_type"] == "ORTHO 2N"
+                @test s["extra"] == Dict("MEGA_SEARCH_POLL" => true, "TRIAL_POINT_MAX_ADD_UP" => 10, "MAX_BLOCK_EVAL" => 6)
+                # A Bool, not 1 (true == 1 in Julia, so the comparison above cannot tell them apart).
+                @test s["extra"]["MEGA_SEARCH_POLL"] === true
+            else
+                @test s["direction_type"] == current["direction_type"] && !haskey(s, "extra")
+            end
+        end
+    end
+
+    @testset "CL51 (d): [timing] fine = coarse = t_solve = the design's target, passing check_timing on both models' numerics, at or above t_solve_launch [Sec. 2.1]" begin
+        for stem in closed_loop_stems
+            config = member(stem)
+            t = config["timing"]
+            @test t["t_solve"] == t["fine"] == t["coarse"] == design["timing"]["target_s"]
+            @test cc_check_both_numerics(config)
+            @test t["t_solve"] >= t_solve_launch
+        end
+    end
+
+    @testset "CL51 (e): the profile is a predict_timing config on the base's plant and seed [Sec. 2.1, Per-candidate profile]" begin
+        profile = member("$(set)_profile")
+        timing_settings = sandbox_global(shared_sandbox(CC_PREDICT_TIMING), :timing_settings)
+        @test Base.invokelatest(timing_settings, profile) isa NamedTuple
+        @test profile["departures"] == base["departures"] && profile["seed"] == base_seed
+    end
+
+    @testset "CL51 (f): batch order as Sec. 2.1 (profile; variant 1, 10, 8, 4, 2; current b4 1, 10, then 8, 4, 2; current b8), concurrency 1, member_timeout the design's; run_list as W38 [Sec. 2.1, Run]" begin
+        order = [
+            "$(set)_profile";
+            [cc_w21c_stem(set, "variant_b10", w) for w in CC_W21C_RUN_ORDER];
+            [cc_w21c_stem(set, "current_b4", w) for w in (1, 10)];
+            # The UKF members go here once ukf_members is true (follow-up commit).
+            [cc_w21c_stem(set, "current_b4", w) for w in (8, 4, 2)];
+            [cc_w21c_stem(set, "current_b8", w) for w in CC_W21C_RUN_ORDER]
+        ]
+        batch_path = joinpath(output, set, "batch", "closed_loop_$set.toml")
+        members = cc_batch_members(batch_path)
+        @test [m[2] for m in members] == cc_w21c_path.(set, order)
+        @test [m[1] for m in members] == ["experiments/predict_timing.jl"; fill("experiments/closed_loop.jl", length(order) - 1)]
+        @test all(m -> m[3] == 1, members)
+        batch = TOML.parsefile(batch_path)
+        @test batch["member_timeout"] == design["batch"]["member_timeout"] && batch["seed"] == base_seed
+
+        run_list = TOML.parsefile(joinpath(output, set, "run_list.toml"))
+        @test run_list["set"] == set && run_list["seed"] == base_seed && run_list["t_solve_s"] == design["timing"]["target_s"]
+        @test sort!([m["config"] for m in run_list["members"]]) == sort!(cc_w21c_path.(set, order))
+        for entry in run_list["members"]
+            if entry["config"] == cc_w21c_path(set, "$(set)_profile")
+                @test entry["kind"] == "predict_timing"
+                continue
+            end
+            @test entry["kind"] == "closed_loop"
+            search = Symbol(entry["search"])
+            @test entry["block_size"] == CC_W21C_SEARCHES[search].block_size
+            @test entry["config"] == cc_w21c_path(set, cc_w21c_stem(set, entry["search"], entry["workers"]))
+        end
+    end
+
+    @testset "CL51 (g): fallback members at fine = coarse = t_solve = 10 s, passing check_timing; otherwise the 5 s member of the same worker count [Sec. 2.1, Fallback target 10 s; question 15 (d)]" begin
+        for w in CC_W21C_WORKERS
+            fallback = fallback_member(cc_w21c_stem(fallback_set, "current_b4", w))
+            five = member(cc_w21c_stem(set, "current_b4", w))
+            t = fallback["timing"]
+            @test t["t_solve"] == t["fine"] == t["coarse"] == design["fallback"]["target_s"] == 10.0
+            @test cc_check_both_numerics(fallback)
+            @test cc_without(fallback, "timing") == cc_without(five, "timing")
+            @test cc_without(t, "t_solve", "fine", "coarse") == cc_without(five["timing"], "t_solve", "fine", "coarse")
+            @test Base.invokelatest(closed_loop_settings, fallback) isa NamedTuple
+        end
+        @test TOML.parsefile(joinpath(output, fallback_set, "run_list.toml"))["t_solve_s"] == 10.0
+    end
+
+    @testset "CL51 (h): each fallback batch config holds the 1-worker member, then its own count; the 1-worker one holds it once [Sec. 2.1, Confirmation batch; W38]" begin
+        path = (w::Integer) -> cc_w21c_path(fallback_set, cc_w21c_stem(fallback_set, "current_b4", w))
+        for w in CC_W21C_WORKERS
+            members = cc_batch_members(joinpath(output, fallback_set, "batch", "closed_loop_$(fallback_set)_w$w.toml"))
+            @test [m[2] for m in members] == (w == 1 ? [path(1)] : [path(1), path(w)])
+            @test all(m -> m[1] == "experiments/closed_loop.jl", members)
+        end
+    end
+
+    @testset "CL51 (i): t_solve read from the design: a design at 6 s and fallback 12 s gives members at 6 s and fallback members at 12 s [Sec. 2.1, W38]" begin
+        changed = deepcopy(design)
+        changed["timing"]["target_s"] = 6.0
+        changed["fallback"]["target_s"] = 12.0
+        moved = mktempdir()
+        Base.invokelatest(main, cc_write_design(changed), moved)
+        for stem in closed_loop_stems
+            t = TOML.parsefile(joinpath(moved, set, "$stem.toml"))["timing"]
+            @test t["t_solve"] == t["fine"] == t["coarse"] == 6.0
+        end
+        for w in CC_W21C_WORKERS
+            t = TOML.parsefile(joinpath(moved, fallback_set, "$(cc_w21c_stem(fallback_set, "current_b4", w)).toml"))["timing"]
+            @test t["t_solve"] == t["fine"] == t["coarse"] == 12.0
+        end
+    end
+
+    @testset "CL51 (j): refused, writing nothing: a target below t_solve_launch (1 s), off the 1 s grid (4.9 s); a fallback off the grid (9.9 s) or below the target (4 s) [Sec. 2.1, W38]" begin
+        cases = (
+            ("target_s", 1.0, "1.0 s"),
+            ("target_s", 4.9, "4.9 s"),
+            ("fallback", 9.9, "9.9 s"),
+            ("fallback", 4.0, "4.0 s"),
+        )
+        for (entry, value, named) in cases
+            changed = deepcopy(design)
+            entry == "target_s" ? (changed["timing"]["target_s"] = value) : (changed["fallback"]["target_s"] = value)
+            refused = mktempdir()
+            message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), refused))
+            @test occursin(named, message)
+            if entry == "target_s" && value == 1.0
+                @test occursin("t_solve_launch", message)
+            end
+            @test isempty(readdir(refused))
+        end
+    end
+
+    @testset "CL51 (k): the smoke set w21c_smoke/ regenerated byte-identical; its two members differ only in workers [W38; CL53]" begin
+        smoke = TOML.parsefile(CC_DESIGN_W21C_SMOKE)
+        smoke_set = smoke["set"]
+        @test smoke_set == "w21c_smoke" && !haskey(smoke, "fallback")
+        smoke_output = mktempdir()
+        Base.invokelatest(main, CC_DESIGN_W21C_SMOKE, smoke_output)
+        @test readdir(smoke_output) == [smoke_set]
+        committed_smoke = joinpath(CC_COMMITTED_PARENT, smoke_set)
+        stems = [cc_w21c_stem(smoke_set, "current_b2", w) for w in (1, 2)]
+        @test cc_files(committed_smoke) ==
+            sort!([["$stem.toml" for stem in stems]; "run_list.toml"; joinpath("batch", "closed_loop_$smoke_set.toml")])
+        @test cc_files(joinpath(smoke_output, smoke_set)) == cc_files(committed_smoke)
+        for file in cc_files(committed_smoke)
+            @test read(joinpath(smoke_output, smoke_set, file)) == read(joinpath(committed_smoke, file))
+        end
+        configs = [TOML.parsefile(joinpath(committed_smoke, "$stem.toml")) for stem in stems]
+        @test cc_without_workers(configs[2]) == cc_without_workers(configs[1])
+        @test [c["execution"]["julia_threads"] for c in configs] == [1, 2] && all(c -> c["execution"]["blas_threads"] == 1, configs)
+        @test all(c -> c["timing"]["t_solve"] == c["timing"]["fine"] == c["timing"]["coarse"] == smoke["timing"]["target_s"], configs)
+        @test all(cc_check_both_numerics, configs)
+        @test [m[2] for m in cc_batch_members(joinpath(committed_smoke, "batch", "closed_loop_$smoke_set.toml"))] == cc_w21c_path.(smoke_set, stems)
     end
 end

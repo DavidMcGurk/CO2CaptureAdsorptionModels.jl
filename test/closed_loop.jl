@@ -1,4 +1,5 @@
-# Tests CL6, CL16-CL19, CL39 and CL45 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W27; PR B):
+# Tests CL6, CL16-CL19, CL39, CL45 and CL47 (a)-(d), (f), (g) (W35; PR C) of
+# docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W27; PR B):
 # the closed-loop script experiments/closed_loop.jl, its config reader and its smoke runs
 # with each estimator, on the N = 10 plant and N = 5 controller of
 # experiments/configs/closed_loop_smoke.toml. Runs write only under temporary results
@@ -15,11 +16,16 @@ if !@isdefined(CL_RUNS)
     const CL_SCRIPT = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "closed_loop.jl")
     const CL_SMOKE = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "closed_loop_smoke.toml")
     # Outputs that record time or the machine: left out of the byte comparison of CL19.
-    const CL_TIMED_OUTPUTS = ("provenance.toml", "timing.csv", "decision_timing.csv", "load_timing.toml", "controller_css_timing.csv")
+    # W21c (W35) adds cycle_end_timing.csv and block_timing.csv, timing files like
+    # decision_timing.csv (closed-loop plan Sec. 3, Changes to existing files).
+    const CL_TIMED_OUTPUTS = (
+        "provenance.toml", "timing.csv", "decision_timing.csv", "load_timing.toml", "controller_css_timing.csv",
+        "cycle_end_timing.csv", "block_timing.csv",
+    )
     const CL_OUTPUTS = (
         "cycles.csv", "decisions.csv", "candidates.csv", "estimates.csv", "decision_timing.csv", "timing.csv",
         "states_index.csv", "states_0001.bin", "mismatch.toml", "load_timing.toml", "controller_start.bin",
-        "controller_css.csv", "config.toml", "provenance.toml",
+        "controller_css.csv", "config.toml", "provenance.toml", "cycle_end_timing.csv", "block_timing.csv",
     )
     const CL_RUNS = Dict{String, Any}()
 end
@@ -180,6 +186,36 @@ end
     end
 end
 
+@testset "CL48 (e): the config reader refuses an unknown key in [controller.search.extra] and a wrong extra value, before any run directory [closed-loop plan Sec. 3, W36]" begin
+    with_extra = (extra::AbstractDict) -> (parsed::AbstractDict) -> parsed["controller"]["search"]["extra"] = Dict{String, Any}(extra)
+    cases = (
+        # Not as the prefix of MEGA_SEARCH_POLL, which a list of the allowed names would contain.
+        ("an unknown key in [controller.search.extra]", with_extra(Dict("MEGA_SEARCH_POL" => true)), r"MEGA_SEARCH_POL(?!L)"),
+        ("a name the wrapper sets in [controller.search.extra]", with_extra(Dict("SEED" => 3)), "SEED"),
+        ("MAX_BLOCK_EVAL = 0", with_extra(Dict("MAX_BLOCK_EVAL" => 0)), "MAX_BLOCK_EVAL"),
+        # The smoke config's poll directions are ORTHO N+1 QUAD: the -7 combination.
+        ("TRIAL_POINT_MAX_ADD_UP with ORTHO N+1 QUAD", with_extra(Dict("TRIAL_POINT_MAX_ADD_UP" => 2)), "TRIAL_POINT_MAX_ADD_UP"),
+        # `extra` is now a legal entry of [controller.search], so CL18's case no longer tests an unknown key there.
+        ("an unknown key under another name in [controller.search]", (parsed::AbstractDict) -> parsed["controller"]["search"]["extras"] = 1, "controller.search"),
+        ("extra not a table", (parsed::AbstractDict) -> parsed["controller"]["search"]["extra"] = 1, "controller.search.extra"),
+    )
+    for (name, change, expected) in cases
+        @testset "$name" begin
+            root = mktempdir()
+            message = cl_refusal(() -> cl_main(cl_config(change), root))
+            @test occursin(expected, message)
+            @test isempty(readdir(root))
+        end
+    end
+    @testset "a valid table reaches NomadSettings, sorted by name" begin
+        sandbox = shared_sandbox(CL_SCRIPT)
+        config = cl_config(with_extra(Dict("MEGA_SEARCH_POLL" => true, "MAX_BLOCK_EVAL" => 3)))
+        settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(config))
+        @test settings.controller.nomad.extra == Pair{String, String}["MAX_BLOCK_EVAL" => "3", "MEGA_SEARCH_POLL" => "yes"]
+        @test isempty(call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config((parsed::AbstractDict) -> nothing))).controller.nomad.extra)
+    end
+end
+
 @testset "CL45: a column departure is refused with full_state, before any run directory, and accepted with no_correction [closed-loop plan, FullState column parameters (b), 2026-12-21; D2 MAP-5/6]" begin
     departing = (estimator::AbstractString, group::AbstractString, field::AbstractString, value::Any) ->
     cl_config() do parsed::AbstractDict
@@ -305,6 +341,121 @@ end
         @test read(joinpath(first, file)) == read(joinpath(second, file))
     end
     @test sort(readdir(first)) == sort(readdir(second))
+end
+
+"""
+    cl_number(row::AbstractDict, name::AbstractString) -> Float64
+
+The column `name` of a CSV row read by `cl_rows`, parsed as a Float64.
+"""
+cl_number(row::AbstractDict, name::AbstractString) = parse(Float64, row[name])
+
+@testset "CL47: W35's timers on CL19's smoke run: input, estimate and search per decision, the cycle-end call, blocks and load [closed-loop plan Sec. 4, CL47; Sec. 2.1 (Throughput); Sec. 3, W35]" begin
+    (; first) = cl_smoke_runs()
+    smoke = TOML.parsefile(CL_SMOKE)
+    timing = smoke["timing"]
+    # Precondition of (b): the smoke config departs from no parameter, so t_press is the
+    # base case's (haghpanah2013 Table 4, 15 s).
+    @test isempty(smoke["departures"]) && smoke["case"]["parameter_set"] == "base"
+    t_press = haghpanah2013_parameters().operating.t_press
+    decisions = cl_rows(joinpath(first, "decisions.csv"))
+    rows = cl_rows(joinpath(first, "decision_timing.csv"))
+    cycle_end = cl_rows(joinpath(first, "cycle_end_timing.csv"))
+    blocks = cl_rows(joinpath(first, "block_timing.csv"))
+    candidates = cl_rows(joinpath(first, "candidates.csv"))
+    cycles = cl_rows(joinpath(first, "cycles.csv"))
+    walls = cl_rows(joinpath(first, "timing.csv"))
+    key = (row::AbstractDict) -> (row["cycle"], row["point"])
+
+    @testset "CL47 (a): decision_timing.csv has one row per decision; input_s, estimate_s and search_s finite and > 0 [Sec. 3, W35]" begin
+        @test !isempty(decisions)
+        @test map(key, rows) == map(key, decisions)
+        for row in rows, name in ("input_s", "estimate_s", "search_s")
+            x = cl_number(row, name)
+            @test (key(row), name, isfinite(x) && x > 0) == (key(row), name, true)
+        end
+    end
+
+    @testset "CL47 (b): span_s is t_press + start for each cycle's first decision and fine for every later one [Sec. 3, W35; smoke config [timing]; haghpanah2013 Table 4]" begin
+        # Exact: t_press (15 s), start and fine (4 s) are whole seconds, so tau and the spans
+        # are exact in Float64.
+        @test isinteger(t_press) && isinteger(timing["start"]) && isinteger(timing["fine"])
+        for c in ("1", "2")
+            cycle_rows = filter(row -> row["cycle"] == c, rows)
+            @test !isempty(cycle_rows) && cycle_rows[1]["point"] == "1"
+            @test cl_number(cycle_rows[1], "span_s") == t_press + timing["start"]
+            for row in cycle_rows[2:end]
+                @test (key(row), cl_number(row, "span_s")) == (key(row), Float64(timing["fine"]))
+            end
+        end
+        # Precondition: a cycle with a later decision, so the second rule is exercised.
+        @test any(row -> row["point"] != "1", rows)
+    end
+
+    @testset "CL47 (c): cycle_end_timing.csv has one row per cycle, span_s = realised t_ads - last tau + t_bd + t_evac, times finite and > 0 [Sec. 2.1 (Throughput); cycles.csv step times]" begin
+        @test [row["cycle"] for row in cycle_end] == [row["cycle"] for row in cycles] == ["1", "2"]
+        for (row, cycle) in zip(cycle_end, cycles)
+            last_tau = maximum(cl_number(d, "tau_s") for d in decisions if d["cycle"] == row["cycle"])
+            t_ads, t_bd, t_evac = (cl_number(cycle, "duration_$(s)_s") for s in ("ads", "bd", "evac"))
+            expected = t_ads - last_tau + t_bd + t_evac
+            # The realised t_ads is NOMAD's continuous value; the span is a few rounded
+            # additions and subtractions of values of this size.
+            @test abs(cl_number(row, "span_s") - expected) <= 4 * eps(Float64) * (t_ads + t_bd + t_evac)
+            for name in ("input_s", "estimate_s")
+                x = cl_number(row, name)
+                @test (row["cycle"], name, isfinite(x) && x > 0) == (row["cycle"], name, true)
+            end
+        end
+    end
+
+    @testset "CL47 (d): per cycle, the decisions' three times and the cycle-end call's two are at most the cycle's wall_s [timed intervals disjoint and nested]" begin
+        @test [row["cycle"] for row in walls] == ["1", "2"]
+        for wall in walls
+            c = wall["cycle"]
+            inside = sum(cl_number(row, "input_s") + cl_number(row, "estimate_s") + cl_number(row, "search_s") for row in rows if row["cycle"] == c; init = 0.0)
+            ending = only(filter(row -> row["cycle"] == c, cycle_end))
+            inside += cl_number(ending, "input_s") + cl_number(ending, "estimate_s")
+            @test (c, inside <= cl_number(wall, "wall_s")) == (c, true)
+        end
+    end
+
+    @testset "CL47 (f): block_timing.csv has one row per block of candidates.csv with its count; 0 < slowest_s <= wall_s; per decision the blocks' wall_s at most search_s [timed intervals disjoint and nested]" begin
+        block_key = (row::AbstractDict) -> (row["cycle"], row["point"], row["block"])
+        counts = Dict{Tuple{String, String, String}, Int}()
+        for row in candidates
+            counts[block_key(row)] = get(counts, block_key(row), 0) + 1
+        end
+        @test !isempty(blocks)
+        @test sort(map(block_key, blocks)) == sort(collect(keys(counts)))
+        @test allunique(map(block_key, blocks))
+        for row in blocks
+            @test (block_key(row), parse(Int, row["candidates"])) == (block_key(row), get(counts, block_key(row), -1))
+            slowest, wall = cl_number(row, "slowest_s"), cl_number(row, "wall_s")
+            @test (block_key(row), 0 < slowest <= wall) == (block_key(row), true)
+        end
+        # One worker (the smoke config's [controller] workers): a block's candidates run one
+        # after another inside its run_jobs call, so a block of two or more takes longer than
+        # its slowest candidate.
+        @test smoke["controller"]["workers"] == 1
+        several = filter(row -> parse(Int, row["candidates"]) >= 2, blocks)
+        @test !isempty(several)
+        for row in several
+            @test (block_key(row), cl_number(row, "slowest_s") < cl_number(row, "wall_s")) == (block_key(row), true)
+        end
+        for row in rows
+            total = sum((cl_number(b, "wall_s") for b in blocks if key(b) == key(row)); init = 0.0)
+            @test (key(row), total <= cl_number(row, "search_s")) == (key(row), true)
+        end
+        # Every block belongs to a timed decision.
+        @test issubset(Set(map(key, blocks)), Set(map(key, rows)))
+    end
+
+    @testset "CL47 (g): timing.csv's load_1min_start and load_1min_end finite and >= 0 [Sec. 3, W35]" begin
+        for row in walls, name in ("load_1min_start", "load_1min_end")
+            x = cl_number(row, name)
+            @test (row["cycle"], name, isfinite(x) && x >= 0) == (row["cycle"], name, true)
+        end
+    end
 end
 
 """

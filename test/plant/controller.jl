@@ -1,4 +1,4 @@
-# Tests CL3, CL10-CL15, CL23 and CL33 of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W26;
+# Tests CL3, CL10-CL15, CL23, CL33 and CL47 (h) (W35; PR C) of docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W26;
 # CL33 from PR B's test list, the hard cap): the physics-only controller. CL10-CL13 and CL23 use synthetic candidate functions of
 # (t_ads, P_I) with closed-form optima and no simulation; CL3, CL14 (with FullState in
 # PR B) and CL15 run the
@@ -32,6 +32,35 @@ function CO2CaptureAdsorptionModels.estimate(
     input.state === nothing && return estimator_state, estimator_state
     controller = ControllerState(input.state, input.position, input.ledger)
     return controller, controller
+end
+
+if !@isdefined(SleepingPassthrough)
+    """
+        SleepingPassthrough <: Estimator
+
+    A test-only estimator for CL47 (h): `PlantPassthrough` whose `estimate` first waits
+    `CL47_SLEEP_S` (0.2 s) on the monotonic clock; `estimator_input` does not wait.
+    """
+    struct SleepingPassthrough <: Estimator end
+    const CL47_SLEEP_S = 0.2
+end
+
+CO2CaptureAdsorptionModels.estimator_input(observation::Observation, estimator::SleepingPassthrough) =
+    CO2CaptureAdsorptionModels.estimator_input(observation, PlantPassthrough())
+
+CO2CaptureAdsorptionModels.initial_estimator_state(estimator::SleepingPassthrough, state::PlantState, position::CyclePosition) =
+    CO2CaptureAdsorptionModels.initial_estimator_state(PlantPassthrough(), state, position)
+
+function CO2CaptureAdsorptionModels.estimate(
+        estimator::SleepingPassthrough, estimator_state::Any, input::EstimatorInput; segment_hook::Any = nothing,
+    )
+    # A wait on time_ns, not sleep(): a libuv timer can fire up to a loop tick before the
+    # requested time, and the test needs at least CL47_SLEEP_S.
+    started = time_ns()
+    while time_ns() - started < round(UInt64, CL47_SLEEP_S * 1.0e9)
+        yield()
+    end
+    return CO2CaptureAdsorptionModels.estimate(PlantPassthrough(), estimator_state, input; segment_hook)
 end
 
 """
@@ -224,6 +253,27 @@ end
         synthetic = (model::Any, controller::ControllerState, feed::FeedInput, boundaries::AbstractVector, d::CycleDecision) -> bowl(d; t_star = 14.0, P_star = 20000.0)
         policy = ClosedLoopPolicy(PlantPassthrough(), pool, controller_settings(; max_evaluations = 8), timing, driver_inputs().model.bounds, driver_inputs().p.operating; candidate = synthetic)
         @test_throws "decision point tau = 3.0 s is before tau_prev + t_solve = 4.0 s of the decision at tau_prev = 2.0 s" closed_loop_cycle(policy, timing, constant_feed(driver_inputs().feed))
+    finally
+        close(pool)
+    end
+end
+
+@testset "CL47 (h): one plan call times estimator_input as input_s and estimate as estimate_s, with an estimate that waits 0.2 s [closed-loop plan Sec. 4, CL47; Sec. 3, W35]" begin
+    timing = single_decision_timing(; start = 8.0, t_solve = 2.0, min_gap = 2.0^-6)
+    pool = WorkerPool(() -> nothing, 1)
+    try
+        synthetic = (model::Any, controller::ControllerState, feed::FeedInput, boundaries::AbstractVector, d::CycleDecision) -> bowl(d; t_star = 14.0, P_star = 30000.0)
+        policy = ClosedLoopPolicy(
+            SleepingPassthrough(), pool, controller_settings(; max_evaluations = 8), timing, driver_inputs().model.bounds,
+            driver_inputs().p.operating; candidate = synthetic,
+        )
+        (; policy_state) = closed_loop_cycle(policy, timing, constant_feed(driver_inputs().feed))
+        # The :single timing: exactly one plan call.
+        entry = only(policy_state.timings)
+        # Inequalities, no tolerance: the timer brackets estimate, which waits at least
+        # CL47_SLEEP_S, and estimator_input, which does not wait.
+        @test entry.estimate_s >= CL47_SLEEP_S
+        @test entry.input_s < CL47_SLEEP_S
     finally
         close(pool)
     end
