@@ -728,16 +728,26 @@ end
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
     @test mocca_reference_configs == joinpath.("experiments", "configs", ["mocca_reference.toml", "mocca_reference_smoke.toml"])
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
-    # The smoke config and the W19 pilot's set (MPC plan Sec. 2.15): its two configs, their
-    # one-member batch files and its manifest.
+    # The smoke config, the W19 pilot's set and the W19 official set (MPC plan Sec. 2.15): their
+    # configs, one-member batch files and manifests. The official set's labels are the launch's
+    # members, from the committed launch manifest by the launcher's rule <config stem>-r<replicate>.
     prediction_pilot = joinpath("experiments", "configs", "mpc_predictions", "pilot")
     prediction_labels = ["mpc_train_launch_test_r1-r1", "mpc_train_launch_training_r1-r1"]
+    prediction_official = joinpath("experiments", "configs", "mpc_predictions", "official")
+    launch_manifest = TOML.parsefile(joinpath(root, "experiments", "configs", "mpc_training", "launch", "cluster", "mpc_training_launch.toml"))
+    official_labels = ["$(splitext(basename(m["config"]))[1])-r$k" for m in launch_manifest["members"] for k in 1:m["replicates"]]
     @test mpc_prediction_configs == [
+        sort!(joinpath.(prediction_official, ["mpc_predictions_official_$label.toml" for label in official_labels]));
         joinpath.(prediction_pilot, ["mpc_predictions_pilot_$label.toml" for label in prediction_labels]);
         joinpath("experiments", "configs", "mpc_predictions_smoke.toml")
     ]
-    @test mpc_prediction_generated["batches"] == joinpath.(prediction_pilot, "batch", ["sources_pilot_$label.toml" for label in prediction_labels])
-    @test mpc_prediction_generated["manifests"] == [joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml")]
+    @test mpc_prediction_generated["batches"] == [
+        sort!(joinpath.(prediction_official, "batch", ["sources_official_$label.toml" for label in official_labels]));
+        joinpath.(prediction_pilot, "batch", ["sources_pilot_$label.toml" for label in prediction_labels])
+    ]
+    @test mpc_prediction_generated["manifests"] == [
+        joinpath(prediction_official, "cluster", "mpc_predictions_official.toml"), joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml"),
+    ]
     # The smoke config only: the kept run's config waits for the user's criterion (W21).
     @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
     # W39: the main and confirmation templates and the smoke config (CL53).
