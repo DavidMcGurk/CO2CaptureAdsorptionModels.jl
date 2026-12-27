@@ -1,60 +1,20 @@
 # Tests CL6, CL16-CL19, CL39, CL45 and CL47 (a)-(d), (f), (g) (W35; PR C) of
 # docs/plans/mpc-closed-loop-harness.md, Sec. 4 (W27; PR B):
 # the closed-loop script experiments/closed_loop.jl, its config reader and its smoke runs
-# with each estimator, on the N = 10 plant and N = 5 controller of
+# with each estimator; UF20 and UF24 of docs/plans/mpc-ukf-filter.md (the ukf estimator's
+# reader and timing check, W34), on the N = 10 plant and N = 5 controller of
 # experiments/configs/closed_loop_smoke.toml. Runs write only under temporary results
 # roots (RESULTS_ROOT).
 using CO2CaptureAdsorptionModels
+using CO2CaptureAdsorptionModels: on_step_grid
+using LinearAlgebra: diagm
 using Test
 using TOML
 
 @isdefined(call_sandbox) || include("sandbox.jl")
 @isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
 @isdefined(test_overlaps) || include(joinpath("plant", "mapping_helpers.jl"))
-
-if !@isdefined(CL_RUNS)
-    const CL_SCRIPT = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "closed_loop.jl")
-    const CL_SMOKE = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "closed_loop_smoke.toml")
-    # Outputs that record time or the machine: left out of the byte comparison of CL19.
-    # W21c (W35) adds cycle_end_timing.csv and block_timing.csv, timing files like
-    # decision_timing.csv (closed-loop plan Sec. 3, Changes to existing files).
-    const CL_TIMED_OUTPUTS = (
-        "provenance.toml", "timing.csv", "decision_timing.csv", "load_timing.toml", "controller_css_timing.csv",
-        "cycle_end_timing.csv", "block_timing.csv",
-    )
-    const CL_OUTPUTS = (
-        "cycles.csv", "decisions.csv", "candidates.csv", "estimates.csv", "decision_timing.csv", "timing.csv",
-        "states_index.csv", "states_0001.bin", "mismatch.toml", "load_timing.toml", "controller_start.bin",
-        "controller_css.csv", "config.toml", "provenance.toml", "cycle_end_timing.csv", "block_timing.csv",
-    )
-    const CL_RUNS = Dict{String, Any}()
-end
-
-"""
-    cl_config(change::Function) -> String
-
-A copy of the smoke config changed by `change(parsed)` (julia_threads set to this
-session's), in a new temporary directory under the same file name.
-"""
-function cl_config(change::Function)
-    parsed = TOML.parsefile(CL_SMOKE)
-    parsed["execution"]["julia_threads"] = Threads.nthreads()
-    change(parsed)
-    path = joinpath(mktempdir(), basename(CL_SMOKE))
-    open(io -> TOML.print(io, parsed), path, "w")
-    return path
-end
-
-"""
-    cl_main(config::AbstractString, root::AbstractString) -> String
-
-The script's `main(config)` in the shared sandbox with `RESULTS_ROOT` set to `root`.
-"""
-function cl_main(config::AbstractString, root::AbstractString)
-    return withenv("RESULTS_ROOT" => root) do
-        Base.invokelatest(sandbox_global(shared_sandbox(CL_SCRIPT), :main), config)
-    end
-end
+@isdefined(cl_config) || include("closed_loop_helpers.jl")
 
 """
     cl_smoke_runs() -> NamedTuple
@@ -93,17 +53,6 @@ function cl_full_state_runs()
     return CL_RUNS["full_state"]
 end
 
-"""
-    cl_rows(path::AbstractString) -> Vector{Dict{String, String}}
-
-The rows of the CSV file at `path`, by column name (no field holds a comma outside quotes
-in the columns read here).
-"""
-function cl_rows(path::AbstractString)
-    lines = filter(!isempty, readlines(path))
-    header = split(first(lines), ',')
-    return [Dict(zip(header, split(line, ','))) for line in lines[2:end]]
-end
 
 """
     cl_identical(a::Any, b::Any) -> Bool
@@ -154,7 +103,7 @@ end
         ("[timing] extra entry (a plant table)", (parsed::AbstractDict) -> parsed["timing"]["extra"] = 1, "extra"),
         ("[excitation] present", (parsed::AbstractDict) -> parsed["excitation"] = Dict{String, Any}("policy" => "nominal"), "excitation"),
         ("fine below t_solve", (parsed::AbstractDict) -> parsed["timing"]["fine"] = 2.0, "fine"),
-        ("an unknown estimator", (parsed::AbstractDict) -> parsed["estimator"]["kind"] = "ukf", "ukf"),
+        ("an unknown estimator", (parsed::AbstractDict) -> parsed["estimator"]["kind"] = "kalman", "kalman"),
         ("an unknown rung", (parsed::AbstractDict) -> parsed["rung"]["kind"] = "stochastic", "stochastic"),
         ("an unknown poll direction", (parsed::AbstractDict) -> parsed["controller"]["search"]["direction_type"] = "SIDEWAYS", "direction_type"),
     )
@@ -213,6 +162,129 @@ end
         settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(config))
         @test settings.controller.nomad.extra == Pair{String, String}["MAX_BLOCK_EVAL" => "3", "MEGA_SEARCH_POLL" => "yes"]
         @test isempty(call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config((parsed::AbstractDict) -> nothing))).controller.nomad.extra)
+    end
+end
+
+@testset "UF24: the W34 reader: [estimator] kind = \"ukf\" with its [estimator.ukf] table of exact keys is accepted and builds FilterNoise from block and signal variances; a missing or unknown key, update_every < 1, the table with another kind and the noise errors of FilterNoise are refused naming the key, before any run directory [filter plan W34, W33; question 5 (a) format, PROVISIONAL]" begin
+    sandbox = shared_sandbox(CL_SCRIPT)
+    @testset "accepted: the settings and the noise matrices, by hand" begin
+        parsed = cl_ukf!(TOML.parsefile(cl_config((parsed::AbstractDict) -> nothing)))
+        settings = call_sandbox(sandbox, :closed_loop_settings, parsed)
+        @test settings.estimator === :ukf && settings.state_access === false
+        u = settings.ukf
+        @test (u.alpha, u.beta, u.kappa, u.update_every) == (1.0, 2.0, 0.0, 1)
+        noise = u.noise
+        @test noise isa FilterNoise{Float64}
+        N = parsed["controller"]["numerics"]["ncells"]
+        @test N == 5
+        # Each block's variance on the diagonal of its N cells, zero off the diagonal.
+        P0_blocks = parsed["estimator"]["ukf"]["noise"]["P0"]
+        R_v_blocks = parsed["estimator"]["ukf"]["noise"]["R_v_rate"]
+        @test noise.P0 == diagm([P0_blocks[k] for k in 1:6 for _ in 1:N])
+        @test noise.R_v_rate == diagm([R_v_blocks[k] for k in 1:6 for _ in 1:N])
+        @test noise.R_n == diagm(parsed["estimator"]["ukf"]["noise"]["R_n"])
+        @test size(noise.R_n) == (14, 14)
+        @test call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config((parsed::AbstractDict) -> nothing))).ukf === nothing
+    end
+    noise_of = (parsed::AbstractDict) -> parsed["estimator"]["ukf"]["noise"]
+    cases = (
+        ("a missing key (kappa)", (parsed::AbstractDict) -> delete!(cl_ukf!(parsed)["estimator"]["ukf"], "kappa"), ("estimator.ukf", "kappa")),
+        ("an unknown key in [estimator.ukf]", (parsed::AbstractDict) -> (cl_ukf!(parsed)["estimator"]["ukf"]["extra"] = 1), ("estimator.ukf", "extra")),
+        ("an unknown key in [estimator.ukf.noise]", (parsed::AbstractDict) -> (noise_of(cl_ukf!(parsed))["extra"] = 1), ("estimator.ukf.noise", "extra")),
+        ("a missing [estimator.ukf.noise] key (R_n)", (parsed::AbstractDict) -> delete!(noise_of(cl_ukf!(parsed)), "R_n"), ("estimator.ukf.noise", "R_n")),
+        ("no [estimator.ukf] with kind ukf", (parsed::AbstractDict) -> delete!(cl_ukf!(parsed)["estimator"], "ukf"), ("estimator.ukf",)),
+        ("update_every = 0", (parsed::AbstractDict) -> (cl_ukf!(parsed)["estimator"]["ukf"]["update_every"] = 0), ("update_every",)),
+        ("[estimator.ukf] with kind no_correction", (parsed::AbstractDict) -> (cl_ukf!(parsed)["estimator"]["kind"] = "no_correction"), ("estimator.ukf", "no_correction")),
+        ("a P0 block of zero variance (FilterNoise)", (parsed::AbstractDict) -> cl_ukf!(parsed; blocks_P0 = [1.0e-4, 0.0, 1.0e-4, 1.0e-4, 1.0, 1.0]), ("P0 is not positive definite", "logit y_CO2 cell 1")),
+        ("a negative R_n variance (FilterNoise)", (parsed::AbstractDict) -> (noise_of(cl_ukf!(parsed))["R_n"][3] = -1.0), ("R_n is not positive definite", "P@0.0")),
+        ("an R_n of the wrong length", (parsed::AbstractDict) -> cl_ukf!(parsed; R_n = fill(1.0e-4, 13)), ("estimator.ukf.noise", "R_n", "14")),
+        ("a P0 of the wrong length", (parsed::AbstractDict) -> cl_ukf!(parsed; blocks_P0 = fill(1.0e-4, 5)), ("estimator.ukf.noise", "P0", "6")),
+    )
+    for (name, change, expected) in cases
+        @testset "refused: $name" begin
+            root = mktempdir()
+            message = cl_refusal(() -> cl_main(cl_config(change), root))
+            @test all(text -> occursin(text, message), expected)
+            all(text -> occursin(text, message), expected) || @info "message" message
+            @test isempty(readdir(root))
+        end
+    end
+end
+
+@testset "UF20: the ukf estimator's timing check: start a positive multiple of the sampling interval, fine and coarse multiples of it, and the decision times on the controller's step grid; [timing] delay = \"modelled\" refused until harness row 11a; each refusal names the key and its value before any run directory; the smoke and phase-B timings are accepted [filter plan question 4 (revised 2026-12-24); estimate-step table UF20]" begin
+    sandbox = shared_sandbox(CL_SCRIPT)
+    smoke = TOML.parsefile(CL_SMOKE)
+    c = smoke["controller"]["numerics"]
+    controller_grid = (t::Real) -> on_step_grid(t; max_dt = c["max_dt"], first_dt = c["first_dt"], min_dt = c["min_dt"])
+    # Preconditions: the smoke config's controller numerics are those named in the row, on
+    # whose grid 0.75 and 1.55 s are points and 1 s is not.
+    @test (c["max_dt"], c["first_dt"]) == (1.0, 0.05)
+    @test controller_grid(0.75) && controller_grid(1.55) && !controller_grid(1.0)
+    timing! = (parsed::AbstractDict, entries::Pair...) -> foreach(e -> (parsed["timing"][first(e)] = last(e)), entries)
+    cases = (
+        ("start = 0", (parsed::AbstractDict) -> timing!(parsed, "start" => 0.0), ("start = 0.0 s",)),
+        ("start = 3 with a sampling interval of 2 s", (parsed::AbstractDict) -> timing!(parsed, "start" => 3.0), ("start = 3.0 s", "sampling_interval = 2.0 s")),
+        # t_solve 2 s, so that fine >= t_solve holds and only the filter's check refuses.
+        ("fine = 3 with a sampling interval of 2 s", (parsed::AbstractDict) -> timing!(parsed, "fine" => 3.0, "t_solve" => 2.0), ("fine = 3.0 s", "sampling_interval = 2.0 s")),
+        ("coarse = 5 with a sampling interval of 2 s", (parsed::AbstractDict) -> timing!(parsed, "coarse" => 5.0), ("coarse = 5.0 s", "sampling_interval = 2.0 s")),
+        # Plant grid 1, 2, 3, ... (first_dt = max_dt = 1 s), so that only the controller's grid refuses 1 s.
+        (
+            "start = 1 with a sampling interval of 1 s, off the controller's grid",
+            function (parsed::AbstractDict)
+                timing!(parsed, "start" => 1.0)
+                parsed["measurements"]["sampling_interval"] = 1.0
+                parsed["numerics"]["first_dt"] = 1.0
+            end,
+            ("start = 1.0 s", "controller"),
+        ),
+        # Plant grid 0.5, 1, 1.5, ... (first_dt = max_dt = 0.5 s), sampling every 0.5 s: 4.5 s
+        # passes every check but the controller grid's (max_dt 1 s).
+        (
+            "fine = 4.5, not a multiple of the controller's max_dt",
+            function (parsed::AbstractDict)
+                timing!(parsed, "fine" => 4.5, "coarse" => 4.5, "t_solve" => 4.5)
+                parsed["measurements"]["sampling_interval"] = 0.5
+                parsed["numerics"]["first_dt"] = 0.5
+                parsed["numerics"]["max_dt"] = 0.5
+            end,
+            ("fine = 4.5 s", "controller"),
+        ),
+        # The smoke timing (fine = coarse = t_solve = 4 s) under a constant 4 s modelled delay,
+        # which no_correction accepts; the ukf estimator refuses it until harness row 11a.
+        (
+            "[timing] delay = \"modelled\"",
+            function (parsed::AbstractDict)
+                parsed["timing"]["delay"] = "modelled"
+                parsed["delay_model"] = Dict{String, Any}(
+                    "form" => "rounds", "c_0" => 4.0, "c_r" => 0.0, "c_c" => 0.0, "c_N" => 0.0,
+                    "workers" => 1, "t_solve_launch" => 2.0, "source" => "test table (UF20)",
+                )
+            end,
+            ("delay = \"modelled\"", "ukf estimator", "row 11a"),
+        ),
+    )
+    for (name, change, expected) in cases
+        @testset "refused: $name; the same timing accepted with no_correction" begin
+            root = mktempdir()
+            message = cl_refusal(() -> cl_main(cl_config((parsed::AbstractDict) -> change(cl_ukf!(parsed))), root))
+            @test all(text -> occursin(text, message), expected)
+            all(text -> occursin(text, message), expected) || @info "message" message
+            @test isempty(readdir(root))
+            # Control: only the filter's check refuses it.
+            settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config(change)))
+            @test settings.estimator === :no_correction
+        end
+    end
+    @testset "accepted: the smoke timing (start 4 s, every 4 s, sampling every 2 s)" begin
+        settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config(cl_ukf!)))
+        @test settings.estimator === :ukf && settings.timing.start == 4.0
+    end
+    @testset "accepted: the phase-B config (closed_loop_phase_b_r8.toml) with kind = \"ukf\"" begin
+        phase_b = TOML.parsefile(joinpath(dirname(CL_SMOKE), "closed_loop", "phase_b", "closed_loop_phase_b_r8.toml"))
+        settings = call_sandbox(sandbox, :closed_loop_settings, cl_ukf!(deepcopy(phase_b)))
+        @test settings.estimator === :ukf && settings.timing.start == phase_b["timing"]["start"]
+        @test settings.training.measurements.sampling_interval == phase_b["measurements"]["sampling_interval"]
+        @test settings.controller_numerics.ncells == 30 && size(settings.ukf.noise.P0) == (180, 180)
     end
 end
 

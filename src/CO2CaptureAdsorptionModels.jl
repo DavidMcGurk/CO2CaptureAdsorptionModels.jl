@@ -10,7 +10,7 @@ module CO2CaptureAdsorptionModels
 
 using Dates: Dates, DateTime, UTC, now
 using ForwardDiff: ForwardDiff
-using LinearAlgebra: BLAS, I, PosDefException, Symmetric, cholesky, diag, dot, eigen, tr
+using LinearAlgebra: BLAS, I, PosDefException, Symmetric, cholesky, diag, dot, eigen, issuccess, tr
 import Optim
 using SpecialFunctions: erf, erfinv
 import Mocca
@@ -51,9 +51,13 @@ include("plant/uss_map.jl")
 include("plant/excitation.jl")
 include("plant/driver.jl")
 include("plant/predict.jl")
+# ukf.jl before estimator.jl: the filter of W32 is built on its core; ukf_estimator.jl after
+# controller.jl, whose WorkerPool the filter holds.
+include("plant/ukf.jl")
 include("plant/estimator.jl")
 include("plant/nomad.jl")
 include("plant/controller.jl")
+include("plant/ukf_estimator.jl")
 include("plant/state_io.jl")
 include("gp/data.jl")
 include("gp/sparse.jl")
@@ -110,6 +114,8 @@ export PredictedCycle, CyclePrediction, predict_cycle
 # W18: the independent state, the filter's transforms and the move into Mocca's bounds.
 export independent_state, from_independent, to_unconstrained, from_unconstrained
 export BoundCounts, merge_counts, move_into_bounds
+export UnscentedWeights, sigma_points, unscented_predict, unscented_update
+export FilterNoise, UnscentedFilter, UnscentedState, SigmaPointFailed
 export NomadSettings, NomadEvaluation, NomadOutcome, nomad_search
 export ControllerSettings, admissible_set, CandidateRow, merit, WorkerPool, SearchResult, BlockTiming, search_decision, CandidateRefused
 export predicted_outcome, ClosedLoopPolicy, initial_closed_loop_state, end_cycle, decision_seed

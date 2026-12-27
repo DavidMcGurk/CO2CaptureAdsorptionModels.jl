@@ -13,6 +13,16 @@ Closed-loop plan Sec. 2.2.
 abstract type Estimator end
 
 """
+    call_diagnostics(before::Any, after::Any) -> Nothing
+
+The diagnostics of one estimator call from the estimator state `before` to `after`, which
+the closed-loop script writes: `nothing` for an estimator that keeps none (`FullState`,
+`NoCorrection`). The unscented filter's method returns its updates and the moves of its
+controller state (filter plan W34; D006).
+"""
+call_diagnostics(before::Any, after::Any) = nothing
+
+"""
     NoCorrection{M <: CycleModel} <: Estimator
 
 The controller's own `model` run open loop through the measured inputs, with no
@@ -199,28 +209,89 @@ function controller_end(model::CycleModel, piece::InputPiece)
 end
 
 """
-    propagate(model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece}; segment_hook::Any = nothing) -> Tuple{PlantState, CyclePosition, Vector{<:SegmentRecord}}
+    next_step(step::Symbol) -> Symbol
 
-The state and position after advancing `model` from `state` at `position` through
-`pieces`, one `advance_until` segment per piece under the piece's decision and measured
-feed, each to `controller_end` of the piece, and the segment records in order. A piece
-whose end falls at or before the current time is merged into the next, whose feed then
-applies from there. Every segment starts through the refusing `set_state`, so a state
-with a value outside Mocca's bounds is refused, not moved (a filter's sigma point goes
-through `move_into_bounds` first). `segment_hook`, if given, is called with each segment
-record. With no pieces, the inputs are returned unchanged with no records. `ArgumentError`,
-before anything is simulated, if the first piece does not start at `position` (the step
-and the controller-grid point of its start); the errors of `advance_until`. Closed-loop
-plan Sec. 2.2; filter plan's shared segmentation helper.
+The step after `step` in `CYCLE_STEPS`, pressurisation after evacuation.
 """
-function propagate(
-        model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece};
-        segment_hook::Any = nothing,
+next_step(step::Symbol) = CYCLE_STEPS[mod1(step_index(step) + 1, length(CYCLE_STEPS))]
+
+"""
+    segment_ends(model::CycleModel, position::CyclePosition, pieces::AbstractVector{<:InputPiece}, stops::AbstractVector{<:Tuple{Symbol, Real}}) -> Vector{<:Tuple{Real, InputPiece, Bool}}
+
+The segments `propagate` runs from `position` through `pieces`, as `(t_end, piece,
+restart)` in order, without simulating: each piece to `controller_end` of the piece, a
+piece whose end falls at or before the current time merged into the next; and each of
+`stops` (step, step-local time in s, in time order) that falls strictly inside a segment
+splits it there, exactly, under that segment's piece. A stop on a segment's end adds
+nothing; so does a stop at the end of the span, whether written as the step's end
+`(step, D)` or, as `CyclePosition` writes a step's end, as the next step at 0 s.
+`restart` is `true` only for a segment that starts at such a stop off the controller's
+step grid (`on_step_grid` with the model's numerics): its report steps restart the ramp
+from `first_dt` (`advance_until`'s `restart_ramp`; filter plan question 9 (c), D012).
+`ArgumentError` naming the first stop not reached in order inside the span of the pieces.
+"""
+function segment_ends(
+        model::CycleModel, position::CyclePosition, pieces::AbstractVector{<:InputPiece},
+        stops::AbstractVector{<:Tuple{Symbol, Real}},
     )
-    isempty(pieces) && return state, position, SegmentRecord{typeof(position.elapsed)}[]
+    T = promote_type(typeof(position.elapsed), fieldtype(eltype(pieces), :t_end), fieldtype(eltype(stops), 2))
+    ends = Tuple{T, eltype(pieces), Bool}[]
+    (; max_dt, first_dt, min_dt) = model.numerics
+    step, elapsed = position.step, T(position.elapsed)
+    k = firstindex(stops)
+    # Whether the current segment starts at a stop off the grid.
+    restart = false
+    for piece in pieces
+        t_end = T(controller_end(model, piece))
+        t_end > elapsed || continue
+        while k <= lastindex(stops) && first(stops[k]) === step && elapsed <= last(stops[k]) <= t_end
+            t_stop = T(last(stops[k]))
+            if elapsed < t_stop < t_end
+                push!(ends, (t_stop, piece, restart))
+                elapsed = t_stop
+                restart = !on_step_grid(t_stop; max_dt, first_dt, min_dt)
+            end
+            k += 1
+        end
+        push!(ends, (t_end, piece, restart))
+        restart = false
+        if t_end == step_duration(model.p.operating, step, piece.decision)
+            step, elapsed = next_step(step), zero(T)
+        else
+            elapsed = t_end
+        end
+    end
+    while k <= lastindex(stops) && first(stops[k]) === step && last(stops[k]) == elapsed
+        k += 1
+    end
+    k <= lastindex(stops) && throw(
+        ArgumentError(
+            "stop at step $(first(stops[k])), $(with_unit(last(stops[k]), "s")) does not lie, in time order, " *
+                "inside the span of the input's pieces from step $(position.step), $(with_unit(position.elapsed, "s"))",
+        ),
+    )
+    return ends
+end
+
+"""
+    input_segments(model::CycleModel, position::CyclePosition, pieces::AbstractVector{<:InputPiece}, stops::AbstractVector{<:Tuple{Symbol, Real}}) -> Vector{<:Tuple{Real, InputPiece, Bool}}
+
+The checks `propagate` makes before anything is simulated, and its segments `(t_end,
+piece, restart)`: an empty list for no pieces (`ArgumentError` naming the first stop if
+there are stops), otherwise `segment_ends`, after an `ArgumentError` if the first piece
+does not start at `position` (the step and the controller-grid point of its start).
+"""
+function input_segments(
+        model::CycleModel, position::CyclePosition, pieces::AbstractVector{<:InputPiece},
+        stops::AbstractVector{<:Tuple{Symbol, Real}},
+    )
+    if isempty(pieces)
+        isempty(stops) || throw(
+            ArgumentError("stop at step $(first(first(stops))), $(with_unit(last(first(stops)), "s")) given with no input pieces"),
+        )
+        return Tuple{typeof(position.elapsed), eltype(pieces), Bool}[]
+    end
     first_piece = first(pieces)
-    # The records' number type, known from the arguments, as advance_to builds it.
-    records = SegmentRecord{record_type(model, first_piece.decision, first_piece.feed, position.elapsed, first_piece.t_end)}[]
     start = iszero(first_piece.t_start) ? first_piece.t_start : snap_to_grid(first_piece.t_start, model.numerics)
     first_piece.step === position.step && start == position.elapsed || throw(
         ArgumentError(
@@ -228,10 +299,26 @@ function propagate(
                 "the estimator is at step $(position.step), $(with_unit(position.elapsed, "s"))",
         ),
     )
-    for piece in pieces
-        t_end = controller_end(model, piece)
-        t_end > position.elapsed || continue
-        state, position, record = advance_until(model, state, position, t_end, piece.decision, piece.feed)
+    return segment_ends(model, position, pieces, stops)
+end
+
+"""
+    advance_segments(model::CycleModel, state::PlantState, position::CyclePosition, segments::AbstractVector{<:Tuple{Real, InputPiece, Bool}}; segment_hook::Any = nothing) -> Tuple{PlantState, CyclePosition, Vector{<:SegmentRecord}}
+
+The state and position after advancing `model` from `state` at `position` through
+`segments`, `(t_end, piece, restart)` as `input_segments` plans them: one `advance_until`
+per segment to `t_end` (s, step-local) under the piece's decision and measured feed, with
+`restart_ramp = restart`; and the segment records in order. `segment_hook`, if given, is
+called with each record. No segments: the inputs, with no records. The errors of
+`advance_until`. Filter plan Sec. 2, Process model; question 9 (c).
+"""
+function advance_segments(
+        model::CycleModel, state::PlantState, position::CyclePosition,
+        segments::AbstractVector{<:Tuple{Real, InputPiece, Bool}}; segment_hook::Any = nothing,
+    )
+    records = SegmentRecord{segments_record_type(model, position, segments)}[]
+    for (t_end, piece, restart) in segments
+        state, position, record = advance_until(model, state, position, t_end, piece.decision, piece.feed; restart_ramp = restart)
         segment_hook === nothing || segment_hook(record)
         push!(records, record)
     end
@@ -239,11 +326,74 @@ function propagate(
 end
 
 """
+    segments_record_type(model::CycleModel, position::CyclePosition, segments::AbstractVector{<:Tuple{Real, InputPiece, Bool}}) -> Type{<:Real}
+
+The number type of the records of `segments` from `position`: `record_type` of a
+segment's piece (decision, feed and end, one number type `P`) from `position.elapsed`,
+promoted with the segments' end type, known from the argument types alone.
+"""
+function segments_record_type(
+        model::CycleModel{V, U, W}, position::CyclePosition, segments::AbstractVector{<:Tuple{T, InputPiece{P}, Bool}},
+    ) where {V <: Real, U <: Real, W <: Real, T <: Real, P <: Real}
+    return promote_type(V, float(U), W, P, typeof(position.elapsed), T)
+end
+
+"""
+    propagate(model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece}; segment_hook::Any = nothing, stops::AbstractVector{<:Tuple{Symbol, Real}} = Tuple{Symbol, typeof(position.elapsed)}[]) -> Tuple{PlantState, CyclePosition, Vector{<:SegmentRecord}}
+
+The state and position after advancing `model` from `state` at `position` through
+`pieces`, one `advance_until` segment per piece under the piece's decision and measured
+feed, each to `controller_end` of the piece, and the segment records in order: the plan
+of `input_segments` run by `advance_segments`. A piece whose end falls at or before the
+current time is merged into the next, whose feed then applies from there. Each of
+`stops`, `(step, t)` with `t` step-local in s and in time order, that falls strictly
+inside a segment ends a segment there exactly, not moved to the controller grid (the
+filter's sample and update times; D012), under that segment's piece; a stop on a
+segment's end adds nothing (`segment_ends`). The segment after a stop off the controller
+grid restarts the step ramp from `first_dt` (filter plan question 9 (c), D012). Without
+stops the segments are those of the pieces alone, on the step's grid. Every segment
+starts through the refusing `set_state`, so a state with a value outside Mocca's bounds
+is refused, not moved (a filter's sigma point goes through `move_into_bounds` first).
+`segment_hook`, if given, is called with each segment record. With no pieces (and no
+stops), the inputs are returned unchanged with no records. `ArgumentError`, before
+anything is simulated (`input_segments`), if the first piece does not start at
+`position` (the step and the controller-grid point of its start) or a stop does not lie,
+in order, inside the span of the pieces; the errors of `advance_until`. Closed-loop plan
+Sec. 2.2; filter plan's shared segmentation helper.
+"""
+function propagate(
+        model::CycleModel, state::PlantState, position::CyclePosition, pieces::AbstractVector{<:InputPiece};
+        segment_hook::Any = nothing, stops::AbstractVector{<:Tuple{Symbol, Real}} = Tuple{Symbol, typeof(position.elapsed)}[],
+    )
+    segments = input_segments(model, position, pieces, stops)
+    isempty(pieces) && return state, position, SegmentRecord{typeof(position.elapsed)}[]
+    return advance_segments(model, state, position, segments; segment_hook)
+end
+
+"""
+    fold_head(model::CycleModel, head::Ledger, records::AbstractVector{<:SegmentRecord}) -> Ledger
+
+`head`, the ledger of the cycle so far (mol, J, s), with the ledger of each of `records`
+(`segment_ledger` on `model`) added in order, restarted from zero at each segment that
+starts a cycle (`:press` at 0 s). Closed-loop plan Sec. 2.2; filter plan Sec. 2, Head and
+inventory.
+"""
+function fold_head(model::CycleModel, head::Ledger, records::AbstractVector{<:SegmentRecord})
+    for record in records
+        if record.step === :press && iszero(record.t_start)
+            head = Ledger(zero(head.n), zero(head.E), zero(head.duration))
+        end
+        head = combine(head, segment_ledger(model, record))
+    end
+    return head
+end
+
+"""
     estimate(estimator::NoCorrection, estimator_state::ControllerState, input::EstimatorInput; segment_hook::Any = nothing) -> Tuple{ControllerState, ControllerState}
 
 The controller state after advancing the estimator's model from `estimator_state`
 through the input pieces by `propagate`. The head is the cycle's ledger folded segment by
-segment from zero, restarted at each segment that starts a cycle (`:press` at zero).
+segment (`fold_head`), restarted at each segment that starts a cycle (`:press` at zero).
 `segment_hook`, if given, is called with each segment record. The new controller state is
 also the estimator's new state. The errors of `propagate`. Closed-loop plan Sec. 2.2.
 """
@@ -253,12 +403,6 @@ function estimate(
     model = estimator.model
     (; state, position, head) = estimator_state
     state, position, records = propagate(model, state, position, input.pieces; segment_hook)
-    for record in records
-        if record.step === :press && iszero(record.t_start)
-            head = Ledger(zero(head.n), zero(head.E), zero(head.duration))
-        end
-        head = combine(head, segment_ledger(model, record))
-    end
-    controller = ControllerState(state, position, head)
+    controller = ControllerState(state, position, fold_head(model, head, records))
     return controller, controller
 end

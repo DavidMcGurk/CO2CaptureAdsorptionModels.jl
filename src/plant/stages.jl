@@ -380,6 +380,30 @@ function segment_steps(t_start::Real, t_end::Real; max_dt::Real, first_dt::Real,
 end
 
 """
+    restarted_grid(t_start::Real, t_end::Real; max_dt::Real, first_dt::Real, min_dt::Real) -> Vector{<:Real}
+
+The end times (s, step-local) of the report steps of the segment (`t_start`, `t_end`] of
+a step when the segment restarts the step ramp at `t_start`: layout P3 from 0 over the
+segment's length (`step_grid(0, t_end - t_start)`, its short-step rule included), every
+point but the last shifted by `t_start`, then `t_end` itself. A shifted point that rounds
+to `t_end` or beyond is dropped. The first report step is `first_dt` unless the segment
+is shorter than the first doubling point allows. The growth limit is not applied here.
+Errors are those of `check_segment` and `step_grid`. Filter plan question 9 (c); D012.
+"""
+function restarted_grid(t_start::Real, t_end::Real; max_dt::Real, first_dt::Real, min_dt::Real)
+    check_segment(t_start, t_end)
+    V = float(promote_type(typeof(t_start), typeof(t_end), typeof(max_dt), typeof(first_dt), typeof(min_dt)))
+    relative = step_grid(zero(V), V(t_end) - V(t_start); max_dt, first_dt, min_dt)
+    points = V[]
+    for g in relative[1:(end - 1)]
+        point = V(t_start) + g
+        point < t_end && push!(points, point)
+    end
+    push!(points, V(t_end))
+    return points
+end
+
+"""
     growth_break(steps::AbstractVector{<:Real}) -> Union{Nothing, Int}
 
 The position of the first report step (s) more than `MAX_STEP_GROWTH` times the one

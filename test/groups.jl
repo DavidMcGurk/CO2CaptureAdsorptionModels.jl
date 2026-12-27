@@ -209,6 +209,19 @@ const FAST_GROUPS = [
         # W39 of W21c: the decision-timing report on fabricated batches (CL52).
         "decision_timing_report.jl",
     ],
+    # The filter plan, in its own process for the Stop hook's time limit. W31: the generic
+    # UKF core of src/plant/ukf.jl on vectors, with linear callables (UF1, UF2, UF2b,
+    # UF6-core, UF10); no Mocca fixture. W32 and W33, the plumbing without the update:
+    # propagate's exact stops and their ramp restart, FilterNoise and Q per second,
+    # UnscentedFilter and its sigma-point jobs on the worker pool (UF4, UF5, UF8,
+    # UF12-UF18), on N = 5 controller models of the plant fixture's case. UF20 and UF24
+    # (the reader of W34) are in closed_loop.jl, group "closed_loop". UF11, the smoke closed
+    # loop of experiments/closed_loop.jl with the filter (about 2.5 min, measured 2026-12-24).
+    "ukf" => [
+        "plant/ukf.jl",
+        "plant/ukf_estimator.jl",
+        "closed_loop_ukf.jl",
+    ],
 ]
 
 # (earlier, later, reason): both files in the same group, `earlier` listed first.
