@@ -9,6 +9,9 @@ const GP_INPUTS = Dict{String, Function}(
     "t_ads_previous_s" => s -> s.t_ads_previous_s, "P_I_previous_Pa" => s -> s.P_I_previous_Pa,
 )
 
+# The inputs set by the decision; every other input is fixed at a state (`gp_fixed`).
+const GP_DECISION_INPUTS = ("t_ads_s", "P_I_Pa")
+
 # The outputs a model can predict, by field of `GPSample`.
 const GP_OUTPUTS = ("Pu", "Re", "beta")
 
@@ -113,14 +116,57 @@ function choose_inducing_count(scores::AbstractDict{<:Integer, <:Real}, toleranc
 end
 
 """
+    gp_fixed(sample::GPSample) -> Dict{String, Float64}
+
+The inputs of the state of `sample` other than the decision (`GP_DECISION_INPUTS`), read
+as `gp_input_matrix` reads them: tau_s (s), y_feed (1), v_feed_m_s (m s^-1),
+N_bed_CO2_mol (mol, gas plus adsorbed), T_mean_K and T_w_mean_K (K), Pu_previous (1),
+t_ads_previous_s (s) and P_I_previous_Pa (Pa). PSE GP plan Sec. 8; test list 6 SD4.
+"""
+gp_fixed(sample::GPSample) = Dict(n => GP_INPUTS[n](sample) for n in keys(GP_INPUTS) if !(n in GP_DECISION_INPUTS))
+
+"""
+    gp_input_row(fit::GPFit, fixed::AbstractDict{<:AbstractString, <:Real}, d::CycleDecision) -> Matrix
+
+The 1 x length(fit.inputs) input row of `fit` for the candidate `d`, columns in
+`fit.inputs` order: t_ads_s (s) and P_I_Pa (Pa) from `d`, even if `fixed` holds them, and
+every other input from `fixed` (units as in `gp_fixed`). PSE GP plan Sec. 8.
+"""
+function gp_input_row(fit::GPFit, fixed::AbstractDict{<:AbstractString, <:Real}, d::CycleDecision)
+    return reshape([n == "t_ads_s" ? d.t_ads : n == "P_I_Pa" ? d.P_I : fixed[n] for n in fit.inputs], 1, :)
+end
+
+"""
+    gp_candidate_predictions(fits::NamedTuple{(:Pu, :Re, :beta)}, fixed::AbstractDict{<:AbstractString, <:Real}, d::CycleDecision, prediction::Any) -> NamedTuple
+
+The predictive means and the Pu sd of the fitted models `fits` (one per output) for the
+candidate `d` at the state `fixed` (`gp_input_row`): `(; mu_Pu, sd_Pu, mu_Re, mu_beta)`,
+all 1. `prediction` holds the physics prediction of each output (fields Pu, Re, beta) for
+models with physics, and is ignored (`nothing` for M1) otherwise. No margin is applied.
+PSE GP plan Sec. 8 and question 6.
+"""
+function gp_candidate_predictions(
+        fits::NamedTuple{(:Pu, :Re, :beta)}, fixed::AbstractDict{<:AbstractString, <:Real}, d::CycleDecision, prediction::Any,
+    )
+    out = map(GP_OUTPUTS) do name
+        fit = getfield(fits, Symbol(name))
+        f = (gp_uses_physics_input(fit.kind) || gp_uses_physics_mean(fit.kind)) ? [getfield(prediction, Symbol(name))] : nothing
+        predict_gp(fit, gp_input_row(fit, fixed, d), f)
+    end
+    return (; mu_Pu = out[1].mean[1], sd_Pu = out[1].sd[1], mu_Re = out[2].mean[1], mu_beta = out[3].mean[1])
+end
+
+"""
     gp_evaluator(fits::NamedTuple{(:Pu, :Re, :beta)}, fixed::AbstractDict{<:AbstractString, <:Real}, psi::Real, physics::Union{Nothing, Function}) -> Function
 
 The candidate function `(model, d::CycleDecision) -> (; Pu, Re, beta)` of
-`search_decision` for the fitted models `fits` (one per output): each output's inputs
-are `fit.inputs`, with t_ads_s and P_I_Pa from the candidate `d` and the others from
-`fixed`; Pu = mu_Pu - psi sd_Pu, Re and beta their predictive means (plan Sec. 8 and
-question 6). For models with physics, `physics(model, d)` (one call per candidate, for
-example the controller's `predicted_outcome`) gives the prediction of each output.
+`search_decision` for the fitted models `fits` (one per output), from
+`gp_candidate_predictions` at the state `fixed` (`gp_fixed`): Pu = mu_Pu - psi sd_Pu, Re
+and beta their predictive means (all 1; plan Sec. 8 and question 6). For models with
+physics, `physics(model, d)` (one call per candidate, for example the controller's
+`predicted_outcome`) gives the prediction of each output; models without physics never
+call it. A candidate whose mu_Pu, sd_Pu, mu_Re or mu_beta is not finite is refused with
+`CandidateRefused` naming that output (test list 6, question 7).
 """
 function gp_evaluator(
         fits::NamedTuple{(:Pu, :Re, :beta)}, fixed::AbstractDict{<:AbstractString, <:Real}, psi::Real,
@@ -129,13 +175,10 @@ function gp_evaluator(
     needs_physics = any(f -> gp_uses_physics_input(f.kind) || gp_uses_physics_mean(f.kind), fits)
     needs_physics && physics === nothing && throw(ArgumentError("these models need a physics prediction"))
     return function (model::Any, d::CycleDecision)
-        prediction = needs_physics ? physics(model, d) : nothing
-        out = map(GP_OUTPUTS) do name
-            fit = getfield(fits, Symbol(name))
-            x = [n == "t_ads_s" ? d.t_ads : n == "P_I_Pa" ? d.P_I : fixed[n] for n in fit.inputs]
-            f = (gp_uses_physics_input(fit.kind) || gp_uses_physics_mean(fit.kind)) ? [getfield(prediction, Symbol(name))] : nothing
-            predict_gp(fit, reshape(x, 1, :), f)
+        p = gp_candidate_predictions(fits, fixed, d, needs_physics ? physics(model, d) : nothing)
+        for (name, value) in pairs(p)
+            isfinite(value) || throw(CandidateRefused("GP prediction $name = $value at t_ads = $(d.t_ads) s, P_I = $(d.P_I) Pa is not finite"))
         end
-        return (; Pu = out[1].mean[1] - psi * out[1].sd[1], Re = out[2].mean[1], beta = out[3].mean[1])
+        return (; Pu = p.mu_Pu - psi * p.sd_Pu, Re = p.mu_Re, beta = p.mu_beta)
     end
 end

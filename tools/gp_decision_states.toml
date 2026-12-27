@@ -1,0 +1,34 @@
+# The states of the single decisions of the PSE Gaussian processes
+# (docs/plans/pse-gaussian-processes.md, question 9; test list 6, questions 2 and 9).
+# Read by tools/gp_decision_states.jl, which writes experiments/configs/gp/decision_states.csv
+# (and, in report mode, the per-run counts of drawable cycles used to choose the spacing).
+# Paths are relative to the repository root.
+seed = 20261227
+
+[inputs]
+# The launch runs and split of the M1 fits (experiments/configs/gp/fit_M1_*.toml).
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+split = "experiments/configs/gp/split.toml"
+# The study's t_solve (s). The smoke and pilot config of test list 6 (W21c member, t_solve
+# 5.0 s, PROVISIONAL until W21c confirms it); the kept states use the official January
+# closed-loop config.
+closed_loop = "experiments/configs/closed_loop/w21c/w21c_current_b4_w1.toml"
+# Stratum 2's range: the y_feed range of the fitting samples of these fit runs, the M1 fits
+# of experiments/configs/gp/evaluate_M1_{Pu,Re,beta}.toml (fit_run); refused if they differ.
+fits = [
+    "results/gp_fit_20261223T165036.229Z_331051d",
+    "results/gp_fit_20261223T165036.161Z_331051d",
+    "results/gp_fit_20261223T090305.539Z_24d4cb8",
+]
+
+[states]
+band = [0.12, 0.129]   # held-out band, open (training-data plan B4; PSE GP plan :63)
+n_in = 500             # stratum 1 states (plan question 9)
+n_out = 500            # stratum 2 states (plan question 9)
+spacing = 5            # cycles between chosen cycles of one run (test list 6 question 9; confirm from report mode)
+
+[output]
+states = "experiments/configs/gp/decision_states.csv"
+report = "experiments/configs/gp/decision_states_counts.csv"

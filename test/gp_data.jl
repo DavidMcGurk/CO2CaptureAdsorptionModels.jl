@@ -13,7 +13,9 @@
 # - `thin_samples(samples, k, rng)`, `sample_keys_csv(samples)` ("run_id,cycle,point").
 # - `validation_split(entries, counts, default_count, rng) -> Vector{String}` (stems,
 #   sorted), `counts[plant]` runs per policy, `default_count` for plants not in `counts`.
-# - `in_band(y, band)`; `decision_states(samples, infos, band, n_in, n_out, spacing, rng)`.
+# - `in_band(y, band)`; `decision_states(samples, infos, band, range, t_solve, n_in, n_out,
+#   spacing, rng)`: stratum 1 in the open `band`, stratum 2 in the closed `range` (the
+#   fits' training range), every state admissible at the study's `t_solve` (s).
 # - `learning_curve_cycles(cycles, order, n)`; `run_orders(run_ids, k, rng)`.
 # - tools/gp_split.jl `main(design_path, output_path)`; experiments/gp_dataset_report.jl
 #   `main(config_path; root, repository)` writing counts.csv.
@@ -23,6 +25,8 @@ using Test
 using TOML
 
 @isdefined(gp_point_row) || include("gp_helpers.jl")
+@isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
+@isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
 
 if !@isdefined(GD_ROOT)
     const GD_ROOT = pkgdir(CO2CaptureAdsorptionModels)
@@ -234,32 +238,51 @@ end
     end
 end
 
-@testset "GD10: single-decision states [PSE GP plan question 9; training-data plan B4]" begin
+@testset "GD10: single-decision states, admissible at the study's t_solve, stratum 2 inside the fits' range [PSE GP plan question 9, :70; training-data plan B4; test list 6 question 2 (a), question 9]" begin
     @test !in_band(0.12, (0.12, 0.129)) && !in_band(0.129, (0.12, 0.129)) && in_band(0.125, (0.12, 0.129))
     mktempdir() do parent
-        # Six test runs and one training run, 40 cycles each (2 warm-up). In every run,
-        # even cycles have the band's values (0.12 + 0.0045 at decision points, the
-        # boundaries 0.12 and 0.129 elsewhere), odd cycles 0.14 (outside).
+        # Six test runs and one training run, 40 cycles each (2 warm-up). Decision points 3
+        # and 4 have tau = 10 s and 20 s, the committed t_ads of cycle c is 60 + c s
+        # (gp_helpers.jl), so at t_solve = 65 s point 3 is admissible from cycle 15 and
+        # point 4 from cycle 25; at the 2 s training flag both are admissible in every cycle.
+        # Band values (0.1245) sit at point 4 of even cycles and at every non-decision
+        # point; point 3 of even cycles carries the band's edges 0.12 (c = 0 mod 4) and
+        # 0.129 (c = 2 mod 4). Point 3 of odd cycles carries the range's ends 0.135
+        # (c = 1 mod 4) and 0.15 (c = 3 mod 4), point 4 of odd cycles 0.13 (below the range)
+        # and 0.155 (above it).
         entries = vcat(
             [gp_run_entry("mpc_train_fx_test_r$i", "test", "nominal", "feedback") for i in 1:6],
             [gp_run_entry("mpc_train_fx_training_r1", "training", "nominal", "feedback")],
         )
         list = read_run_list(write_gp_run_list(joinpath(parent, "run_list.toml"), entries))
-        y = (c, p) -> iseven(c) ? (p == 3 ? 0.1245 : (p == 4 ? 0.129 : 0.12)) : 0.14
+        y = function (c::Integer, p::Integer)
+            p == 3 || p == 4 || return 0.1245
+            iseven(c) && return p == 4 ? 0.1245 : (mod(c, 4) == 0 ? 0.12 : 0.129)
+            return p == 3 ? (mod(c, 4) == 1 ? 0.135 : 0.15) : (mod(c, 4) == 1 ? 0.13 : 0.155)
+        end
         names = vcat(["mpc_train_fx_test_r$i" for i in 1:6], ["mpc_train_fx_training_r1"])
         infos = [
             gp_run_info(write_gp_run(parent, "run_$n", "$n-r1", gp_standard_points(40, 2; y_feed = y)), list) for n in names
         ]
         samples = reduce(vcat, gp_samples.(infos))
-        band, spacing = (0.12, 0.129), 3
-        states = decision_states(samples, infos, band, 12, 18, spacing, StableRNG(5))
+        band, range, t_solve, spacing = (0.12, 0.129), (0.135, 0.15), 65.0, 3
+        # The fixture has band and range points admissible at the 2 s flag but not at t_solve.
+        @test any(s -> s.label == "decision" && in_band(s.y_feed, band) && s.t_ads_s < s.tau_s + t_solve, samples)
+        @test any(s -> s.label == "decision" && range[1] <= s.y_feed <= range[2] && s.t_ads_s < s.tau_s + t_solve, samples)
+        states = decision_states(samples, infos, band, range, t_solve, 12, 18, spacing, StableRNG(5))
         inside = filter(s -> in_band(s.y_feed, band), states)
-        outside = filter(s -> !in_band(s.y_feed, band), states)
-        @test length(inside) == 12 && length(outside) == 18
-        # Only the decision point with 0.1245 is inside on even cycles; point 4 (0.129, the
-        # boundary) is outside and comes from an even cycle only if chosen for the outside
-        # stratum.
-        @test all(s -> s.point == 3 && iseven(s.cycle), inside)
+        stratum_2 = filter(s -> !in_band(s.y_feed, band), states)
+        @test length(inside) == 12 && length(stratum_2) == 18
+        # (a) Stratum 1 is drawn first; it holds point 4 of even cycles only (the band's
+        # edges at point 3 are outside the open band), from cycle 25 on (admissible at 65 s).
+        @test all(s -> in_band(s.y_feed, band), states[1:12])
+        @test all(s -> s.point == 4 && iseven(s.cycle) && s.cycle >= 25 && s.y_feed == 0.1245, inside)
+        # Stratum 2 holds point 3 of odd cycles only (y_feed in the closed range; 0.13 below
+        # it and 0.155 above it never drawn), from cycle 15 on, and both ends of the range.
+        @test all(s -> s.point == 3 && isodd(s.cycle) && s.cycle >= 15, stratum_2)
+        @test Set(s.y_feed for s in stratum_2) == Set([0.135, 0.15])
+        # (b) Every state admissible at the study's t_solve: committed t_ads >= tau + t_solve.
+        @test all(s -> s.t_ads_s >= s.tau_s + t_solve, states)
         @test all(s -> s.label == "decision", states)
         @test all(s -> s.cycle > 2, states)
         @test !any(s -> s.run_id == "run_mpc_train_fx_training_r1", states)
@@ -268,13 +291,201 @@ end
             cycles = sort([s.cycle for s in states if s.run_id == run])
             @test all(>=(spacing), diff(cycles))
         end
-        for stratum in (inside, outside)
+        for stratum in (inside, stratum_2)
             per_run = [count(s -> s.run_id == "run_$n", stratum) for n in names[1:6]]
             @test maximum(per_run) - minimum(per_run) <= 1
         end
-        again = decision_states(samples, infos, band, 12, 18, spacing, StableRNG(5))
+        again = decision_states(samples, infos, band, range, t_solve, 12, 18, spacing, StableRNG(5))
         @test [(s.run_id, s.cycle, s.point) for s in again] == [(s.run_id, s.cycle, s.point) for s in states]
+        # Refused at the public boundary: a negative or non-finite t_solve, a reversed range.
+        @test_throws "t_solve must be" decision_states(samples, infos, band, range, -1.0, 12, 18, spacing, StableRNG(5))
+        @test_throws "t_solve must be" decision_states(samples, infos, band, range, NaN, 12, 18, spacing, StableRNG(5))
+        @test_throws "range must be" decision_states(samples, infos, band, reverse(range), t_solve, 12, 18, spacing, StableRNG(5))
     end
+end
+
+@testset "SD2: tau drawn uniformly among a cycle's decision points admissible at the study's t_solve [PSE GP plan question 9; test list 6 SD2]" begin
+    # One test run, one cycle (committed t_ads 70 s) with five band decision points at tau
+    # = 10, 20, 30, 40 and 50 s; at t_solve = 25 s the first four are admissible
+    # (70 >= tau + 25) and the fifth is not.
+    info = GPRunInfo("run_tau", "", "mpc_train_fx_test_r1", "test", "nominal", "feedback")
+    samples = [gp_sample("run_tau", 10, p; y_feed = 0.1245) for p in 3:7]
+    @test [s.tau_s for s in samples] == [10.0, 20.0, 30.0, 40.0, 50.0] && all(s -> s.t_ads_s == 70.0, samples)
+    n = 400
+    points = [only(decision_states(samples, [info], (0.12, 0.129), (0.135, 0.15), 25.0, 1, 0, 1, StableRNG(seed))).point for seed in 1:n]
+    p = 0.25
+    # n = 400 independent draws of a point with probability 1/4: binomial standard error
+    # sqrt(p (1 - p) / n); four of them.
+    tolerance = 4 * sqrt(p * (1 - p) / n)
+    for point in 3:6
+        @test abs(count(==(point), points) / n - p) <= tolerance
+    end
+    @test count(==(7), points) == 0
+end
+
+"""
+    sd_cycle_t_ads(run::Integer, cycle::Integer) -> Float64
+
+The committed t_ads (s) of `cycle` in test run `run` of the states-tool fixture: 24 s in
+cycles with c = 0 mod 4 (14 s in run 4, 26 s in run 2), 60 + c s otherwise.
+"""
+sd_cycle_t_ads(run::Integer, cycle::Integer) = mod(cycle, 4) == 0 ? (run == 4 ? 14.0 : run == 2 ? 26.0 : 24.0) : 60.0 + cycle
+
+"""
+    sd_test_y(cycle::Integer, point::Integer) -> Float64
+
+The feed CO2 fraction of the states-tool fixture's test runs: 0.1245 (band) at every
+non-decision point; at decision points 3 and 4, by c mod 4: 0 -> (0.1245, 0.1245),
+1 -> (0.14, 0.133), 2 -> (0.129, 0.1245), 3 -> (0.12, 0.14).
+"""
+function sd_test_y(cycle::Integer, point::Integer)
+    point == 3 || point == 4 || return 0.1245
+    values = ((0.1245, 0.1245), (0.14, 0.133), (0.129, 0.1245), (0.12, 0.14))[mod(cycle, 4) + 1]
+    return values[point - 2]
+end
+
+"""
+    sd_states_fixture(parent::AbstractString) -> Dict{String, String}
+
+The launch of the states-tool test (test list 6, SD2) under `parent`: training runs r1,
+r2 (fitting) and r3 (validation) as in `gm_fixture` (12 cycles, 2 warm-up, y_feed = 0.13 +
+0.001 c + 0.0005 p + 0.0003 j), and test runs t1-t4 of 30 cycles (2 warm-up) with feed
+`sd_test_y` and committed t_ads `sd_cycle_t_ads`. A point before the stop is flagged
+admissible in points.csv when t_ads >= tau + 2 s (the training flag), and in t1 point 3 of
+cycles 5 and 9 is flagged inadmissible as well. Returns the paths of the batch, run list,
+runs root and split.
+"""
+function sd_states_fixture(parent::AbstractString)
+    runs_root = mkpath(joinpath(parent, "runs"))
+    training = ["mpc_train_fx_training_r1", "mpc_train_fx_training_r2", "mpc_train_fx_training_r3"]
+    test = ["mpc_train_fx_test_r$i" for i in 1:4]
+    entries = vcat(
+        [gp_run_entry(st, "training", "nominal", "feedback") for st in training],
+        [gp_run_entry(st, "test", "nominal", "feedback") for st in test],
+    )
+    list = write_gp_run_list(joinpath(parent, "run_list.toml"), entries)
+    members = Tuple{String, String}[]
+    for (j, st) in enumerate(training)
+        name = "mpc_training_r$(j)_1ec2d8c"
+        write_gp_run(runs_root, name, "$st-r1", gp_standard_points(12, 2; y_feed = (c, p) -> 0.13 + 0.001 * c + 0.0005 * p + 0.0003 * j))
+        push!(members, ("$st-r1", name))
+    end
+    for (i, st) in enumerate(test)
+        name = "mpc_training_t$(i)_1ec2d8c"
+        inadmissible = [(c, p) for c in 1:30 for p in 1:5 if sd_cycle_t_ads(i, c) < 10.0 * p - 20.0 + 2.0]
+        i == 1 && append!(inadmissible, [(5, 3), (9, 3)])
+        directory = write_gp_run(runs_root, name, "$st-r1", gp_standard_points(30, 2; y_feed = sd_test_y, inadmissible))
+        rows = [gp_cycle_row(c, c <= 2) for c in 1:30]
+        foreach(r -> r["t_ads_committed_s"] = sd_cycle_t_ads(i, r["cycle"]), rows)
+        write(joinpath(directory, "cycles.csv"), gp_csv(GP_CYCLE_COLUMNS, rows))
+        push!(members, ("$st-r1", name))
+    end
+    batch = write_gp_batch(joinpath(parent, "batch.toml"), members)
+    split = joinpath(parent, "split.toml")
+    open(io -> TOML.print(io, Dict("fitting" => training[1:2], "validation" => [training[3]], "test" => test)), split, "w")
+    return Dict("batch" => batch, "run_list" => list, "runs_root" => runs_root, "split" => split)
+end
+
+"""
+    sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states") -> String
+
+Write `config` to `path` and run tools/gp_decision_states.jl's `main` on it in `mode`
+("states" or "report"); returns what `main` returns.
+"""
+function sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states")
+    open(io -> TOML.print(io, config), path, "w")
+    tool = Module(gensym(:SD2Tool))
+    Base.include(tool, joinpath(GD_ROOT, "tools", "gp_decision_states.jl"))
+    return Base.invokelatest(Base.invokelatest(getglobal, tool, :main), path; mode)
+end
+
+@testset "SD2: the states tool writes run_id,cycle,point,stratum from the named closed-loop config's t_solve and the named fits' range [PSE GP plan question 9, :70; test list 6 SD2, questions 2 and 9]" begin
+    closed_loop = joinpath(GD_ROOT, "experiments", "configs", "closed_loop", "w21c", "w21c_current_b4_w1.toml")
+    @test TOML.parsefile(closed_loop)["timing"]["t_solve"] == 5.0
+    repository_before = smoke_repository_files(GD_ROOT)
+    mktempdir() do parent
+        paths = sd_states_fixture(parent)
+        fit = function (output::AbstractString, fit_runs::AbstractString)
+            change = function (c::AbstractDict)
+                c["model"]["output"] = output
+                # Every admissible point of a cycle kept, so that the fitting samples are all
+                # of the fitting runs' and the range follows from the fixture alone.
+                c["model"]["samples_per_cycle"] = 5
+                c["model"]["fit_runs"] = fit_runs
+                c["model"]["score_runs"] = "test"
+                return c
+            end
+            return gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, "fit_$(output)_$fit_runs")); fixture = _ -> paths, change)
+        end
+        fits = [fit(o, "fitting") for o in ("Pu", "Re", "beta")]
+        # The fitting runs r1, r2 span y_feed from 0.1338 (c = 3, p = 1, j = 1) to 0.1451
+        # (c = 12, p = 5, j = 2); 0.133 lies below that range, 0.14 inside it.
+        fitting_y = [0.13 + 0.001 * c + 0.0005 * p + 0.0003 * j for j in 1:2, c in 3:12, p in 1:5]
+        @test minimum(fitting_y) > 0.133 && minimum(fitting_y) <= 0.14 <= maximum(fitting_y) && maximum(fitting_y) < 0.15
+        config = TOML.parsefile(joinpath(GD_ROOT, "tools", "gp_decision_states.toml"))
+        merge!(config["inputs"], paths)
+        config["inputs"]["closed_loop"] = closed_loop
+        config["inputs"]["fits"] = fits
+        config["states"]["band"] = [0.12, 0.129]
+        config["states"]["n_in"], config["states"]["n_out"], config["states"]["spacing"] = 8, 8, 3
+        out = mkpath(joinpath(parent, "out"))
+        config["output"]["states"] = joinpath(out, "states.csv")
+        config["output"]["report"] = joinpath(out, "counts.csv")
+
+        # Counts report: per test run, the cycles with a decision point drawable in each
+        # stratum, counted by hand from the fixture. Stratum 1: cycles c = 0 mod 4 (point 3;
+        # 7 cycles, none in t4, where t_ads = 14 s < 10 + 5; in t2, where t_ads = 26 s, point
+        # 4 too, so its 7 cycles hold 14 drawable points and a count of points would differ)
+        # and c = 2 mod 4 (point 4; 7 cycles). Stratum 2: c = 1 mod 4 (point 3; 7 cycles, 5 in t1) and c = 3 mod 4
+        # (point 4; 7 cycles).
+        sd_states_tool(config, joinpath(parent, "states_tool.toml"); mode = "report")
+        @test read(joinpath(out, "counts.csv"), String) ==
+            "run_id,stratum_1_cycles,stratum_2_cycles\n" *
+            "mpc_training_t1_1ec2d8c,14,12\nmpc_training_t2_1ec2d8c,14,14\n" *
+            "mpc_training_t3_1ec2d8c,14,14\nmpc_training_t4_1ec2d8c,7,14\n"
+        @test !isfile(joinpath(out, "states.csv"))
+
+        sd_states_tool(config, joinpath(parent, "states_tool.toml"))
+        lines = split(chomp(read(joinpath(out, "states.csv"), String)), '\n')
+        @test lines[1] == "run_id,cycle,point,stratum"
+        rows = [(; run = String(f[1]), cycle = parse(Int, f[2]), point = parse(Int, f[3]), stratum = parse(Int, f[4])) for f in split.(lines[2:end], ',')]
+        # n_in and n_out from the tool config; stratum 1 first.
+        @test [r.stratum for r in rows] == vcat(fill(1, 8), fill(2, 8))
+        run_index = Dict("mpc_training_t$(i)_1ec2d8c" => i for i in 1:4)
+        @test all(r -> haskey(run_index, r.run), rows)
+        drawable_1 = r -> (mod(r.cycle, 4) == 0 && (r.point == 3 && r.run != "mpc_training_t4_1ec2d8c" || r.point == 4 && r.run == "mpc_training_t2_1ec2d8c")) || (mod(r.cycle, 4) == 2 && r.point == 4)
+        drawable_2 = r -> (mod(r.cycle, 4) == 1 && r.point == 3 && !(r.run == "mpc_training_t1_1ec2d8c" && r.cycle in (5, 9))) || (mod(r.cycle, 4) == 3 && r.point == 4)
+        @test all(drawable_1, rows[1:8])
+        @test all(drawable_2, rows[9:16])
+        # Stratum 1 in the open band, stratum 2 in the fits' range, never below it.
+        @test all(r -> in_band(sd_test_y(r.cycle, r.point), (0.12, 0.129)), rows[1:8])
+        @test all(r -> sd_test_y(r.cycle, r.point) == 0.14, rows[9:16])
+        # Admissible at the study's t_solve (5.0 s): committed t_ads >= tau + t_solve.
+        @test all(r -> sd_cycle_t_ads(run_index[r.run], r.cycle) >= 10.0 * r.point - 20.0 + 5.0, rows)
+        @test all(r -> r.cycle > 2, rows)
+        @test allunique([(r.run, r.cycle) for r in rows])
+        for run in keys(run_index)
+            cycles = sort([r.cycle for r in rows if r.run == run])
+            @test all(>=(3), diff(cycles))
+        end
+        for stratum in (1, 2)
+            per_run = [count(r -> r.run == run && r.stratum == stratum, rows) for run in keys(run_index)]
+            @test maximum(per_run) - minimum(per_run) <= 1
+        end
+
+        # The same seed gives the same file byte for byte.
+        config["output"]["states"] = joinpath(out, "states_again.csv")
+        sd_states_tool(config, joinpath(parent, "states_tool_again.toml"))
+        @test read(joinpath(out, "states_again.csv")) == read(joinpath(out, "states.csv"))
+
+        # Fits whose ranges differ are refused: the beta fit on the training runs (r3 too,
+        # whose j = 3 raises the maximum to 0.1454).
+        config["inputs"]["fits"] = [fits[1], fits[2], fit("beta", "training")]
+        config["output"]["states"] = joinpath(out, "states_refused.csv")
+        @test_throws ArgumentError sd_states_tool(config, joinpath(parent, "states_tool_refused.toml"))
+        @test !isfile(joinpath(out, "states_refused.csv"))
+    end
+    @test smoke_repository_files(GD_ROOT) == repository_before
 end
 
 @testset "GD11: learning-curve subsets, nested and in time order [PSE GP plan question 4 (b)]" begin

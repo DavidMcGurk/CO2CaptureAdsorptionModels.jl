@@ -264,26 +264,32 @@ Whether `y` lies in the open interval `band[1] < y < band[2]` (training-data pla
 in_band(y::Real, band::Tuple{Real, Real}) = band[1] < y < band[2]
 
 """
-    decision_states(samples::AbstractVector{<:GPSample}, infos::AbstractVector{GPRunInfo}, band::Tuple{Real, Real}, n_in::Integer, n_out::Integer, spacing::Integer, rng::StableRNG) -> Vector
+    decision_states(samples::AbstractVector{<:GPSample}, infos::AbstractVector{GPRunInfo}, band::Tuple{Real, Real}, range::Tuple{Real, Real}, t_solve::Real, n_in::Integer, n_out::Integer, spacing::Integer, rng::StableRNG) -> Vector
 
-The states of the single decisions (PSE GP plan, question 9): `n_in` decision points with
-y_feed in `band` (open) and `n_out` outside it, from the test runs of `infos` only, at most
-one per cycle, cycles of one run at least `spacing` apart across both strata. The inside
-stratum is drawn first. In each stratum, runs take turns in a random order, each taking
-its next acceptable cycle from a random order of its cycles with a decision point in the
-stratum, until the stratum is full; the point is then drawn at random among that cycle's
-decision points in the stratum. Throws if a stratum cannot be filled.
+The states of the single decisions (PSE GP plan, question 9; test list 6, questions 2 and
+9): from the decision points of the test runs of `infos` only that are admissible at the
+study's solve time `t_solve` (s), committed t_ads >= tau + t_solve, `n_in` with y_feed
+(1) in the open `band` (stratum 1) and `n_out` with y_feed in the closed `range`
+(stratum 2; the fitting samples' range of the fits), at most one per cycle, cycles of one
+run at least `spacing` apart across both strata. Stratum 1 is drawn first and comes first
+in the result. In each stratum, runs take turns in a random order, each taking its next
+acceptable cycle from a random order of its cycles with a decision point in the stratum,
+until the stratum is full; the point is then drawn at random among that cycle's decision
+points in the stratum. Throws if a stratum cannot be filled, if `t_solve` is not finite
+and >= 0, or if range[1] > range[2].
 """
 function decision_states(
         samples::AbstractVector{<:GPSample}, infos::AbstractVector{GPRunInfo}, band::Tuple{Real, Real},
-        n_in::Integer, n_out::Integer, spacing::Integer, rng::StableRNG,
+        range::Tuple{Real, Real}, t_solve::Real, n_in::Integer, n_out::Integer, spacing::Integer, rng::StableRNG,
     )
+    isfinite(t_solve) && t_solve >= 0 || throw(ArgumentError("t_solve must be a finite time >= 0 s, got $t_solve s"))
+    range[1] <= range[2] || throw(ArgumentError("range must be (min, max) of y_feed (1), got $range"))
     test_runs = sort!([i.run_id for i in infos if i.class == "test"])
-    candidates = filter(s -> s.label == "decision" && s.run_id in test_runs, samples)
+    candidates = filter(s -> s.label == "decision" && s.run_id in test_runs && s.t_ads_s >= s.tau_s + t_solve, samples)
     used = Dict(r => Int[] for r in test_runs)
     chosen = eltype(samples)[]
     for (inside, n) in ((true, n_in), (false, n_out))
-        stratum = filter(s -> in_band(s.y_feed, band) == inside, candidates)
+        stratum = filter(s -> inside ? in_band(s.y_feed, band) : range[1] <= s.y_feed <= range[2], candidates)
         queues = Dict(r => unique(s.cycle for s in stratum if s.run_id == r) for r in test_runs)
         for r in test_runs
             queues[r] = queues[r][shuffled_indices(length(queues[r]), rng)]
@@ -305,7 +311,7 @@ function decision_states(
                     break
                 end
             end
-            progressed || throw(ArgumentError("only $taken of $n states found $(inside ? "inside" : "outside") the band $band"))
+            progressed || throw(ArgumentError("only $taken of $n states found $(inside ? "inside the band $band" : "inside the range $range")"))
         end
     end
     return chosen
