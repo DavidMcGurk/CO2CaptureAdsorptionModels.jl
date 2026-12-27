@@ -329,6 +329,10 @@ end
     # Sec. 3.5, amendment 2026-12-26) by its own settings.
     controller_step_report = Module(gensym(:controller_step_report))
     Base.include(controller_step_report, joinpath(root, "experiments", "controller_step_report.jl"))
+    # The one-cycle gain comparison (official-runs plan Sec. 3.5, item 5 (E), amendment
+    # 2026-12-27) by its own settings.
+    onecycle_gains = Module(gensym(:onecycle_gains))
+    Base.include(onecycle_gains, joinpath(root, "experiments", "onecycle_gains.jl"))
     # The iso-purity cell configs (official-runs plan Sec. 2.4; a [cell] table) by their
     # script's cell_settings.
     iso_purity = shared_sandbox(joinpath(root, "experiments", "iso_purity_cell.jl"))
@@ -359,6 +363,7 @@ end
     closed_loop_report_configs = String[]
     pr2_report_configs = String[]
     controller_step_report_configs = String[]
+    onecycle_configs = String[]
     map_interpolation_report_configs = String[]
     gp_configs = String[]
     mpc_prediction_configs = String[]
@@ -529,6 +534,11 @@ end
         if startswith(basename(file), "controller_step_report")
             push!(controller_step_report_configs, relpath(file, root))
             @test call_sandbox(controller_step_report, :report_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "onecycle_gains")
+            push!(onecycle_configs, relpath(file, root))
+            @test call_sandbox(onecycle_gains, :onecycle_settings, config) isa NamedTuple
             continue
         end
         pr2_name = findfirst(name -> startswith(basename(file), name), collect(keys(pr2_reports)))
@@ -877,6 +887,10 @@ end
     @test controller_step_report_configs == [
         joinpath("experiments", "configs", "controller_step_report.toml"),
         joinpath("experiments", "configs", "controller_step_report_smoke.toml"),
+    ]
+    @test sort(onecycle_configs) == [
+        joinpath("experiments", "configs", "onecycle_gains", "onecycle_gains_nominal.toml"),
+        joinpath("experiments", "configs", "onecycle_gains_smoke.toml"),
     ]
     pilot = joinpath("experiments", "configs", "mpc_training", "pilot")
     launch = joinpath("experiments", "configs", "mpc_training", "launch")

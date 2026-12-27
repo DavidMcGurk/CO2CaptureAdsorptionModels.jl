@@ -198,6 +198,9 @@ const FAST_GROUPS = [
         # W21c (CL53): the smoke batch through the launcher's functions, the decision-timing
         # report and the snapshot tool.
         "w21c_batch_smoke.jl",
+        # Item 5 (E) of the official runs: the one-cycle gains of the plant and of the
+        # controller model at each level (OG3-OG19), on its own N = 10 Newton-start source run.
+        "onecycle_gains.jl",
     ],
     # The closed-loop script and its reports, on the closed-loop smoke runs.
     "closed_loop" => [

@@ -1,0 +1,55 @@
+# Smoke configuration of experiments/onecycle_gains.jl (tests OG5-OG19 of the item 5 (E)
+# amendment, docs/plans/mpc-official-runs-tests.md): the source is an N = 10 Newton-start
+# run of experiments/mpc_training.jl made in the test's temporary root from a session copy
+# of mpc_training_smoke.toml (the TD17 recipe), found through a launcher-schema batch.toml
+# that the test writes under this batch ID and member label; its [departures] table is
+# empty, hence departures_from = "none". The test also writes the deviations record and
+# the layout report C4 reads. Two controller levels of N_c = 5 cells at the training smoke
+# run's step settings, max_dt 1 s and 1/2 s: smoke inputs, not design values. Not a result.
+seed = 1   # recorded only; nothing is drawn at random
+
+[source]
+batch = "onecycle_gains_smoke_source"   # written by the test fixture
+label = "onecycle_gains_smoke_source-r1"
+cycle = 1
+point_label = "cycle_start"
+departures_from = "none"
+
+[feed]
+kind = "design"   # the design feed of the source's parameters, held constant
+
+[perturbation]
+from = "source_excitation_smallest"   # h_t and h_P: the source's first [excitation] amplitudes
+
+[[levels]]
+label = "dt1"
+
+    [levels.numerics]
+    ncells = 5
+    max_dt = 1.0                # s
+    first_dt = 0.05             # s
+    min_dt = 0.015625           # s
+    nonlinear_tolerance = 1e-6
+    simulator = "fresh"
+
+[[levels]]
+label = "dt2"
+
+    [levels.numerics]
+    ncells = 5
+    max_dt = 0.5                # s
+    first_dt = 0.05             # s
+    min_dt = 0.015625           # s
+    nonlinear_tolerance = 1e-6
+    simulator = "fresh"
+
+# C4's bound: the pilot report cited in the Evidence column of this deviation, its
+# pairs.csv layout row on this machine (both fabricated by the test).
+[checks]
+layout_report_from = "D004"
+layout_machine = "mac"
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
