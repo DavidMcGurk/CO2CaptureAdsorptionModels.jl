@@ -1,0 +1,126 @@
+# Written by tools/table6_report_inputs.jl configs from tools/table6_report_design.toml and its snapshot tools/table6_report_inputs.toml; do not edit.
+# Item 1 of the official runs, the Table 6 reproduction at the seen rows 0.02 and 0.07 bar (docs/plans/mpc-official-runs.md
+# Sec. 6.1, amended 2026-12-23; test list docs/plans/mpc-official-runs-tests.md, sections E and E2), on
+# experiments/x1_report.jl: X1's 0.07 bar entries of experiments/configs/x1_report.toml with their runs replaced by the
+# reruns (Q1 (i) (c), Q2 (a), Q6 (b)), the 0.02 bar entries and the [[gap]] tables of the design file, and the
+# plant pair of tools/mpc_training_design_launch.toml. Each run ID is the snapshot's, taken from its batch's batch.toml by
+# run label. No [plant] and no [[newton_plain]] (Q1 (ii) (b), answer 2026-12-26).
+seed = 1
+
+[execution]
+blas_threads = 1
+julia_threads = 1
+
+[inputs]
+beside_reference_file = "test/reference/ward2022.toml"
+observable_map = "tools/x1_observables.toml"
+reference_file = "test/reference/haghpanah2013.toml"
+
+# TN: X1's entry of experiments/configs/x1_report.toml, runs of batch batch_batch_20261225T225638.296Z_1b76617 by label, in the design's order.
+[[sequences]]
+name = "TN"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T225700.943Z_1b76617", "css_cycle_20261225T225944.797Z_1b76617", "css_cycle_20261225T230318.655Z_1b76617", "css_cycle_20261225T230815.378Z_1b76617"]
+variable = "ncells"
+
+# TT: X1's entry of experiments/configs/x1_report.toml, runs of batch batch_batch_20261225T225638.296Z_1b76617 by label, in the design's order.
+[[sequences]]
+name = "TT"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T231610.760Z_1b76617", "css_cycle_20261225T231831.543Z_1b76617", "css_cycle_20261225T232138.274Z_1b76617", "css_cycle_20261225T230815.378Z_1b76617"]
+variable = "max_dt"
+
+# TTF: X1's entry of experiments/configs/x1_report.toml, runs of batch batch_batch_20261225T225638.296Z_1b76617 and batch_batch_20261226T144456.192Z_eef0607 by label, in the design's order.
+[[sequences]]
+name = "TTF"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T230815.378Z_1b76617", "css_cycle_20261225T232629.049Z_1b76617", "css_cycle_20261225T234045.680Z_1b76617", "css_cycle_20261226T144521.729Z_eef0607"]
+variable = "max_dt"
+
+# TN_pl0.02bar: the design's entry, runs of batch batch_batch_20261225T174109.301Z_1b76617 by label, in the design's order.
+[[sequences]]
+name = "TN_pl0.02bar"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T174130.328Z_1b76617", "css_cycle_20261225T175234.647Z_1b76617", "css_cycle_20261225T180616.879Z_1b76617", "css_cycle_20261225T182200.690Z_1b76617"]
+variable = "ncells"
+
+# TT_pl0.02bar: the design's entry, runs of batch batch_batch_20261225T174109.301Z_1b76617 by label, in the design's order.
+[[sequences]]
+name = "TT_pl0.02bar"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T182200.690Z_1b76617"]
+variable = "max_dt"
+
+# TTF_pl0.02bar: the design's entry, runs of batch batch_batch_20261225T174109.301Z_1b76617 by label, in the design's order.
+[[sequences]]
+name = "TTF_pl0.02bar"
+noise_set = "FP_newton_table6"
+runs = ["css_cycle_20261225T182200.690Z_1b76617", "css_cycle_20261225T184321.037Z_1b76617", "css_cycle_20261225T192118.440Z_1b76617", "css_cycle_20261225T203051.986Z_1b76617"]
+variable = "max_dt"
+
+# FP_newton_table6: X1's entry of experiments/configs/x1_report.toml, runs of batch batch_batch_20261225T225638.296Z_1b76617 by label, in the design's order.
+[[tolerance_sets]]
+name = "FP_newton_table6"
+runs = ["css_cycle_20261225T230815.378Z_1b76617", "css_cycle_20261226T000750.082Z_1b76617"]
+
+[noise_floor]
+last_cycles = 5
+
+[peclet]
+Pbar = 1.0
+Tbar = 1.0
+label = "the reference state P̄ = T̄ = 1 at P_0 and T_0 (decision M9)"
+
+[refinement]
+flag_factor = 10.0
+formal_order = 1.0
+
+# C_table6: X1's entry of experiments/configs/x1_report.toml.
+[[combined]]
+name = "C_table6"
+space = "TN"
+time = "TT"
+time_fine = "TTF"
+
+# C_table6_002: the design's entry.
+[[combined]]
+name = "C_table6_002"
+space = "TN_pl0.02bar"
+time = "TT_pl0.02bar"
+time_fine = "TTF_pl0.02bar"
+
+# table6_002: the design's entries and beside bars; the plant pair (plant_ncells, plant_max_dt in s) of the launch design.
+[[gap]]
+point = "table6_002"
+combined = "C_table6_002"
+entries = ["v7-energy-pl0.02bar", "v7-purity-min-pl0.02bar", "v7-recovery-min-pl0.02bar", "v8-energy-min", "v8-productivity", "v8-energy-penalty", "v11-productivity-pl0.02bar"]
+plant_max_dt = 0.125
+plant_ncells = 100
+
+    [[gap.beside]]
+    entry = "v11-productivity-pl0.02bar"
+    ids = ["v1-productivity-blue-pl0.02bar", "v1-productivity-orange-pl0.02bar"]
+    [[gap.beside]]
+    entry = "v8-productivity"
+    ids = ["v1-productivity-blue-pl0.02bar", "v1-productivity-orange-pl0.02bar"]
+    [[gap.beside]]
+    entry = "v7-energy-pl0.02bar"
+    ids = ["v2-energy-blue-pl0.02bar", "v2-energy-orange-pl0.02bar"]
+    [[gap.beside]]
+    entry = "v8-energy-min"
+    ids = ["v2-energy-blue-pl0.02bar", "v2-energy-orange-pl0.02bar"]
+
+# table6_007: the design's entries and beside bars; the plant pair (plant_ncells, plant_max_dt in s) of the launch design.
+[[gap]]
+point = "table6_007"
+combined = "C_table6"
+entries = ["v7-energy-pl0.07bar", "v7-purity-min-pl0.07bar", "v7-recovery-min-pl0.07bar", "v11-productivity-pl0.07bar"]
+plant_max_dt = 0.125
+plant_ncells = 100
+
+    [[gap.beside]]
+    entry = "v11-productivity-pl0.07bar"
+    ids = ["v1-productivity-blue-pl0.07bar", "v1-productivity-orange-pl0.07bar"]
+    [[gap.beside]]
+    entry = "v7-energy-pl0.07bar"
+    ids = ["v2-energy-blue-pl0.07bar", "v2-energy-orange-pl0.07bar"]

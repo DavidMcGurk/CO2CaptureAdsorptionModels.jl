@@ -49,6 +49,9 @@ const FAST_GROUPS = [
         # The configs of the steady-state gain check across controller max_dt (SG1-SG3,
         # amendment 2026-12-26 of the official-runs plan's Sec. 3.5; no simulation).
         "controller_step_configs.jl",
+        # Item 1 of the official runs: the snapshot tool of the Table 6 report config
+        # (tools/table6_report_inputs.jl; T6-13), on synthetic results roots (no simulation).
+        "table6_report_inputs.jl",
         # PR 2 of the official runs: the shared report inputs, the u_ss(d) map reader, and the
         # item 7a and item 5 reports on fabricated runs (no Mocca, no simulation).
         "report_inputs.jl",
@@ -113,7 +116,8 @@ const FAST_GROUPS = [
         # X1, the combined error with a fine time set (EB36, EB38-EB44; D018); reuses the EB24 helpers.
         "haghpanah2013/x1_fine_time_report.jl",
         # Item 1 of the official runs: gap.csv at the Table 6 rows at 0.02 and 0.07 bar (T6-3,
-        # T6-4, T6-6 to T6-10, T6-12 (a)); reuses the EB24 and EB38 helpers.
+        # T6-4, T6-6 to T6-10, T6-12 (a), (c)) and the committed table6_report.toml (T6-5);
+        # reuses the EB24 and EB38 helpers.
         "haghpanah2013/table6_gap_report.jl",
         "haghpanah2013/plant_convergence_report.jl",
         # The Ward and Pini comparison (WC1-WC3): productivity at the Table 6 rows against ward2022 V1.
