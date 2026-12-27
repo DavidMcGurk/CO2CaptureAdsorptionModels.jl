@@ -58,6 +58,41 @@ search = "current_b4"
 workers = 10
 [[members]]
 block_size = 4
+config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w1.toml"
+kind = "ukf"
+name = "w21c_ukf_b4_w1"
+search = "current_b4"
+workers = 1
+[[members]]
+block_size = 4
+config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w10.toml"
+kind = "ukf"
+name = "w21c_ukf_b4_w10"
+search = "current_b4"
+workers = 10
+[[members]]
+block_size = 4
+config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w8.toml"
+kind = "ukf"
+name = "w21c_ukf_b4_w8"
+search = "current_b4"
+workers = 8
+[[members]]
+block_size = 4
+config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w4.toml"
+kind = "ukf"
+name = "w21c_ukf_b4_w4"
+search = "current_b4"
+workers = 4
+[[members]]
+block_size = 4
+config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w2.toml"
+kind = "ukf"
+name = "w21c_ukf_b4_w2"
+search = "current_b4"
+workers = 2
+[[members]]
+block_size = 4
 config = "experiments/configs/closed_loop/w21c/w21c_current_b4_w8.toml"
 kind = "closed_loop"
 name = "w21c_current_b4_w8"

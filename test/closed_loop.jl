@@ -206,12 +206,14 @@ end
             message = cl_refusal(() -> cl_main(cl_config(change), root))
             @test all(text -> occursin(text, message), expected)
             all(text -> occursin(text, message), expected) || @info "message" message
+            # The modelled-delay guard no longer names the row that kept it (gap fix G8).
+            @test !occursin("row 11a", message)
             @test isempty(readdir(root))
         end
     end
 end
 
-@testset "UF20: the ukf estimator's timing check: start a positive multiple of the sampling interval, fine and coarse multiples of it, and the decision times on the controller's step grid; [timing] delay = \"modelled\" refused until harness row 11a; each refusal names the key and its value before any run directory; the smoke and phase-B timings are accepted [filter plan question 4 (revised 2026-12-24); estimate-step table UF20]" begin
+@testset "UF20: the ukf estimator's timing check: start a positive multiple of the sampling interval, fine and coarse multiples of it, and the decision times on the controller's step grid; [timing] delay = \"modelled\" refused until the delay model counts the filter's updates, naming January's UKF configs (harness Sec. 3, Row 11a, gap fix G8); each refusal names the key and its value before any run directory; the smoke and phase-B timings are accepted [filter plan question 4 (revised 2026-12-24); estimate-step table UF20]" begin
     sandbox = shared_sandbox(CL_SCRIPT)
     smoke = TOML.parsefile(CL_SMOKE)
     c = smoke["controller"]["numerics"]
@@ -250,7 +252,9 @@ end
             ("fine = 4.5 s", "controller"),
         ),
         # The smoke timing (fine = coarse = t_solve = 4 s) under a constant 4 s modelled delay,
-        # which no_correction accepts; the ukf estimator refuses it until harness row 11a.
+        # which no_correction accepts; the ukf estimator refuses it until the delay model counts
+        # the filter's updates (the guard stays after harness row 11a; its message names
+        # January's UKF configs, not the row: Sec. 3, Row 11a, gap fix G8).
         (
             "[timing] delay = \"modelled\"",
             function (parsed::AbstractDict)
@@ -260,7 +264,7 @@ end
                     "workers" => 1, "t_solve_launch" => 2.0, "source" => "test table (UF20)",
                 )
             end,
-            ("delay = \"modelled\"", "ukf estimator", "row 11a"),
+            ("delay = \"modelled\"", "ukf estimator", "January's UKF configs"),
         ),
     )
     for (name, change, expected) in cases
@@ -269,6 +273,8 @@ end
             message = cl_refusal(() -> cl_main(cl_config((parsed::AbstractDict) -> change(cl_ukf!(parsed))), root))
             @test all(text -> occursin(text, message), expected)
             all(text -> occursin(text, message), expected) || @info "message" message
+            # The modelled-delay guard no longer names the row that kept it (gap fix G8).
+            @test !occursin("row 11a", message)
             @test isempty(readdir(root))
             # Control: only the filter's check refuses it.
             settings = call_sandbox(sandbox, :closed_loop_settings, TOML.parsefile(cl_config(change)))

@@ -407,14 +407,20 @@ end
                 push!(closed_loop_generated["manifests"], name)
             elseif basename(file) == "run_list.toml" && haskey(config, "members")
                 # W21c's form (W38): one [[members]] per config beside the run list, each named
-                # by its config's stem, of kind "closed_loop" or "predict_timing".
+                # by its config's stem, of kind "closed_loop", "predict_timing" or (row 11a,
+                # closed-loop plan Sec. 3, Row 11a, approved 2026-12-27) "ukf", a closed-loop
+                # config whose estimator is the UKF.
                 directory = dirname(file)
                 member_configs = [normpath(joinpath(root, entry["config"])) for entry in config["members"]]
                 @test all(isfile, member_configs)
                 @test all(==(normpath(directory)) ∘ dirname, member_configs)
                 @test sort(basename.(member_configs)) == sort!(filter(f -> endswith(f, ".toml") && f != "run_list.toml", readdir(directory)))
                 @test [entry["name"] for entry in config["members"]] == [splitext(basename(c))[1] for c in member_configs]
-                @test all(entry -> entry["kind"] in ("closed_loop", "predict_timing"), config["members"])
+                @test all(entry -> entry["kind"] in ("closed_loop", "predict_timing", "ukf"), config["members"])
+                for entry in config["members"]
+                    entry["kind"] == "ukf" || continue
+                    @test TOML.parsefile(normpath(joinpath(root, entry["config"])))["estimator"]["kind"] == "ukf"
+                end
                 push!(closed_loop_generated["run_lists"], name)
             elseif basename(file) == "run_list.toml"
                 stems = sort!([splitext(f)[1] for f in readdir(dirname(file)) if startswith(f, "closed_loop_")])
@@ -848,8 +854,9 @@ end
     pilot_set = joinpath("experiments", "configs", "closed_loop", "pilot")
     phase_b_set = joinpath("experiments", "configs", "closed_loop", "phase_b")
     check_set = joinpath("experiments", "configs", "closed_loop", "phase_b_check")
-    # W38 of the closed-loop plan: W21c's timing batch (fifteen configurations and the profile),
-    # the 10 s fallback's confirmation members with one batch per worker count, and the smoke set.
+    # W38 of the closed-loop plan: W21c's timing batch (fifteen configurations, the UKF members
+    # of row 11a and the profile), the 10 s fallback's confirmation members with one batch per
+    # worker count, and the smoke set.
     w21c_set = joinpath("experiments", "configs", "closed_loop", "w21c")
     fallback_set = joinpath("experiments", "configs", "closed_loop", "w21c_fallback")
     smoke_set = joinpath("experiments", "configs", "closed_loop", "w21c_smoke")
@@ -858,7 +865,7 @@ end
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
         joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
-        joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "variant_b10") for w in workers]));
+        joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "ukf_b4", "variant_b10") for w in workers]));
         joinpath.(fallback_set, sort(["w21c_fallback_current_b4_w$w.toml" for w in workers]));
         joinpath.(smoke_set, ["w21c_smoke_current_b2_w1.toml", "w21c_smoke_current_b2_w2.toml"])
     ]

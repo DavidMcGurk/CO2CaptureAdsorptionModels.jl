@@ -533,7 +533,17 @@ const W21C_REQUIRED_ENTRIES = (
 const W21C_TIMING_ENTRIES = ("target_s", "design")
 const W21C_CONTROLLER_ENTRIES = ("Pu_min", "omega", "t_ads_scale", "P_I_scale", "numerics")
 const W21C_SEARCH_ENTRIES = ("name", "block_size", "max_evaluations", "direction_type", "initial_frame_size", "min_mesh_size")
-const W21C_UKF_ENTRIES = ("workers", "cycles", "warmup_cycles")
+const W21C_UKF_ENTRIES = ("search", "workers", "cycles", "warmup_cycles")
+const W21C_UKF_ESTIMATOR_ENTRIES = ("label", "spread", "beta", "kappa", "update_every", "noise")
+const W21C_UKF_NOISE_ENTRIES = ("P0", "R_v_rate", "R_n")
+const W21C_UKF_SIGNAL_TYPES = ("y_out", "P", "T", "T_w")
+"""
+    W21C_UKF_LABEL -> String
+
+The label of the UKF members' estimator settings (closed-loop plan Sec. 3, Row 11a; user,
+2026-12-27): they time the filter's update, and the values the gate uses are set later.
+"""
+const W21C_UKF_LABEL = "timing input, not a design value"
 const W21C_PROFILE_ENTRIES = ("repeats", "cases")
 const W21C_BATCH_ENTRIES = ("concurrency", "member_timeout", "prepare", "order")
 const W21C_FALLBACK_ENTRIES = ("target_s", "search", "workers")
@@ -634,6 +644,108 @@ function w21c_profile_config(base::AbstractDict, design::AbstractDict)
 end
 
 """
+    w21c_ukf_table(design::AbstractDict, search_names::AbstractVector{<:AbstractString}, workers::AbstractVector{<:Integer}) -> NamedTuple
+
+The design's `[ukf]` table (closed-loop plan Sec. 3, Row 11a): `(; search, workers, cycles,
+warmup_cycles, label, spread, beta, kappa, update_every, P0, R_v_rate, R_n)`. `search` is
+a name of `search_names`, `workers` worker counts of `workers`, `cycles` and
+`warmup_cycles` the members' `[run]` (fewer warm-up cycles than cycles); `[ukf.estimator]`
+holds the timing inputs (`label` exactly `W21C_UKF_LABEL`; `spread` = alpha^2 L, 1, from
+which the tool computes alpha; `beta`, `kappa`, 1; `update_every`, k) and
+`[ukf.estimator.noise]` `P0` and `R_v_rate` (six block values each, in the block order of
+`TRANSFORMED_VARIABLES`: 1 for the log and logit blocks, K^2 for T and T_w; R_v_rate per s)
+and `[ukf.estimator.noise.R_n]`, one variance per signal type of `W21C_UKF_SIGNAL_TYPES`
+(1 for y_out, Pa^2 for P, K^2 for T and T_w). `ArgumentError` naming the entry or value for a
+missing or unknown entry (`alpha` among the unknown: it is computed, never typed), another
+label, a list not of six values, a search or worker count not of the design.
+"""
+function w21c_ukf_table(design::AbstractDict, search_names::AbstractVector{<:AbstractString}, workers::AbstractVector{<:Integer})
+    ukf = get(design, "ukf", nothing)
+    ukf isa AbstractDict || throw(ArgumentError("ukf_members is true, but the design has no [ukf] table (the UKF members' search, workers, run and estimator)"))
+    CLOSED_LOOP.TRAINING.check_known_entries(ukf, (W21C_UKF_ENTRIES..., "estimator"); table_name = "ukf")
+    lacking = [entry for entry in W21C_UKF_ENTRIES if !haskey(ukf, entry)]
+    isempty(lacking) || throw(ArgumentError("[ukf] lacks the entries $(join(lacking, ", "))"))
+    search = ukf["search"]
+    search in search_names || throw(ArgumentError("[ukf] search = $(repr(search)) is not a search of [[searches]]"))
+    ukf_workers = w21c_worker_counts(ukf["workers"], "[ukf] workers")
+    for w in ukf_workers
+        w in workers || throw(ArgumentError("[ukf] workers holds $w, which is not a worker count of the design"))
+    end
+    cycles = CLOSED_LOOP.TRAINING.positive_integer(ukf, "cycles"; table_name = "ukf")
+    warmup_cycles = get(ukf, "warmup_cycles", nothing)
+    (warmup_cycles isa Integer && !(warmup_cycles isa Bool) && 0 <= warmup_cycles < cycles) ||
+        throw(ArgumentError("[ukf] warmup_cycles must be an integer from 0 to cycles - 1 = $(cycles - 1), got $(repr(warmup_cycles))"))
+    haskey(ukf, "estimator") || throw(ArgumentError("[ukf.estimator] is missing: the UKF members' timing inputs"))
+    estimator = ukf["estimator"]
+    estimator isa AbstractDict && haskey(estimator, "alpha") && throw(
+        ArgumentError("[ukf.estimator] alpha is computed by the tool, sqrt(spread / L) (D033), never typed; remove it"),
+    )
+    estimator = CLOSED_LOOP.nested_table(ukf, "ukf", "estimator", W21C_UKF_ESTIMATOR_ENTRIES)
+    estimator["label"] == W21C_UKF_LABEL ||
+        throw(ArgumentError("[ukf.estimator] label must be $(repr(W21C_UKF_LABEL)), got $(repr(estimator["label"]))"))
+    spread = CLOSED_LOOP.TRAINING.positive_real(estimator, "spread", "1"; table_name = "ukf.estimator")
+    beta, kappa = (CLOSED_LOOP.TRAINING.finite_real(estimator, name, "1"; table_name = "ukf.estimator") for name in ("beta", "kappa"))
+    update_every = CLOSED_LOOP.TRAINING.positive_integer(estimator, "update_every"; table_name = "ukf.estimator")
+    noise = CLOSED_LOOP.nested_table(estimator, "ukf.estimator", "noise", W21C_UKF_NOISE_ENTRIES)
+    blocks = (name::AbstractString, unit::AbstractString) ->
+    CLOSED_LOOP.TRAINING.real_list(noise, name, unit; table_name = "ukf.estimator.noise", length = 6)
+    P0 = blocks("P0", "1 (log and logit blocks) or K^2 (T, T_w)")
+    R_v_rate = blocks("R_v_rate", "s⁻¹ (log and logit blocks) or K^2 s⁻¹ (T, T_w)")
+    types = CLOSED_LOOP.nested_table(noise, "ukf.estimator.noise", "R_n", W21C_UKF_SIGNAL_TYPES)
+    R_n = Dict{String, Float64}(
+        type => CLOSED_LOOP.TRAINING.positive_real(types, type, "the unit squared of the signal type"; table_name = "ukf.estimator.noise.R_n")
+            for type in W21C_UKF_SIGNAL_TYPES
+    )
+    return (;
+        search = String(search), workers = ukf_workers, cycles, warmup_cycles = Int(warmup_cycles), label = W21C_UKF_LABEL, spread,
+        beta, kappa, update_every, P0, R_v_rate, R_n,
+    )
+end
+
+"""
+    signal_type(name::AbstractString) -> String
+
+The type of a filter signal named `name` (`filter_signals`): the name before `@` (`P@z`,
+`T@z`, `T_w@z`), or before the end suffix `_L` or `_0` (`y_out_L`, `y_out_0`).
+"""
+function signal_type(name::AbstractString)
+    occursin('@', name) && return String(first(split(name, '@')))
+    (endswith(name, "_L") || endswith(name, "_0")) && return String(chop(name; tail = 2))
+    throw(ArgumentError("the filter signal $(repr(name)) has no signal type (a name before @, _L or _0)"))
+end
+
+"""
+    w21c_ukf_member_config(member::AbstractDict, ukf::NamedTuple, ncells::Integer, signals::AbstractVector{<:AbstractString}) -> Dict{String, Any}
+
+The UKF member (Sec. 2.1, UKF members; Sec. 3, Row 11a) made from the closed-loop member
+config `member` (`w21c_member_config` of `[ukf] search` at its worker count): `[run]`
+cycles and warm-up cycles of `ukf` (`w21c_ukf_table`; one states file), and `[estimator]
+kind = "ukf"` with `[estimator.ukf]` alpha = sqrt(spread / L), L = 6 `ncells` (D033: L +
+lambda = alpha^2 L = spread at kappa = 0, with `ncells` the controller's cells), beta,
+kappa, update_every, and `[estimator.ukf.noise]` P0 and R_v_rate (the six block values)
+and R_n, one variance per filter signal of `signals` (`filter_signals` of the member's
+`[measurements]`) by its `signal_type`.
+"""
+function w21c_ukf_member_config(member::AbstractDict, ukf::NamedTuple, ncells::Integer, signals::AbstractVector{<:AbstractString})
+    config = deepcopy(Dict{String, Any}(member))
+    config["run"] = Dict{String, Any}("cycles" => ukf.cycles, "warmup_cycles" => ukf.warmup_cycles, "states_cycles_per_file" => ukf.cycles)
+    R_n = Float64[]
+    for name in signals
+        type = signal_type(name)
+        haskey(ukf.R_n, type) || throw(ArgumentError("the filter signal $name has the type $type, which [ukf.estimator.noise.R_n] does not give"))
+        push!(R_n, ukf.R_n[type])
+    end
+    config["estimator"] = Dict{String, Any}(
+        "kind" => "ukf",
+        "ukf" => Dict{String, Any}(
+            "alpha" => sqrt(ukf.spread / (6 * ncells)), "beta" => ukf.beta, "kappa" => ukf.kappa, "update_every" => ukf.update_every,
+            "noise" => Dict{String, Any}("P0" => copy(ukf.P0), "R_v_rate" => copy(ukf.R_v_rate), "R_n" => R_n),
+        ),
+    )
+    return config
+end
+
+"""
     w21c_batch_text(seed::Integer, batch::AbstractDict, members::AbstractVector{<:Tuple}, header::AbstractString, source::AbstractString) -> String
 
 The text of a launcher batch config: one phase at the design's `[batch]` concurrency with
@@ -678,7 +790,9 @@ Write the configs of W21c's timing batch (Sec. 2.1; W38) from the design at `des
 experiments/configs/closed_loop for the repository. Return the paths written.
 
 In `<set>/`: one closed-loop member per search and worker count, `<set>_<search>_w<w>.toml`
-(`w21c_member_config` at t_solve = the design's `[timing] target_s`, s); with `[profile]`,
+(`w21c_member_config` at t_solve = the design's `[timing] target_s`, s); with `ukf_members =
+true`, one UKF member per `[ukf] workers` count, `<set>_ukf_b<block>_w<w>.toml`
+(`w21c_ukf_member_config`, run-list kind "ukf"; Sec. 3, Row 11a); with `[profile]`,
 `<set>_profile.toml` (`w21c_profile_config`); `run_list.toml` (`set`, `seed`, `t_solve_s`
 and one `[[members]]` per member: `name`, `kind`, `search`, `block_size`, `workers`,
 `config`); and `batch/closed_loop_<set>.toml`, the members in the design's `[batch] order`.
@@ -695,8 +809,8 @@ below t_solve_launch (the `[timing] t_solve` of the launch design `[timing] desi
 target or fallback target that `check_timing` refuses; a fallback target not above the
 target; and for an `order` that leaves out, repeats or adds a member, unknown or missing
 design entries, a repeated search name, a fallback search or worker count not in the
-design, a fallback without 1 worker, `ukf_members = true` (the UKF members come with the
-follow-up commit, Sec. 6 row 11a) and a non-empty output directory.
+design, a fallback without 1 worker, a `[ukf]` table that `w21c_ukf_table` refuses or none
+with `ukf_members = true`, and a non-empty output directory.
 """
 function w21c_main(design_path::AbstractString, output::AbstractString; repository::AbstractString)
     design = TOML.parsefile(design_path)
@@ -710,10 +824,6 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
     timing = design_table(design, "timing", W21C_TIMING_ENTRIES)
     design_table(design, "controller", W21C_CONTROLLER_ENTRIES)
     design["ukf_members"] isa Bool || throw(ArgumentError("ukf_members must be true or false, got $(repr(design["ukf_members"]))"))
-    design["ukf_members"] && throw(
-        ArgumentError("ukf_members = true: the UKF members come with the follow-up commit once the UKF's estimate is merged (Sec. 6, row 11a)"),
-    )
-    haskey(design, "ukf") && design_table(design, "ukf", W21C_UKF_ENTRIES)
     workers = w21c_worker_counts(design["workers"], "workers")
 
     base_path = joinpath(repository, design["base"])
@@ -738,6 +848,8 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
     end
     search_names = [String(search["name"]) for search in searches]
     allunique(search_names) || throw(ArgumentError("a search name is repeated in [[searches]]: $(join(search_names, ", "))"))
+    # Read whenever given, so that a design keeping [ukf] with ukf_members = false is still checked.
+    ukf = (design["ukf_members"] || haskey(design, "ukf")) ? w21c_ukf_table(design, search_names, workers) : nothing
 
     provisional = String.(design["provisional"])
     header = (t_solve::Real, what::AbstractString) -> [
@@ -763,6 +875,32 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
                 text = config_text(config, target_header, source),
             ),
         )
+    end
+    if design["ukf_members"]
+        search = searches[findfirst(==(ukf.search), search_names)]
+        ncells = CLOSED_LOOP.TRAINING.positive_integer(design["controller"]["numerics"], "ncells"; table_name = "controller.numerics")
+        L = 6 * ncells
+        ukf_lines = [
+            "UKF member (Sec. 2.1, UKF members; closed-loop plan Sec. 3, Row 11a): the $(ukf.search) member of this worker count with",
+            "[estimator] kind = \"ukf\" and $(ukf.warmup_cycles) warm-up of $(ukf.cycles) cycles; it times the filter's update (t_U), and its",
+            "decisions do not enter the criterion. Its estimator settings (user, 2026-12-27):",
+            "  - estimator.ukf.alpha: $(ukf.label); sqrt(spread / L) with spread = $(ukf.spread) and L = 6 * $ncells = $L (D033)",
+            ("  - estimator.ukf.$entry: $(ukf.label)" for entry in ("beta", "kappa", "update_every", "noise.P0", "noise.R_v_rate"))...,
+            "  - estimator.ukf.noise.R_n: $(ukf.label); per filter signal from its type ($(join(W21C_UKF_SIGNAL_TYPES, ", ")))",
+        ]
+        for w in ukf.workers
+            member = w21c_member_config(base, design, search, w, target)
+            signals = CO2CaptureAdsorptionModels.filter_signals(Base.invokelatest(CLOSED_LOOP.closed_loop_settings, member).training.measurements)
+            config = w21c_ukf_member_config(member, ukf, ncells, signals)
+            w21c_check_t_solve(config, "[timing] target_s")
+            Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+            push!(
+                members, (;
+                    stem = "$(set)_ukf_b$(search["block_size"])_w$w", kind = "ukf", script = SCRIPT, search = ukf.search,
+                    block_size = search["block_size"], workers = w, config, text = config_text(config, [target_header; ukf_lines], source),
+                ),
+            )
+        end
     end
     if haskey(design, "profile")
         profile = w21c_profile_config(base, design)
@@ -840,7 +978,7 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
         end
         entries = map(set_members) do member
             entry = Dict{String, Any}("name" => member.stem, "kind" => member.kind, "config" => config_path(set_name, member.stem))
-            if member.kind == "closed_loop"
+            if member.kind in ("closed_loop", "ukf")
                 entry["search"] = member.search
                 entry["block_size"] = member.block_size
                 entry["workers"] = member.workers

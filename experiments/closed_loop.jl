@@ -291,7 +291,8 @@ The settings of a closed-loop config: `training`, mpc_training_settings of its p
 must be `newton` or `initial_bed`; `estimator` and `rung` (Symbols); `ukf`, the settings
 of `[estimator.ukf]` (`ukf_settings`; the table only with kind `ukf`, `nothing` for the other
 kinds), whose decision points `check_ukf_timing` checks and which refuses `[timing] delay =
-"modelled"` until the closed-loop plan's row 11a; `state_access`, derived
+"modelled"` until the delay model counts the filter's updates (closed-loop plan Sec. 3,
+Row 11a); `state_access`, derived
 (`check_state_access`); `timing`, the rung's (`:nominal` none, `:replanning` the
 [timing] of the training tables, checked by `check_closed_loop_timing`, `:single` one point
 at tau = 0, the start of adsorption); `p_controller`, the case's parameters with the run's operating departures
@@ -366,11 +367,12 @@ function closed_loop_settings(config::AbstractDict)
     delay_model = delay_model_settings(config, delay, rung, timing, training, numerics, nomad)
     ukf = if estimator === :ukf
         # Under a modelled delay the next decision point is tau + d_k, which neither lands on a
-        # sample by construction nor counts the filter's updates (n_U) until harness row 11a.
+        # sample by construction nor counts the filter's updates (n_U); the guard stays until
+        # the delay model does (closed-loop plan Sec. 3, Row 11a, gap fix G8).
         delay_model === nothing || throw(
             ArgumentError(
                 "[timing] delay = \"modelled\" is refused with the ukf estimator until the delay model counts the " *
-                    "filter's updates and its decision points are checked against the samples (closed-loop plan Sec. 6, row 11a)",
+                    "filter's updates and its decision points are checked against the samples, as January's UKF configs would need",
             ),
         )
         check_ukf_timing(timing, training.measurements.sampling_interval, numerics)
