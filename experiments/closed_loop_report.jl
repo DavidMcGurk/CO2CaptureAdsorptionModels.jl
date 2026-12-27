@@ -42,10 +42,11 @@ const REQUIRED_OUTPUTS = (
 const CONTROLLED_OUTPUTS = ("controller_start.bin", CLOSED_LOOP.CONTROLLER_NEWTON_OUTPUTS.css)
 # CP4's excluded files: those of plan Sec. 5; by decision 4 of 2026-12-18, the two further
 # time-stamped files CL19 excludes; and the plant Newton route's timing file, time-stamped
-# in the same way (review of 2026-12-19).
+# in the same way (review of 2026-12-19); W21c's (W35) cycle-end and block timings, timing
+# files like decision_timing.csv (closed-loop plan Sec. 3, Changes to existing files).
 const TIMED_OUTPUTS = (
     "timing.csv", "decision_timing.csv", "provenance.toml", "load_timing.toml", CLOSED_LOOP.CONTROLLER_NEWTON_OUTPUTS.timing,
-    CLOSED_LOOP.TRAINING.MPC_NEWTON_OUTPUTS.timing,
+    CLOSED_LOOP.TRAINING.MPC_NEWTON_OUTPUTS.timing, "cycle_end_timing.csv", "block_timing.csv",
 )
 # How `admit_plan` words a refusal for t_solve, and the exception a refused candidate
 # carries (`CandidateRefused`, whose message `failure_reason` writes first).
@@ -319,10 +320,8 @@ the controller's scales `t_ads_scale` (s) and `P_I_scale` (Pa).
 """
 function run_config(directory::AbstractString)
     config = TOML.parsefile(joinpath(directory, "config.toml"))
-    plant = Dict{String, Any}(name => value for (name, value) in config if !(name in CLOSED_LOOP.CLOSED_LOOP_TABLES))
-    plant["excitation"] = Dict{String, Any}("policy" => "nominal")
     return (;
-        training = CLOSED_LOOP.TRAINING.mpc_training_settings(plant), rung = String(config["rung"]["kind"]),
+        training = CLOSED_LOOP.TRAINING.mpc_training_settings(CLOSED_LOOP.plant_config(config)), rung = String(config["rung"]["kind"]),
         estimator = String(config["estimator"]["kind"]), Pu_min = Float64(config["controller"]["Pu_min"]),
         t_ads_scale = Float64(config["controller"]["t_ads_scale"]), P_I_scale = Float64(config["controller"]["P_I_scale"]),
     )

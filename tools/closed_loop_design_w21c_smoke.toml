@@ -1,0 +1,52 @@
+# Smoke design of W21c's timing batch (docs/plans/mpc-closed-loop-harness.md, W38; test
+# CL53): two members of one search on the closed-loop smoke config (an N = 10 plant, an
+# N = 5 controller), at 1 and 2 workers, block size 2, 1 warm-up and 1 timed cycle. No
+# fallback and no profile. Every value is a smoke input, not a design value. Not a result.
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c_smoke.toml experiments/configs/closed_loop
+kind = "w21c"
+set = "w21c_smoke"
+base = "experiments/configs/closed_loop_smoke.toml"
+estimator = "no_correction"
+provisional = ["everything: smoke inputs"]
+workers = [1, 2]
+ukf_members = false
+
+[run]
+cycles = 2
+warmup_cycles = 1
+states_cycles_per_file = 2
+
+# The smoke config's t_solve.
+[timing]
+target_s = 4.0
+design = "tools/mpc_training_design_launch.toml"
+
+# The smoke config's controller.
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 5.0
+P_I_scale = 5000.0
+
+[controller.numerics]
+ncells = 5
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+[[searches]]
+name = "current_b2"
+block_size = 2
+max_evaluations = 8
+direction_type = "ORTHO N+1 QUAD"
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.001, 0.001]
+
+[batch]
+concurrency = 1
+member_timeout = 1800.0
+prepare = false
+order = ["w21c_smoke_current_b2_w1", "w21c_smoke_current_b2_w2"]

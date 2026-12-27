@@ -65,6 +65,11 @@ groups_file() {
   printf 'const FAST_GROUPS = [\n    "core" => [\n        "a.jl",\n    ],\n    "plant" => [\n        "b.jl",\n    ],\n    "exp" => [\n        "c.jl",\n    ],\n]\n' >"$P/test/groups.jl"
 }
 
+# test/groups.jl with four fast-tier groups, to tell the default concurrency (4) from 3.
+groups_file4() {
+  printf 'const FAST_GROUPS = [\n    "core" => [\n        "a.jl",\n    ],\n    "plant" => [\n        "b.jl",\n    ],\n    "exp" => [\n        "c.jl",\n    ],\n    "loop" => [\n        "d.jl",\n    ],\n]\n' >"$P/test/groups.jl"
+}
+
 hook() {
   ( cd / && env -i PATH="/usr/bin:/bin" HOME="$WORK/home" CLAUDE_PROJECT_DIR="$P" FAKE_CTL="$CTL" FAKE_HANG="${FAKE_HANG:-300}" \
       FAKE_GROUP_SLEEP="${FAKE_GROUP_SLEEP:-0}" FAST_CHECKS_JULIA="${JULIA-$FAKE}" ${EXTRA_ENV:-} \
@@ -293,7 +298,18 @@ check "P3 one at a time with concurrency 1 (took ${elapsed}s)" test "$elapsed" -
 check "P3 rc 0 at concurrency 1" rc_is 0
 echo 'f(x) = 4x' >"$P/src/X.jl"
 start=$(date +%s); FAKE_GROUP_SLEEP=3 EXTRA_ENV="FAST_CHECKS_CONCURRENCY=x" hook gate; elapsed=$(($(date +%s) - start))
-check "P3 invalid concurrency falls back to 3 (took ${elapsed}s)" test "$elapsed" -le 7
+check "P3 invalid concurrency falls back to the default (took ${elapsed}s)" test "$elapsed" -le 7
+
+new_project P3b; skeleton; groups_file4
+# 5 s per group: about 5 s at concurrency 4, at least 10 s at 3.
+hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"
+start=$(date +%s); FAKE_GROUP_SLEEP=5 hook gate; elapsed=$(($(date +%s) - start))
+check "P3b four groups at once by default (took ${elapsed}s)" test "$elapsed" -le 8
+check "P3b rc 0" rc_is 0
+check "P3b one call per group" calls_are 4
+echo 'f(x) = 3x' >"$P/src/X.jl"
+start=$(date +%s); FAKE_GROUP_SLEEP=5 EXTRA_ENV="FAST_CHECKS_CONCURRENCY=x" hook gate; elapsed=$(($(date +%s) - start))
+check "P3b invalid concurrency falls back to 4 (took ${elapsed}s)" test "$elapsed" -le 8
 
 new_project P4; skeleton; groups_file
 hook mark; echo 'f(x) = 2x' >"$P/src/X.jl"

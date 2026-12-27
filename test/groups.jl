@@ -159,6 +159,8 @@ const FAST_GROUPS = [
         # controller (W26; CL3, CL10-CL15, CL23), on the driver's fixture runs
         # (plant/driver_helpers.jl).
         "plant/closed_loop_timing.jl",
+        # W37 of W21c: the modelled delay's pure functions (CL49).
+        "plant/delay_model.jl",
         "plant/predict.jl",
         "plant/inputs.jl",
         "plant/estimator.jl",
@@ -186,14 +188,26 @@ const FAST_GROUPS = [
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",
-        # The closed-loop script (W27; CL6, CL16-CL19, CL39), the decision timing (W21b; CL22) and
-        # the pilot report (W29; CL21), whose smoke run reuses closed_loop.jl's when it exists.
-        "closed_loop.jl",
-        "decision_timing.jl",
-        "closed_loop_report.jl",
         # The timing and profile of predict_cycle (W21, stage 3; W21-T1 to W21-T3): its smoke
         # config in two roots, the timed call against a direct one, the config refusals.
         "predict_timing.jl",
+        # W21c (CL53): the smoke batch through the launcher's functions, the decision-timing
+        # report and the snapshot tool.
+        "w21c_batch_smoke.jl",
+    ],
+    # The closed-loop script and its reports, on the closed-loop smoke runs.
+    "closed_loop" => [
+        # The closed-loop script (W27; CL6, CL16-CL19, CL39; W35, W36 of W21c: CL47, CL48 (e)),
+        # the decision timing (W21b; CL22) and the pilot report (W29; CL21, CL47 (e)), whose
+        # smoke run reuses closed_loop.jl's when it exists.
+        "closed_loop.jl",
+        "decision_timing.jl",
+        "closed_loop_report.jl",
+        # W37 of W21c: the modelled delay in the driver and the script (CL50); (a) reuses
+        # closed_loop.jl's smoke run when it exists.
+        "closed_loop_delay.jl",
+        # W39 of W21c: the decision-timing report on fabricated batches (CL52).
+        "decision_timing_report.jl",
     ],
 ]
 
@@ -205,6 +219,7 @@ const FAST_GROUP_ORDER = [
     ("mpc_training.jl", "mpc_training_report.jl", "TD15 reuses mpc_training.jl's runs when they exist"),
     ("mpc_training.jl", "mpc_predictions.jl", "TD16 reuses mpc_training.jl's nominal run when it exists"),
     ("closed_loop.jl", "closed_loop_report.jl", "CL21 reuses closed_loop.jl's smoke run when it exists"),
+    ("closed_loop.jl", "closed_loop_delay.jl", "CL50 (a) reuses closed_loop.jl's smoke run when it exists"),
 ]
 
 # Files that are the first of their group, so that nothing has run before them in the

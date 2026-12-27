@@ -21,7 +21,7 @@
 # the julia binary. FAST_CHECKS_TIMEOUT is the time allowed for the tests in seconds;
 # keep it below the Stop hook timeout in settings.json, because Claude Code cancels a
 # hook that reaches that timeout and discards its result. FAST_CHECKS_CONCURRENCY is the
-# number of fast-tier groups (test/groups.jl) run at once, 3 by default; each group runs
+# number of fast-tier groups (test/groups.jl) run at once, 4 by default; each group runs
 # in its own Julia process, with one BLAS thread. Without test/groups.jl, the tier runs
 # in one process.
 #
@@ -32,8 +32,8 @@ TAIL_LINES=80
 TAIL_BYTES=6000
 TIMEOUT="${FAST_CHECKS_TIMEOUT:-840}"
 case "$TIMEOUT" in '' | *[!0-9]*) TIMEOUT=840 ;; esac
-CONCURRENCY="${FAST_CHECKS_CONCURRENCY:-3}"
-case "$CONCURRENCY" in '' | *[!0-9]* | 0) CONCURRENCY=3 ;; esac
+CONCURRENCY="${FAST_CHECKS_CONCURRENCY:-4}"
+case "$CONCURRENCY" in '' | *[!0-9]* | 0) CONCURRENCY=4 ;; esac
 
 [ -t 0 ] || cat >/dev/null
 [ -n "${SKIP_FAST_CHECKS:-}" ] && exit 0

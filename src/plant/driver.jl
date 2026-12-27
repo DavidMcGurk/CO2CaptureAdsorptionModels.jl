@@ -214,6 +214,16 @@ its decision at the first decision point of a cycle and no plan later. These thr
 """
 function plan end
 
+"""
+    plan_delay(policy::CyclePolicy, policy_state::Any) -> Union{Nothing, Real}
+
+The modelled delay d_k (s) of the plan `plan` has just returned, given the policy's state
+after that call: the plan takes effect at τ + d_k (question 2 (d)). `nothing`, effect at
+τ + t_solve (a′), for every policy but a `ClosedLoopPolicy` with a delay model. Closed-loop
+plan Sec. 3, W37.
+"""
+plan_delay(policy::CyclePolicy, policy_state::Any) = nothing
+
 plan(policy::NominalPolicy, policy_state::Any, observation::Observation) = (nothing, policy_state)
 plan(policy::PrecommittedPolicy, policy_state::Any, observation::Observation) = (nothing, policy_state)
 
@@ -573,12 +583,15 @@ cycle's start:
 - rules 1-3: at each decision time τ (s) of `next_decision_time` the plant is stopped, the
   policy is shown an `Observation` (with the plant state if `state_access`), and its plan
   is admitted or refused by `admit_plan`; every adsorption segment runs under the latest
-  accepted plan whose effect time τ + t_solve comes before the segment's end (the plan in
-  force at its start, or one whose effect time rule 5 merged onto its start), the last
-  one under the realised decision;
+  accepted plan whose effect time comes before the segment's end (the plan in force at
+  its start, or one whose effect time rule 5 merged onto its start), the last one under
+  the realised decision. The effect time is τ + t_solve, or τ + d_k under the modelled
+  delay (d) when `plan_delay` gives the plan's delay d_k (s): the next decision point is
+  then τ + d_k (`next_decision_time`), and a d_k above `timing.t_solve` is an
+  `ArgumentError` naming τ, d_k and t_solve in s (closed-loop plan Sec. 3, W37);
 - rules 3-5: adsorption ends at the decision of `resolve_stop`, and blowdown and
   evacuation run under it;
-- segment boundaries: the decision times, the effect times τ + t_solve of accepted plans,
+- segment boundaries: the decision times, the effect times (`effect_time`) of accepted plans,
   the adsorption-step times `recording` (s) the step reaches, and the hold starts of
   `feed` in every step, each moved back to the step-grid point at or before it
   (`snap_to_grid`, at most `max_dt` early). Under rule 5 a soft
@@ -632,10 +645,10 @@ function run_cycle(
     in_force = (t::Real) -> plan_in_force(timing, t, initial, records)
     # The plan of a segment ending at t: an effect time inside it was merged onto its start.
     in_force_before = function (t::Real)
-        k = findlast(r -> r.status === :accepted && earliest_stop(timing, r.tau) < t, records)
+        k = findlast(r -> r.status === :accepted && effect_time(timing, r) < t, records)
         return k === nothing ? initial : accepted_plan(records[k])
     end
-    effect_times = () -> V[earliest_stop(timing, r.tau) for r in records if r.status === :accepted]
+    effect_times = () -> V[effect_time(timing, r) for r in records if r.status === :accepted]
     tau = next_decision_time(timing, nothing, initial, bounds)
     point, since, since_segment = 0, 1, 1
     while tau !== nothing
@@ -648,9 +661,16 @@ function run_cycle(
         since = length(run.samples) + 1
         since_segment = length(run.segments) + 1
         proposal, policy_state = plan(policy, policy_state, observation)
-        admitted = admit_plan(timing, tau, proposal, o, bounds)
-        push!(records, PlanRecord{V}(admitted.tau, admitted.plan, admitted.status, admitted.reason))
-        tau = next_decision_time(timing, tau, latest_accepted(initial, records), bounds)
+        delay = plan_delay(policy, policy_state)
+        delay === nothing || delay <= timing.t_solve || throw(
+            ArgumentError(
+                "the delay d_k = $(with_unit(delay, "s")) of the decision at tau = $(with_unit(tau, "s")) is above " *
+                    "t_solve = $(with_unit(timing.t_solve, "s"))",
+            ),
+        )
+        admitted = admit_plan(timing, tau, proposal, o, bounds; delay)
+        push!(records, PlanRecord{V}(admitted.tau, admitted.plan, admitted.status, admitted.reason, admitted.delay))
+        tau = next_decision_time(timing, tau, latest_accepted(initial, records), bounds; delay)
     end
     holds = V[snap_to_grid(h - run.t_step, model.numerics) for h in feed.t if run.t_step <= h < run.t_step + bounds.t_ads_max]
     stop = resolve_stop(timing, initial, records, bounds, vcat(zero(V), times, effect_times(), holds))

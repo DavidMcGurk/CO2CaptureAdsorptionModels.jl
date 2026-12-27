@@ -301,6 +301,10 @@ end
     # timing_settings, which simulates nothing.
     predict_timing = Module(gensym(:predict_timing))
     Base.include(predict_timing, joinpath(root, "experiments", "predict_timing.jl"))
+    # W21c's decision-timing report (W39 of the closed-loop plan) by its script's
+    # report_settings, which reads no batch.
+    decision_timing_report = Module(gensym(:decision_timing_report))
+    Base.include(decision_timing_report, joinpath(root, "experiments", "decision_timing_report.jl"))
     gp_report = Module(gensym(:gp_dataset_report))
     Base.include(gp_report, joinpath(root, "experiments", "gp_dataset_report.jl"))
     gp_fit = Module(gensym(:gp_fit))
@@ -359,13 +363,25 @@ end
     gp_configs = String[]
     mpc_prediction_configs = String[]
     predict_timing_configs = String[]
+    decision_timing_report_configs = String[]
     iso_purity_configs = String[]
     omega_configs = String[]
     omega_data = String[]
     mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
     closed_loop_generated = Dict(
-        "configs" => String[], "decision_timing" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[],
+        "configs" => String[], "decision_timing" => String[], "predict_timing" => String[], "batches" => String[], "manifests" => String[],
+        "run_lists" => String[],
     )
+    # W21c's run lists (W38) name each member's config and its kind; a member of kind
+    # "predict_timing" (the per-candidate profile) is predict_timing.jl's, not closed_loop.jl's
+    # (PF17 extended with the user's approval of 2026-12-26).
+    member_kinds = Dict{String, String}()
+    for (path, _, names) in walkdir(joinpath(configs_directory, "closed_loop"))
+        "run_list.toml" in names || continue
+        for entry in get(TOML.parsefile(joinpath(path, "run_list.toml")), "members", Dict{String, Any}[])
+            member_kinds[normpath(joinpath(root, entry["config"]))] = entry["kind"]
+        end
+    end
     files = String[]
     for (path, _, names) in walkdir(configs_directory)
         append!(files, joinpath.(path, filter(endswith(".toml"), names)))
@@ -383,6 +399,17 @@ end
             elseif haskey(config, "job") && haskey(config, "members")
                 @test !isempty(withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...).members)
                 push!(closed_loop_generated["manifests"], name)
+            elseif basename(file) == "run_list.toml" && haskey(config, "members")
+                # W21c's form (W38): one [[members]] per config beside the run list, each named
+                # by its config's stem, of kind "closed_loop" or "predict_timing".
+                directory = dirname(file)
+                member_configs = [normpath(joinpath(root, entry["config"])) for entry in config["members"]]
+                @test all(isfile, member_configs)
+                @test all(==(normpath(directory)) ∘ dirname, member_configs)
+                @test sort(basename.(member_configs)) == sort!(filter(f -> endswith(f, ".toml") && f != "run_list.toml", readdir(directory)))
+                @test [entry["name"] for entry in config["members"]] == [splitext(basename(c))[1] for c in member_configs]
+                @test all(entry -> entry["kind"] in ("closed_loop", "predict_timing"), config["members"])
+                push!(closed_loop_generated["run_lists"], name)
             elseif basename(file) == "run_list.toml"
                 stems = sort!([splitext(f)[1] for f in readdir(dirname(file)) if startswith(f, "closed_loop_")])
                 @test sort!([entry["stem"] for entry in config["runs"]]) == stems
@@ -390,6 +417,9 @@ end
             elseif startswith(basename(file), "decision_timing")
                 @test decision_timing_loaded && call_sandbox(decision_timing, :decision_timing_settings, config, root) isa NamedTuple
                 push!(closed_loop_generated["decision_timing"], name)
+            elseif get(member_kinds, normpath(file), "closed_loop") == "predict_timing"
+                @test call_sandbox(predict_timing, :timing_settings, config) isa NamedTuple
+                push!(closed_loop_generated["predict_timing"], name)
             else
                 # Phase B's full_state configs need closed_loop_settings to accept full_state (PR B item B2).
                 @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
@@ -449,6 +479,12 @@ end
         if startswith(basename(file), "predict_timing")
             @test call_sandbox(predict_timing, :timing_settings, config) isa NamedTuple
             push!(predict_timing_configs, relpath(file, root))
+            continue
+        end
+        # Before the W21b branch below, whose prefix "decision_timing" these share.
+        if startswith(basename(file), "decision_timing_report")
+            @test call_sandbox(decision_timing_report, :report_settings, config) isa NamedTuple
+            push!(decision_timing_report_configs, relpath(file, root))
             continue
         end
         if startswith(basename(file), "mpc_predictions")
@@ -659,6 +695,11 @@ end
     @test mpc_prediction_configs == [joinpath("experiments", "configs", "mpc_predictions_smoke.toml")]
     # The smoke config only: the kept run's config waits for the user's criterion (W21).
     @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
+    # W39: the main and confirmation templates and the smoke config (CL53).
+    @test decision_timing_report_configs == joinpath.(
+        "experiments", "configs",
+        ["decision_timing_report.toml", "decision_timing_report_confirmation.toml", "decision_timing_report_smoke.toml"],
+    )
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
     # mpc_training_report_rehearsal_runs.toml (decision of 2026-12-16).
@@ -768,19 +809,35 @@ end
     pilot_set = joinpath("experiments", "configs", "closed_loop", "pilot")
     phase_b_set = joinpath("experiments", "configs", "closed_loop", "phase_b")
     check_set = joinpath("experiments", "configs", "closed_loop", "phase_b_check")
+    # W38 of the closed-loop plan: W21c's timing batch (fifteen configurations and the profile),
+    # the 10 s fallback's confirmation members with one batch per worker count, and the smoke set.
+    w21c_set = joinpath("experiments", "configs", "closed_loop", "w21c")
+    fallback_set = joinpath("experiments", "configs", "closed_loop", "w21c_fallback")
+    smoke_set = joinpath("experiments", "configs", "closed_loop", "w21c_smoke")
+    workers = (1, 2, 4, 8, 10)
     @test closed_loop_generated["configs"] == [
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
         joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
-        joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")])
+        joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
+        joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "variant_b10") for w in workers]));
+        joinpath.(fallback_set, sort(["w21c_fallback_current_b4_w$w.toml" for w in workers]));
+        joinpath.(smoke_set, ["w21c_smoke_current_b2_w1.toml", "w21c_smoke_current_b2_w2.toml"])
     ]
     @test closed_loop_generated["decision_timing"] == [joinpath(pilot_set, "decision_timing_pilot.toml")]
-    @test closed_loop_generated["batches"] == [joinpath(pilot_set, "batch", "closed_loop_pilot.toml")]
+    @test closed_loop_generated["predict_timing"] == [joinpath(w21c_set, "w21c_profile.toml")]
+    @test closed_loop_generated["batches"] == [
+        joinpath(pilot_set, "batch", "closed_loop_pilot.toml");
+        joinpath(w21c_set, "batch", "closed_loop_w21c.toml");
+        joinpath.(fallback_set, "batch", sort(["closed_loop_w21c_fallback_w$w.toml" for w in workers]));
+        joinpath(smoke_set, "batch", "closed_loop_w21c_smoke.toml")
+    ]
     @test closed_loop_generated["manifests"] == [
         joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml"), joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml"),
         joinpath(pilot_set, "cluster", "closed_loop_pilot.toml"),
     ]
-    @test closed_loop_generated["run_lists"] ==
-        [joinpath(phase_b_set, "run_list.toml"), joinpath(check_set, "run_list.toml"), joinpath(pilot_set, "run_list.toml")]
+    @test closed_loop_generated["run_lists"] == joinpath.(
+        [phase_b_set, check_set, pilot_set, w21c_set, fallback_set, smoke_set], "run_list.toml",
+    )
     @test sort(map_interpolation_report_configs) ==
         joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])
     @test sort(pr2_report_configs) == joinpath.(

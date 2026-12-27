@@ -1,0 +1,31 @@
+# Template of W21c's confirmation report (W39 of the closed-loop plan,
+# docs/plans/mpc-closed-loop-harness.md, Sec. 2.1, "Fallback target 10 s", Confirmation
+# batch): the report in confirmation mode on the 10 s batch of
+# experiments/configs/closed_loop/w21c_fallback/batch/closed_loop_w21c_fallback_w<w>.toml for
+# the chosen worker count w. Before the run, `batch` is set to that batch's run ID,
+# `main_report` to the main report's run ID and `[gp] timing_run` as in the main report, in a
+# commit on origin/main. The report refuses a batch whose worker count, search, t_solve,
+# plant, feed or seed differ from the main report's choice and its 5 s batch.
+#
+#     julia --project experiments/decision_timing_report.jl experiments/configs/decision_timing_report_confirmation.toml
+seed = 1
+mode = "confirmation"
+batch = "batch_closed_loop_w21c_fallback_TO_BE_SET"
+main_report = "decision_timing_report_TO_BE_SET"
+january_search = "current_b4"
+
+[criterion]
+target_s = 5.0            # s
+margin_s = 0.5            # s
+fallback_target_s = 10.0  # s
+fallback_margin_s = 0.5   # s
+load_excess = 2.0         # 1-minute load above the worker count that flags a cycle
+
+[fit]
+form = "rounds"
+fitted_cycles = [1, 3, 5]
+held_out_cycles = [2, 4, 6]
+
+[execution]
+julia_threads = 1
+blas_threads = 1
