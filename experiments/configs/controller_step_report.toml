@@ -1,0 +1,77 @@
+# Kept config of experiments/controller_step_report.jl (docs/plans/mpc-official-runs.md
+# Sec. 3.5, amendment 2026-12-26). Batch and report IDs were written by script: the step
+# batch is the one whose config.toml is byte-identical to experiments/configs/controller_step/batch.toml;
+# item 5's batches are copied from experiments/configs/controller_model_report.toml; the
+# kept report is the one whose config.toml is byte-identical to that file.
+#
+#     julia --project experiments/controller_step_report.jl experiments/configs/controller_step_report.toml
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+step_design = "tools/controller_step_design.toml"
+controller_design = "tools/closed_loop_design_phase_b.toml"
+iso_purity_design = "tools/iso_purity_design.toml"
+design = "tools/mpc_training_design_launch.toml"
+nominal_point = "tools/mpc_nominal_point.toml"
+retune_config = "experiments/configs/nominal_retune.toml"
+
+# The new N = 30 batch; item 5's plant batch (its centre), item 5's batch (the plant's ±
+# runs and the 1 s ± runs of the identity check) and item 5's (A) batch (the 1 s centre).
+[batches]
+step = "batch_batch_20261226T222255.781Z_70eca53"
+plant = "batch_batch_20261215T150412.430Z_33efce4"
+item5 = "batch_batch_20261218T164548.426Z_d7ae9fc"
+equal_decisions = "batch_batch_20261216T153348.761Z_c0acde2"
+
+[steps.dt1]
+max_dt = 1.0   # s
+centre = "step_n30_dt1_centre-r1"
+t_ads_plus = "step_n30_dt1_t_ads_plus-r1"
+t_ads_minus = "step_n30_dt1_t_ads_minus-r1"
+P_I_plus = "step_n30_dt1_P_I_plus-r1"
+P_I_minus = "step_n30_dt1_P_I_minus-r1"
+
+[steps.dt2]
+max_dt = 0.5   # s
+centre = "step_n30_dt2_centre-r1"
+t_ads_plus = "step_n30_dt2_t_ads_plus-r1"
+t_ads_minus = "step_n30_dt2_t_ads_minus-r1"
+P_I_plus = "step_n30_dt2_P_I_plus-r1"
+P_I_minus = "step_n30_dt2_P_I_minus-r1"
+
+[steps.dt4]
+max_dt = 0.25   # s
+centre = "step_n30_dt4_centre-r1"
+t_ads_plus = "step_n30_dt4_t_ads_plus-r1"
+t_ads_minus = "step_n30_dt4_t_ads_minus-r1"
+P_I_plus = "step_n30_dt4_P_I_plus-r1"
+P_I_minus = "step_n30_dt4_P_I_minus-r1"
+
+[steps.dt8]
+max_dt = 0.125   # s
+centre = "step_n30_dt8_centre-r1"
+t_ads_plus = "step_n30_dt8_t_ads_plus-r1"
+t_ads_minus = "step_n30_dt8_t_ads_minus-r1"
+P_I_plus = "step_n30_dt8_P_I_plus-r1"
+P_I_minus = "step_n30_dt8_P_I_minus-r1"
+
+# Item 5's plant: the (100, 1/8 s) member of the plant batch and the gain_plant ± runs.
+[plant]
+centre = "pg_newton_n100_dt8-r1"
+t_ads_plus = "gain_plant_t_ads_plus-r1"
+t_ads_minus = "gain_plant_t_ads_minus-r1"
+P_I_plus = "gain_plant_P_I_plus-r1"
+P_I_minus = "gain_plant_P_I_minus-r1"
+
+# Item 5's 1 s runs and its kept report, for the identity check only.
+[identity]
+centre = "cm_newton_n30_dt1-r1"
+t_ads_plus = "gain_n30_t_ads_plus-r1"
+t_ads_minus = "gain_n30_t_ads_minus-r1"
+P_I_plus = "gain_n30_P_I_plus-r1"
+P_I_minus = "gain_n30_P_I_minus-r1"
+kept_report = "controller_model_report_20261221T092504.233Z_aa9e9dc"
