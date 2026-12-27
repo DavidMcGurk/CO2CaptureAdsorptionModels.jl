@@ -23,7 +23,12 @@
 # - a 10 s throughput row of a cycle end is the row with that call's 10 s span.
 # Parts of CL52 that need the UKF's `update_schedule` (the UKF member of (a), n_U and t_U in
 # (c) and (m), the k·Δs = 4 s carry of (m), the "UKF counted" path of (h)) come with the
-# follow-up commit of Sec. 6, row 11a (item 3); here every result is "UKF not counted".
+# follow-up commit of Sec. 6, row 11a (item 3), at the end of this file with row 11a's new
+# cases (t)-(x) (Sec. 3, Row 11a); the cases before them have no UKF member and no `[ukf]`,
+# the "UKF not counted" path. n_U is written out by UF19's counting rule (filter plan,
+# Update cadence): over a call's samples (the multiples of Δs in each step's span) in cycle
+# order, the count carried across calls and cycles, an update when the count reaches k or at
+# the decision point of a call ending in adsorption, each update resetting the count.
 using CO2CaptureAdsorptionModels
 using LinearAlgebra: cond, norm
 using Test
@@ -149,7 +154,7 @@ function dtr_run_config(search::NamedTuple, workers::Integer; t_solve::Real, con
 end
 
 """
-    dtr_member(search::NamedTuple, workers::Integer; times::Function, t_solve::Real = 5.0, controller_max_dt::Real = 1.0, cycle_end::Function = (c::Integer) -> (0.5, 1.0), slowest::Function = (c::Integer, p::Integer, b::Integer) -> 0.25, wall::Union{Nothing, Function} = nothing, loads::Function = (c::Integer) -> (0.5, 0.5)) -> NamedTuple
+    dtr_member(search::NamedTuple, workers::Integer; times::Function, t_solve::Real = 5.0, controller_max_dt::Real = 1.0, cycle_end::Function = (c::Integer) -> (0.5, 1.0), slowest::Function = (c::Integer, p::Integer, b::Integer) -> 0.25, wall::Union{Nothing, Function} = nothing, loads::Function = (c::Integer) -> (0.5, 0.5), t_bd::Real = DTR_T_BD, t_evac::Real = DTR_T_EVAC) -> NamedTuple
 
 The hand outputs of one closed-loop member of `search` at `workers` workers, for
 `w21c_batch`: `label`, `config`, `tables` (file => (header, rows), the headers the
@@ -159,14 +164,15 @@ script's column constants), and `stem`, `search`, `workers`, `hand` ((cycle, poi
 and tau - previous tau for later ones, the times `times(cycle, p, R, span)` (s); per block
 its slowest candidate `slowest(cycle, p, b)` and wall time `wall(cycle, p, b, m_b)`
 (default cld(m_b, workers) times the slowest); per cycle end the input and estimate times
-`cycle_end(cycle)` (s) over the span t_ads - last tau + t_bd + t_evac; per cycle the
-1-minute loads `loads(cycle)` at its start and end. Decisions, candidates, cycles and
+`cycle_end(cycle)` (s) over the span t_ads - last tau + t_bd + t_evac (s, `DTR_T_BD` and
+`DTR_T_EVAC` unless given); per cycle the 1-minute loads `loads(cycle)` at its start and end. Decisions, candidates, cycles and
 estimates depend on the search only, so they are equal byte for byte across worker counts.
 """
 function dtr_member(
         search::NamedTuple, workers::Integer; times::Function, t_solve::Real = 5.0, controller_max_dt::Real = 1.0,
         cycle_end::Function = (c::Integer) -> (0.5, 1.0), slowest::Function = (c::Integer, p::Integer, b::Integer) -> 0.25,
-        wall::Union{Nothing, Function} = nothing, loads::Function = (c::Integer) -> (0.5, 0.5),
+        wall::Union{Nothing, Function} = nothing, loads::Function = (c::Integer) -> (0.5, 0.5), t_bd::Real = DTR_T_BD,
+        t_evac::Real = DTR_T_EVAC,
     )
     stem = "w21c_$(search.name)_w$workers"
     rows = Dict(file => Dict{String, Any}[] for (file, _) in DTR_CSV)
@@ -180,7 +186,7 @@ function dtr_member(
                 "t_ads_s" => search.t_ads, "P_I_Pa" => 20000.0, "source" => 1, "upper_bound" => false, "merged" => false,
                 "Pu" => 0.9375, "Re" => 0.75, "beta" => 0.0625, "Re_omega" => 0.75 + 0.7 * 0.0625, "residual_CO2_mol" => 0.0,
                 "residual_N2_mol" => 0.0, "bound_mol" => 2.0^-20, "duration_press_s" => DTR_T_PRESS,
-                "duration_ads_s" => search.t_ads, "duration_bd_s" => DTR_T_BD, "duration_evac_s" => DTR_T_EVAC,
+                "duration_ads_s" => search.t_ads, "duration_bd_s" => t_bd, "duration_evac_s" => t_evac,
                 "y_feed_mean" => 0.125, "y_feed_min" => 0.125, "y_feed_max" => 0.125, "v_feed_mean_m_s" => 0.5,
                 "v_feed_min_m_s" => 0.5, "v_feed_max_m_s" => 0.5,
             ),
@@ -235,7 +241,7 @@ function dtr_member(
         push!(
             rows["cycle_end_timing.csv"], Dict{String, Any}(
                 "cycle" => c, "input_s" => input, "estimate_s" => estimate, "threads" => workers,
-                "span_s" => search.t_ads - last_tau + DTR_T_BD + DTR_T_EVAC,
+                "span_s" => search.t_ads - last_tau + t_bd + t_evac,
             ),
         )
         load_start, load_end = loads(c)
@@ -377,17 +383,18 @@ function dtr_gp_run(root::AbstractString)
 end
 
 """
-    dtr_report_config(path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}()) -> String
+    dtr_report_config(path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing) -> String
 
 A report config at `path`: `batch` (a batch run ID), January search current_b4, the
 criterion of Sec. 2.1 (target 5 s, margin 0.5 s, fallback 10 s, margin 0.5 s, load excess
 2) changed by `criterion`, the fit of question 13 (form "rounds", timed cycles 1 and 3
-fitted, 2 held out), `[gp] timing_run = gp` if given, `main_report` in confirmation mode.
+fitted, 2 held out), `[gp] timing_run = gp` if given, `main_report` in confirmation mode,
+and the table `[ukf]` = `ukf` if given (row 11a, for example `update_every`).
 """
 function dtr_report_config(
         path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing,
         mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing,
-        criterion::AbstractDict = Dict{String, Any}(),
+        criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing,
     )
     config = Dict{String, Any}(
         "seed" => 1, "mode" => mode, "batch" => batch, "january_search" => "current_b4",
@@ -400,12 +407,13 @@ function dtr_report_config(
     )
     gp === nothing || (config["gp"] = Dict{String, Any}("timing_run" => gp))
     main_report === nothing || (config["main_report"] = main_report)
+    ukf === nothing || (config["ukf"] = Dict{String, Any}(ukf))
     open(io -> TOML.print(io, config), path, "w")
     return path
 end
 
 """
-    dtr_report(root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}()) -> String
+    dtr_report(root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing) -> String
 
 The report's `main` in the shared sandbox, with RESULTS_ROOT = `root`, on a config written
 by `dtr_report_config` with these keywords in a temporary directory; its run directory.
@@ -413,9 +421,9 @@ by `dtr_report_config` with these keywords in a temporary directory; its run dir
 function dtr_report(
         root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing,
         mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing,
-        criterion::AbstractDict = Dict{String, Any}(),
+        criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing,
     )
-    config = dtr_report_config(joinpath(mktempdir(), "decision_timing_report.toml"), batch; gp, mode, main_report, criterion)
+    config = dtr_report_config(joinpath(mktempdir(), "decision_timing_report.toml"), batch; gp, mode, main_report, criterion, ukf)
     return withenv("RESULTS_ROOT" => root) do
         Base.invokelatest(sandbox_global(shared_sandbox(DTR_SCRIPT), :main), config)
     end
@@ -1487,5 +1495,542 @@ end
         @test Base.invokelatest(is_provisional, ["incomplete batch"]) === true
         @test Base.invokelatest(is_provisional, ["CL12 failed", "GP time without contention"]) === false
         @test Base.invokelatest(is_provisional, String[]) === false
+    end
+end
+
+# Row 11a (Sec. 6; Sec. 3, Row 11a): the UKF members and the UKF term. The UKF members are
+# fabricated like the others, with [estimator] kind = "ukf" and filter_updates.csv as
+# experiments/closed_loop.jl writes it (FILTER_UPDATE_COLUMNS); the report config's [ukf]
+# update_every is the k at which n_U is counted on the timed runs' calls, at the base's
+# sampling interval Δs = 1 s.
+if !@isdefined(DTR_T_U)
+    # t_U(w) (s) of the UKF members of the main batch: the largest input + estimate of a timed
+    # call with exactly one update (`dtr_ukf_member`).
+    const DTR_T_U = Dict(1 => 0.125, 2 => 0.0625, 10 => 0.015625)
+    # The (m) search of Sec. 2.1's 10 s recomputation: four decision points, t_ads 40 s.
+    const DTR_M_SEARCH = merge(DTR_CURRENT, (; taus = [20.0, 25.0, 30.0, 35.0], blocks = [[1, 1], [1, 1], [1], [1, 1, 1]], t_ads = 40.0))
+    # The (m) carry search: decision points 20, 25, ..., 65 s, realised t_ads 67 s, run with
+    # t_bd = t_evac = 15 s (t_bd + t_evac = 30 s).
+    const DTR_M4_SEARCH = merge(DTR_CURRENT, (; taus = collect(20.0:5.0:65.0), blocks = [p == 1 ? [1, 1] : [1] for p in 1:10], t_ads = 67.0))
+end
+
+"""
+    dtr_ukf_member(search::NamedTuple, workers::Integer; t_U::Real, updates::Function, update_every::Integer = 5, t_bd::Real = DTR_T_BD, t_evac::Real = DTR_T_EVAC) -> NamedTuple
+
+A UKF member (Sec. 2.1, UKF members) of `search` at `workers` workers for `w21c_batch`:
+`dtr_member` with the stem `w21c_ukf_b<block>_w<workers>`, `[estimator] kind = "ukf"` with
+`[estimator.ukf]` (k = `update_every`, the timing inputs of row 11a) and
+`filter_updates.csv`: per call, `updates(cycle, call, point)` rows `update` and one row
+`estimate` (only the number of update rows per call is read; their steps and times are
+placeholders). Times (s): a cycle's first decision input 0.5, estimate 2 (many updates);
+every later decision input t_U/4, estimate t_U/4, except run cycle 3's last point, t_U/4
+and 3 t_U/4 (sum t_U, the largest one-update call), and the warm-up cycle's point 2, 1 and
+1 (one update, not timed); search 1; cycle ends input 0.5, estimate 1. So t_U(w) = `t_U`.
+"""
+function dtr_ukf_member(
+        search::NamedTuple, workers::Integer; t_U::Real, updates::Function, update_every::Integer = 5,
+        t_bd::Real = DTR_T_BD, t_evac::Real = DTR_T_EVAC,
+    )
+    last_point = length(search.taus)
+    times = (c::Integer, p::Integer, R::Integer, span::Real) ->
+    if p == 1
+        (; input = 0.5, estimate = 2.0, search = 1.0)
+    elseif (c, p) == (DTR_WARMUP, 2)
+        (; input = 1.0, estimate = 1.0, search = 1.0)
+    elseif (c, p) == (3, last_point)
+        (; input = t_U / 4, estimate = 3 * t_U / 4, search = 1.0)
+    else
+        (; input = t_U / 4, estimate = t_U / 4, search = 1.0)
+    end
+    member = dtr_member(search, workers; times, t_bd, t_evac)
+    stem = "w21c_ukf_b$(search.block_size)_w$workers"
+    ncells = member.config["controller"]["numerics"]["ncells"]
+    member.config["estimator"] = Dict{String, Any}(
+        "kind" => "ukf",
+        "ukf" => Dict{String, Any}(
+            "alpha" => sqrt(3 / (6 * ncells)), "beta" => 2.0, "kappa" => 0.0, "update_every" => update_every,
+            "noise" => Dict{String, Any}(
+                "P0" => [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0, 1.0], "R_v_rate" => [1.0e-6, 1.0e-6, 1.0e-6, 1.0e-6, 1.0e-2, 1.0e-2],
+                "R_n" => [fill(1.0e-4, 2); fill(1.0e6, 2); fill(1.0, 10)],
+            ),
+        ),
+    )
+    rows = Dict{String, Any}[]
+    for c in 1:DTR_CYCLES
+        for (call, p, tau) in [[("decision", p, tau) for (p, tau) in enumerate(search.taus)]; ("cycle_end", 0, 0.0)]
+            n = updates(c, call, p)
+            for j in 1:n
+                at_tau = call == "decision" && j == n
+                push!(
+                    rows, Dict{String, Any}(
+                        "cycle" => c, "call" => call, "point" => p, "row" => "update", "step" => at_tau ? "ads" : "bd",
+                        "t_s" => at_tau ? tau : Float64(j), "dt_s" => 5.0, "used" => 14, "unavailable" => 0,
+                    ),
+                )
+            end
+            push!(
+                rows, Dict{String, Any}(
+                    "cycle" => c, "call" => call, "point" => p, "row" => "estimate", "step" => call == "decision" ? "ads" : "press",
+                    "t_s" => tau, "dt_s" => "", "used" => "", "unavailable" => "",
+                ),
+            )
+        end
+    end
+    columns = collect(String, sandbox_global(shared_sandbox(DTR_LOOP_SCRIPT), :FILTER_UPDATE_COLUMNS))
+    member.tables["filter_updates.csv"] = (columns, rows)
+    return merge(member, (; label = "$stem-r1", stem, t_U))
+end
+
+"""
+    dtr_ukf_case(name::AbstractString) -> NamedTuple
+
+The fabricated batch and report of row 11a's case `name`, built once per session: `(; root,
+batch, members, report)` (`message` in place of `report` for "none", the refusal). Cases:
+"main" (`dtr_main_members` with UKF members at 1, 2 and 10 workers, M1 gp_timing, `[ukf]
+update_every = 5`), "cl12" (as "main", one byte changed in the 2-worker UKF member's
+estimates.csv), "partial" (the current search at 1, 2 and 10 workers, UKF members at 1 and
+2 only), "none" (no UKF member, `[ukf]` given), "m" (Sec. 2.1's 10 s recomputation with
+the UKF member present, t_U 0.25 s, k Δs = 5 s), "m4" (the carry at k = 4, Δs = 1 s), and
+the gap fixes of row 11a: "cl12_filter" (as "main", one byte changed in the 2-worker UKF
+member's filter_updates.csv, G6), "no_table" (as "main" without `[ukf]`, the refusal, G2)
+and "no_one_update" (as "main", no timed call of a UKF member with exactly one update, G7);
+and from the review of row 11a: "w1_not_run" (as "main", the 1-worker UKF member not run
+as the launcher records it) and "t_solve_other" (as "main", the 2-worker UKF member at
+t_solve = 6 s, the refusal).
+"""
+function dtr_ukf_case(name::AbstractString)
+    return get!(DTR_CACHE, "ukf_$name") do
+        root = mktempdir()
+        ukf = Dict{String, Any}("update_every" => name == "m4" ? 4 : 5)
+        # UF19 at Δs = 1 s, k = 5 on DTR_CURRENT (taus 20, 25, 30 s; t_ads 37.5 s; t_bd 15 s,
+        # t_evac 20 s): run cycle 1's first call, press (0, 20] and ads (0, 20], 40 samples
+        # from count 0: 8 updates (the 40th by count and at tau); each later call (tau - 5,
+        # tau], 5 samples: 1; the cycle end, ads (30, 37.5] (7 samples) + 15 + 20 = 42
+        # samples: 8 updates, count 2 carried; the next first call, 40 samples from 2:
+        # updates at samples 3, 8, ..., 38 and at tau (40): 9.
+        current = (c::Integer, call::AbstractString, p::Integer) -> call == "cycle_end" ? 8 : p == 1 ? (c == 1 ? 8 : 9) : 1
+        if name in ("main", "cl12", "cl12_filter", "no_table", "no_one_update", "w1_not_run", "t_solve_other")
+            # "no_one_update": every UKF member alike (so CL12 holds among them), the warm-up
+            # cycle as UF19 counts it and every timed later call with two update rows, so no
+            # timed call has exactly one update (not UF19's count at k = 5; the report reads
+            # only the number of update rows per call for t_U).
+            updates = name == "no_one_update" ?
+                (c::Integer, call::AbstractString, p::Integer) -> c <= DTR_WARMUP ? current(c, call, p) : call == "cycle_end" ? 8 : p == 1 ? 9 : 2 :
+                current
+            members = [
+                dtr_main_members();
+                [dtr_ukf_member(DTR_CURRENT, w; t_U = DTR_T_U[w], updates) for w in (1, 2, 10)]
+            ]
+            if name == "t_solve_other"
+                # The 2-worker UKF member as if generated from a design at a 6 s target.
+                for key in ("fine", "coarse", "t_solve")
+                    members[end - 1].config["timing"][key] = 6.0
+                end
+            end
+            if name == "w1_not_run"
+                # As the launcher records a member that did not run (CL52 (s)): exit code 1,
+                # no end_time, its exit a problem of the batch.
+                stem = members[end - 2].stem
+                members = [m.stem == stem ? merge(m, (; exitcode = 1, finished = false)) : m for m in members]
+                batch = dtr_edit_batch(root, w21c_batch(root, members)) do record
+                    record["failed"] = true
+                    record["problems"] = ["member $(m.label): exit code 1, signal 0" for m in members if m.stem == stem]
+                end
+            else
+                batch = w21c_batch(root, members)
+            end
+            if name == "t_solve_other"
+                message = dtr_refusal(() -> dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+                return (; root, batch, members, message)
+            elseif name == "cl12"
+                directory = dtr_member_directory(root, batch, members[end - 1].label)
+                text = read(joinpath(directory, "estimates.csv"), String)
+                # One byte: the first estimated gas CO2 inventory 1.0 becomes 1.5.
+                write(joinpath(directory, "estimates.csv"), replace(text, ",1.0," => ",1.5,"; count = 1))
+            elseif name == "cl12_filter"
+                directory = dtr_member_directory(root, batch, members[end - 1].label)
+                text = read(joinpath(directory, "filter_updates.csv"), String)
+                # One byte: the first update's measurement count 14 becomes 15 (the number of
+                # update rows per call, and so t_U, unchanged).
+                write(joinpath(directory, "filter_updates.csv"), replace(text, ",14," => ",15,"; count = 1))
+            elseif name == "no_table"
+                message = dtr_refusal(() -> dtr_report(root, batch; gp = dtr_gp_run(root)))
+                return (; root, batch, members, message)
+            end
+            return (; root, batch, members, report = dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+        elseif name == "partial"
+            members = [
+                dtr_main_members(; variant = false);
+                [dtr_ukf_member(DTR_CURRENT, w; t_U = DTR_T_U[w], updates = current) for w in (1, 2)]
+            ]
+            batch = w21c_batch(root, members)
+            return (; root, batch, members, report = dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+        elseif name == "none"
+            members = dtr_main_members(; variant = false)
+            batch = w21c_batch(root, members)
+            message = dtr_refusal(() -> dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+            return (; root, batch, members, message)
+        elseif name == "m"
+            # As dtr_case("m"): point 1 (span 40 s) input 0.25, estimate 1, search 3 s; points
+            # 2-4 input 0.25, estimate 0.5, search 3, 3.75, 0.5 s; R = 2, 2, 1, 3. UF19 at k = 5
+            # on the UKF members: the cycle end, ads (35, 40] + 15 + 20 = 40 samples, 8
+            # updates, count 0 carried; every first call 8, every later call 1.
+            times = (c::Integer, p::Integer, R::Integer, span::Real) ->
+            (; input = 0.25, estimate = p == 1 ? 1.0 : 0.5, search = (3.0, 3.0, 3.75, 0.5)[p])
+            updates = (c::Integer, call::AbstractString, p::Integer) -> call == "cycle_end" ? 8 : p == 1 ? 8 : 1
+            members = [
+                [dtr_member(DTR_M_SEARCH, w; times) for w in (1, 2)];
+                [dtr_ukf_member(DTR_M_SEARCH, w; t_U = 0.25, updates) for w in (1, 2)]
+            ]
+            batch = w21c_batch(root, members)
+            return (; root, batch, members, report = dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+        elseif name == "m4"
+            # Point 1 (span 40 s, R = 2) input 0.25, estimate 1, search 3 s; points 2-10 (R =
+            # 1) input 0.25, estimate 0.5, search 3 s. The UKF members run at k = 5: the cycle
+            # end, ads (65, 67] + 15 + 15 = 32 samples, 6 updates, count 2 carried; the next
+            # first call, 40 samples from 2: 9 (8 in run cycle 1, from 0); later calls 1.
+            times = (c::Integer, p::Integer, R::Integer, span::Real) ->
+            (; input = 0.25, estimate = p == 1 ? 1.0 : 0.5, search = 3.0)
+            updates = (c::Integer, call::AbstractString, p::Integer) -> call == "cycle_end" ? 6 : p == 1 ? (c == 1 ? 8 : 9) : 1
+            members = [
+                [dtr_member(DTR_M4_SEARCH, w; times, t_bd = 15.0, t_evac = 15.0) for w in (1, 2)];
+                [dtr_ukf_member(DTR_M4_SEARCH, w; t_U = 0.25, updates, t_bd = 15.0, t_evac = 15.0) for w in (1, 2)]
+            ]
+            batch = w21c_batch(root, members)
+            return (; root, batch, members, report = dtr_report(root, batch; gp = dtr_gp_run(root), ukf))
+        end
+        error("unknown case $name")
+    end
+end
+
+@testset "CL52 (a), UKF member: one byte changed in the 2-worker UKF member's estimates.csv: \"CL12 failed\", and no t_solve_s and no cost model for the whole result [closed-loop plan Sec. 2.1, Decision independence, UKF members; Sec. 6, row 11a]" begin
+    counted, failed = dtr_result(dtr_ukf_case("main").report), dtr_result(dtr_ukf_case("cl12").report)
+    # Precondition: the same batch unchanged holds CL12 and gives a result.
+    @test counted["cl12"] === true && haskey(counted, "t_solve_s")
+    @test failed["cl12"] === false
+    @test "CL12 failed" in failed["labels"]
+    @test any(d -> startswith(d, "w21c_ukf_b4_w2: estimates.csv"), get(failed, "cl12_differences", String[]))
+    @test !haskey(failed, "t_solve_s")
+    @test !haskey(failed, "delay_model")
+    @test !haskey(failed, "chosen")
+    @test all(in(keys(failed)), DTR_ALWAYS)
+end
+
+@testset "CL52 (c), UKF term: D_k = input + estimate + search + R t_GP + n_U t_U(w), n_U by UF19 (9 in a timed cycle's first decision after a carry of 2, 1 in a later one), t_U(w) from the UKF member at w [closed-loop plan Sec. 2.1, Decision time; filter plan UF19; Sec. 6, row 11a]" begin
+    case = dtr_ukf_case("main")
+    w1, w2, w10 = case.members[1:3]
+    # Run cycle 2, point 1: n_U = 9 (`dtr_ukf_case`). At w = 2: 4.125 + 9 * 1/16 = 4.6875 s; at
+    # w = 10: 4.0 + 9 * 1/64 = 4.140625 s (the hand sums of CL52 (c) plus the UKF term).
+    for (member, ukf_s, D) in ((w2, 0.5625, 4.6875), (w10, 0.140625, 4.140625))
+        row = dtr_decision(case.report, member, 2, 1)
+        @test row["n_U"] == "9"
+        @test dtr_number(row, "ukf_s") == ukf_s
+        @test dtr_number(row, "D_s") == D
+    end
+    for member in (w1, w2, w10), c in 2:DTR_CYCLES, p in eachindex(DTR_CURRENT.taus)
+        n_U = p == 1 ? 9 : 1
+        row = dtr_decision(case.report, member, c, p)
+        @test row["n_U"] == string(n_U)
+        @test dtr_number(row, "D_s") == dtr_hand_D(member, c, p; t_GP = DTR_T_GP[member.workers]) + n_U * DTR_T_U[member.workers]
+    end
+end
+
+@testset "CL52 (h), UKF counted: with [ukf] and a UKF member at every worker count, no \"UKF not counted\"; t_U of the fitted worker count in [delay_model]; provisional (M1) [closed-loop plan Sec. 2.1, Decision time; Sec. 6, row 11a]" begin
+    result = dtr_result(dtr_ukf_case("main").report)
+    @test dtr_has_labels(result, ["M1", "GP time without contention", "provisional"], ["UKF not counted", "GP not counted"])
+    # The choice is 10 workers ((v)), so the model is fitted there: t_U(10) = 1/64 s.
+    @test get(get(result, "delay_model", Dict()), "workers", nothing) == 10
+    @test get(get(result, "delay_model", Dict()), "t_U", nothing) == DTR_T_U[10]
+end
+
+@testset "CL52 (m), UKF member present: n_U = 1 at 5 s and 2 at 10 s in a later decision, 8 at both in a first one; D = 4.25 and 5.25 s, 6.5 s at both; the cycle end's count 8 at 5 s and 9 at 10 s [closed-loop plan Sec. 2.1, Fallback target 10 s; filter plan UF19; Sec. 6, row 11a]" begin
+    case = dtr_ukf_case("m")
+    w2 = case.members[2]
+    result = dtr_result(case.report)
+    @test result["fallback_evaluated"] === true
+    for c in 2:DTR_CYCLES
+        # Later decision (point 2), t_GP 0.125 s, t_U 0.25 s: (20, 25] has 5 samples, one
+        # update at tau; at 10 s (20, 30] has 10, updates at 25 and 30. D = 0.25 + 0.5 + 3 +
+        # 0.25 + 0.25 = 4.25 s; D^(10) = 0.5 + 1 + 3 + 0.25 + 2 * 0.25 = 5.25 s.
+        later = dtr_decision(case.report, w2, c, 2)
+        @test (later["n_U"], later["n_U10"]) == ("1", "2")
+        @test dtr_number(later, "ukf_s") == 0.25
+        @test (dtr_number(later, "D_s"), dtr_number(later, "D10_s")) == (4.25, 5.25)
+        # First decision: the cycle end before it (40 samples at 5 s, 45 at 10 s) carries 0
+        # at both, so 40 samples give 8 updates: D = D^(10) = 0.25 + 1 + 3 + 0.25 + 2 = 6.5 s.
+        first = dtr_decision(case.report, w2, c, 1)
+        @test (first["n_U"], first["n_U10"]) == ("8", "8")
+        @test (dtr_number(first, "D_s"), dtr_number(first, "D10_s")) == (6.5, 6.5)
+        # Cycle end: 40 samples, 8 updates at 5 s (span 40 s, cost 1.5 + 8 * 0.25 = 3.5 s);
+        # 45 samples, 9 updates at 10 s (span 45 s, cost 1.5 * 45/40 + 9 * 0.25 = 3.9375 s).
+        ends = filter(r -> r["call"] == "cycle_end" && r["T1_or_T2"] == "T2", dtr_rows(case.report, "throughput.csv", w2, c))
+        at5 = only(filter(r -> dtr_number(r, "span_s") == 40.0, ends))
+        at10 = only(filter(r -> dtr_number(r, "span_s") == 45.0, ends))
+        @test dtr_number(at5, "cost_s") == 3.5
+        @test dtr_number(at10, "cost_s") == 3.9375
+    end
+    # At 10 s the largest D^(10) is the first decision's 6.5 s <= 9.5 s.
+    @test dtr_number(dtr_configuration(case.report, "current_b4", 2), "max_D10_s") == 6.5
+    @test result["t_solve_s"] == 10.0
+end
+
+@testset "CL52 (m), carry at k = 4, Δs = 1 s: the cycle end counts 32 samples at 5 s and 37 at 10 s, carrying 0 and 1, so the next first decision has n_U = 10 at 5 s and 11 at 10 s [closed-loop plan Sec. 2.1, Fallback target 10 s; filter plan UF19; Sec. 6, row 11a]" begin
+    case = dtr_ukf_case("m4")
+    w2 = case.members[2]
+    @test dtr_result(case.report)["fallback_evaluated"] === true
+    for c in 2:DTR_CYCLES
+        # t_press 20 s, start 20 s; last 5 s point 65 s, last 10 s point 60 s; realised t_ads
+        # 67 s, t_bd + t_evac 30 s. Cycle end at 5 s: (65, 67] + 30 = 32 samples, 8 updates,
+        # count 0; the first call's 40 samples from 0: updates at 4, 8, ..., 40: 10. At 10 s:
+        # (60, 67] + 30 = 37 samples, 9 updates, count 1; 40 samples from 1: updates at 3, 7,
+        # ..., 39 and at tau (40): 11. D = 0.25 + 1 + 3 + 2 * 0.125 + 10 * 0.25 = 7.0 s,
+        # D^(10) = 4.5 + 11 * 0.25 = 7.25 s (span 40 s at both).
+        first = dtr_decision(case.report, w2, c, 1)
+        @test (first["n_U"], first["n_U10"]) == ("10", "11")
+        @test (dtr_number(first, "D_s"), dtr_number(first, "D10_s")) == (7.0, 7.25)
+        # Later decisions: 5 samples, updates at the 4th and at tau: 2; at 10 s, 10 samples,
+        # updates at the 4th, 8th and at tau: 3. D = 0.25 + 0.5 + 3 + 0.125 + 2 * 0.25 =
+        # 4.375 s; D^(10) = 0.5 + 1 + 3 + 0.125 + 3 * 0.25 = 5.375 s.
+        for p in 2:10
+            later = dtr_decision(case.report, w2, c, p)
+            @test (later["n_U"], later["n_U10"]) == ("2", "3")
+            @test (dtr_number(later, "D_s"), dtr_number(later, "D10_s")) == (4.375, 5.375)
+        end
+        # T2: at 5 s span 32 s, cost 1.5 + 8 * 0.25 = 3.5 s; at 10 s span 37 s, cost
+        # 1.5 * 37/32 + 9 * 0.25 = 3.984375 s.
+        ends = filter(r -> r["call"] == "cycle_end" && r["T1_or_T2"] == "T2", dtr_rows(case.report, "throughput.csv", w2, c))
+        @test dtr_number(only(filter(r -> dtr_number(r, "span_s") == 32.0, ends)), "cost_s") == 3.5
+        @test dtr_number(only(filter(r -> dtr_number(r, "span_s") == 37.0, ends)), "cost_s") == 3.984375
+    end
+end
+
+@testset "CL52 (t): report_settings accepts [ukf] update_every and refuses a missing, unknown or non-positive entry naming it; [ukf] on a batch without UKF members is refused naming the batch [Sec. 3, Row 11a, approved 2026-12-27]" begin
+    report_settings = sandbox_global(shared_sandbox(DTR_SCRIPT), :report_settings)
+    settings_message = (ukf::AbstractDict) -> dtr_refusal(
+        () -> Base.invokelatest(
+            report_settings, TOML.parsefile(dtr_report_config(joinpath(mktempdir(), "report.toml"), "batch_closed_loop_w21c_001"; ukf)),
+        ),
+    )
+    @test settings_message(Dict("update_every" => 5)) == ""
+    for (named, ukf) in (("update_every", Dict{String, Any}()), ("gamma", Dict("update_every" => 5, "gamma" => 1)), ("update_every", Dict("update_every" => 0)))
+        message = settings_message(ukf)
+        @test occursin(named, message)
+        @test !occursin("follow-up commit", message)
+    end
+    none = dtr_ukf_case("none")
+    @test occursin(none.batch, none.message)
+    @test occursin("UKF", none.message)
+end
+
+@testset "CL52 (u): t_U(w) is the largest input + estimate of a UKF member's timed one-update call (ukf_timing.csv); the UKF members stay out of configurations.csv and decision_times.csv; their own T1 and T2 rows are measured [Sec. 2.1, UKF members; Sec. 3, Row 11a, approved 2026-12-27]" begin
+    case = dtr_ukf_case("main")
+    ukf_members = case.members[(end - 2):end]
+    rows = w21c_rows(joinpath(case.report, "ukf_timing.csv"))
+    for member in ukf_members
+        row = only(filter(r -> r["member"] in (member.stem, member.label), rows))
+        # 6 timed one-update calls (points 2 and 3 of run cycles 2-4); the largest, run cycle
+        # 3's last point, t_U/4 + 3 t_U/4 = t_U. Excluded: the warm-up call of 2 s (one
+        # update) and the first decisions of 2.5 s (9 updates).
+        @test parse(Int, row["workers"]) == member.workers
+        @test dtr_number(row, "t_U_s") == DTR_T_U[member.workers]
+        @test row["one_update_calls"] == "6"
+    end
+    stems = Set(m.stem for m in ukf_members)
+    @test !any(r -> r["name"] in stems, w21c_rows(joinpath(case.report, "configurations.csv")))
+    @test !any(r -> r["member"] in stems || occursin("ukf", r["member"]), w21c_rows(joinpath(case.report, "decision_times.csv")))
+    # The 2-worker UKF member, run cycle 2: T1 at point 1, 0.5 + 2 = 2.5 s over 40 s; T2,
+    # 0.5 + 1 = 1.5 s over 37.5 - 30 + 15 + 20 = 42.5 s, measured with no added term.
+    w2 = ukf_members[2]
+    throughput = dtr_rows(case.report, "throughput.csv", w2, 2)
+    t1 = only(filter(r -> r["call"] == "decision" && r["point"] == "1", throughput))
+    @test (t1["T1_or_T2"], dtr_number(t1, "span_s"), dtr_number(t1, "cost_s"), t1["holds"]) == ("T1", 40.0, 2.5, "true")
+    t2 = only(filter(r -> r["call"] == "cycle_end", throughput))
+    @test (t2["T1_or_T2"], dtr_number(t2, "span_s"), dtr_number(t2, "cost_s"), t2["holds"]) == ("T2", 42.5, 1.5, "true")
+    result = dtr_result(case.report)
+    @test get(result, "ukf_update_every", nothing) == 5
+    @test get(result, "ukf_members_update_every", nothing) == 5
+end
+
+@testset "CL52 (v): T1 and T2 with the UKF term, and the criterion on D with it: 2 workers no longer qualify (4.9375 s), 10 workers do (4.390625 s) and are chosen [closed-loop plan Sec. 2.1, Throughput, Criterion; Sec. 3, Row 11a, approved 2026-12-27]" begin
+    case = dtr_ukf_case("main")
+    w2 = case.members[2]
+    throughput = dtr_rows(case.report, "throughput.csv", w2, 2)
+    row = (call::AbstractString, point::AbstractString) -> only(filter(r -> r["call"] == call && r["point"] == point, throughput))
+    # T1, run cycle 2: point 1, 0.625 + 1.25 + 9 * 1/16 = 2.4375 s over 40 s; point 2,
+    # 0.078125 + 0.15625 + 1/16 = 0.296875 s over 5 s. T2: 0.5 + 1 + 8 * 1/16 = 2.0 s (the
+    # cycle end's 42 samples give 8 updates) over 42.5 s.
+    @test (dtr_number(row("decision", "1"), "cost_s"), dtr_number(row("decision", "2"), "cost_s")) == (2.4375, 0.296875)
+    @test (dtr_number(row("cycle_end", ""), "cost_s"), dtr_number(row("cycle_end", ""), "span_s")) == (2.0, 42.5)
+    # Max D: 4.375 + 9/16 = 4.9375 s at 2 workers, 4.25 + 9/64 = 4.390625 s at 10 (run cycle
+    # 3's first decision in each; CL52 (e) without the UKF term chose 2 workers).
+    two, ten = dtr_configuration(case.report, "current_b4", 2), dtr_configuration(case.report, "current_b4", 10)
+    @test (dtr_number(two, "max_D_s"), two["qualifies"]) == (4.9375, "false")
+    @test (dtr_number(ten, "max_D_s"), ten["qualifies"]) == (4.390625, "true")
+    result = dtr_result(case.report)
+    @test get(result, "chosen", nothing) == Dict("search" => "current_b4", "block_size" => 4, "workers" => 10)
+    @test get(result, "t_solve_s", nothing) == 5.0
+end
+
+@testset "CL52 (w): bounds.csv with the UKF term: unlimited workers 3.265625 s (current) and 3.640625 s (variant), the variant's structural bound at 10 workers 6.515625 s [closed-loop plan Sec. 2.1, If 5 s is not met; Scope of the sample; Sec. 3, Row 11a, approved 2026-12-27]" begin
+    case = dtr_ukf_case("main")
+    rows = w21c_rows(joinpath(case.report, "bounds.csv"))
+    names = (search::AbstractString, value::Real) ->
+    any(r -> r["search"] == search && any(v -> tryparse(Float64, v) == value, values(r)), rows)
+    # Unlimited, run cycle 3, point 1, t_GP(10) 0.25 s, t_U(10) 1/64 s, n_U 9: current
+    # 0.625 + 1.25 + 0.5 + 0.25 + 2 * 0.25 + 9/64 = 3.265625 s; variant 0.625 + 1.25 + 0.75 +
+    # 0.375 + 2 * 0.25 + 9/64 = 3.640625 s.
+    @test names("current_b4", 3.265625)
+    @test names("variant_b10", 3.640625)
+    # Structural, the variant at 10 workers: 6 * (0.5 + 0.25) + 1.875 + 9/64 = 6.515625 s.
+    @test names("variant_b10", 6.515625)
+end
+
+@testset "CL52 (x): [ukf] with UKF members at 1 and 2 workers only, timed members at 1, 2 and 10: \"UKF not counted\" for the whole result, provisional, ukf_s and n_U empty, no t_U [Sec. 3, Row 11a, approved 2026-12-27]" begin
+    case = dtr_ukf_case("partial")
+    result = dtr_result(case.report)
+    @test dtr_has_labels(result, ["UKF not counted", "provisional"], String[])
+    @test !haskey(get(result, "delay_model", Dict()), "t_U")
+    for member in case.members[1:3]
+        row = dtr_decision(case.report, member, 2, 1)
+        @test (row["ukf_s"], row["n_U"]) == ("", "")
+    end
+end
+
+# Row 11a's gap fixes (user, 2026-12-27: "yes, go ahead with row 11a including the gap
+# fixes"; Sec. 3, Row 11a, G1-G8).
+@testset "CL52 (a), UKF member's filter_updates.csv: one byte changed in the 2-worker UKF member's filter_updates.csv: \"CL12 failed\", and no t_solve_s and no cost model for the whole result [closed-loop plan Sec. 2.1, Decision independence, UKF members; Sec. 3, Row 11a, gap fix G6]" begin
+    counted, failed = dtr_result(dtr_ukf_case("main").report), dtr_result(dtr_ukf_case("cl12_filter").report)
+    # Precondition: the same batch unchanged holds CL12 and gives a result.
+    @test counted["cl12"] === true && haskey(counted, "t_solve_s")
+    @test failed["cl12"] === false
+    @test "CL12 failed" in failed["labels"]
+    @test any(d -> startswith(d, "w21c_ukf_b4_w2: filter_updates.csv"), get(failed, "cl12_differences", String[]))
+    @test !haskey(failed, "t_solve_s")
+    @test !haskey(failed, "delay_model")
+    @test !haskey(failed, "chosen")
+    @test all(in(keys(failed)), DTR_ALWAYS)
+end
+
+@testset "CL52 (m), UKF member present, T1 rows: a later decision's T1 at 5 s 0.75 + 1 * 0.25 = 1.0 s over 5 s, at 10 s 2 * 0.75 + 2 * 0.25 = 2.0 s over 10 s [closed-loop plan Sec. 2.1, Throughput, Fallback target 10 s; filter plan UF19; Sec. 3, Row 11a, gap fix G3]" begin
+    case = dtr_ukf_case("m")
+    w2 = case.members[2]
+    for c in 2:DTR_CYCLES
+        rows = filter(r -> r["call"] == "decision" && r["point"] == "2" && r["T1_or_T2"] == "T1", dtr_rows(case.report, "throughput.csv", w2, c))
+        at5 = only(filter(r -> dtr_number(r, "spacing_s") == 5.0, rows))
+        at10 = only(filter(r -> dtr_number(r, "spacing_s") == 10.0, rows))
+        # Point 2: input 0.25 s and estimate 0.5 s over 5 s, t_U 0.25 s. At 5 s, n_U = 1:
+        # 0.75 + 0.25 = 1.0 s. At 10 s, input and estimate doubled and n_U10 = 2:
+        # 2 * 0.75 + 2 * 0.25 = 2.0 s.
+        @test (dtr_number(at5, "span_s"), dtr_number(at5, "cost_s"), at5["holds"]) == (5.0, 1.0, "true")
+        @test (dtr_number(at10, "span_s"), dtr_number(at10, "cost_s"), at10["holds"]) == (10.0, 2.0, "true")
+    end
+end
+
+@testset "CL52 (t), the kept template and a batch with UKF members: the template's [ukf] update_every = 5, accepted by report_settings; the smoke config without [ukf]; a report config without [ukf] on a batch with UKF members refused naming the batch [Sec. 3, Row 11a, gap fix G2]" begin
+    report_settings = sandbox_global(shared_sandbox(DTR_SCRIPT), :report_settings)
+    template = TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "decision_timing_report.toml"))
+    # k = 5, the UKF members' k (user, 2026-12-27; filter plan question 4, PROVISIONAL),
+    # counted as January's k (Sec. 3, Row 11a).
+    @test get(get(template, "ukf", Dict()), "update_every", nothing) == 5
+    @test dtr_refusal(() -> Base.invokelatest(report_settings, template)) == ""
+    # The smoke batch has no UKF members (Sec. 3, Row 11a), so its config has no [ukf].
+    @test !haskey(TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "decision_timing_report_smoke.toml")), "ukf")
+    refused = dtr_ukf_case("no_table")
+    @test occursin(refused.batch, refused.message)
+    @test occursin("[ukf]", refused.message)
+end
+
+@testset "CL52 (x), no timed one-update call: UKF members whose timed calls all have two or more updates leave t_U undefined: \"UKF not counted\" and provisional, ukf_s and n_U empty, no t_U, CL12 holding [Sec. 3, Row 11a, gap fix G7]" begin
+    case = dtr_ukf_case("no_one_update")
+    result = dtr_result(case.report)
+    @test result["cl12"] === true
+    @test dtr_has_labels(result, ["UKF not counted", "provisional"], String[])
+    @test !haskey(get(result, "delay_model", Dict()), "t_U")
+    for member in case.members[1:3]
+        row = dtr_decision(case.report, member, 2, 1)
+        @test (row["ukf_s"], row["n_U"]) == ("", "")
+    end
+    # Each UKF member: no t_U, no one-update call counted (the warm-up's excluded).
+    rows = w21c_rows(joinpath(case.report, "ukf_timing.csv"))
+    for member in case.members[(end - 2):end]
+        row = only(filter(r -> r["member"] in (member.stem, member.label), rows))
+        @test (row["t_U_s"], row["one_update_calls"]) == ("", "0")
+    end
+end
+
+# From the review of row 11a (2026-12-27): the plan's all-or-nothing rule for a worker count
+# without a finished UKF member, the UKF members' t_solve, and n_U10 without a later call.
+@testset "CL52 (x), the 1-worker UKF member not run: \"UKF not counted\", \"incomplete batch\" and provisional; CL12 holds and the criterion stands, since the UKF members' missing reference only leaves the UKF term out [Sec. 3, Row 11a, UKF counted; review of row 11a]" begin
+    case = dtr_ukf_case("w1_not_run")
+    result = dtr_result(case.report)
+    @test result["cl12"] === true
+    @test !haskey(result, "cl12_differences")
+    @test dtr_has_labels(result, ["UKF not counted", "incomplete batch", "provisional"], ["CL12 failed"])
+    @test result["not_run"] == ["w21c_ukf_b4_w1"]
+    @test !haskey(get(result, "delay_model", Dict()), "t_U")
+    # Without the UKF term the choice is CL52 (e)'s, 2 workers, at 5 s.
+    @test get(result, "chosen", nothing) == Dict("search" => "current_b4", "block_size" => 4, "workers" => 2)
+    @test get(result, "t_solve_s", nothing) == 5.0
+    for member in case.members[1:3]
+        row = dtr_decision(case.report, member, 2, 1)
+        @test (row["ukf_s"], row["n_U"]) == ("", "")
+    end
+end
+
+@testset "CL52 (t), a UKF member at another t_solve: refused naming the member and its t_solve, 6 s [Sec. 3, Row 11a, the 5 s member of [ukf] search; review of row 11a]" begin
+    message = dtr_ukf_case("t_solve_other").message
+    @test occursin("w21c_ukf_b4_w2", message)
+    @test occursin("t_solve", message)
+    # 6 s as the report prints it, not the tail of another value.
+    @test occursin(r"(?<![0-9.])6\.0 s", message)
+end
+
+@testset "CL52 (m), n_U10 of a later decision in a cycle without a later call at 10 s: refused naming the member and the cycle, not borrowed from another cycle [Sec. 2.1, Fallback target 10 s (the largest count over the later calls of its cycle); review of row 11a]" begin
+    spaced_counts = sandbox_global(shared_sandbox(DTR_SCRIPT), :spaced_counts)
+    # Run cycle 2 has only its first call at 10 s, run cycle 3 a later one with 2 updates.
+    decisions = Dict((2, 1) => (; n = 9, n_ads = 5), (3, 1) => (; n = 9, n_ads = 5), (3, 2) => (; n = 2, n_ads = 2))
+    spaced = Base.invokelatest(spaced_counts, (; decisions, cycle_end = Dict(2 => 8, 3 => 8)), "w21c_current_b4_w2")
+    @test spaced.first == Dict(2 => 9, 3 => 9)
+    @test spaced.later(3) == 2
+    message = dtr_refusal(() -> spaced.later(2))
+    @test occursin("w21c_current_b4_w2", message)
+    @test occursin(r"cycle 2(?![0-9])", message)
+end
+
+@testset "CL52 (y): the UKF term over the whole call and over its part after the start of adsorption (n_U_ads, ukf_ads_s), and D_k with the updates made as their samples arrive (D_arrive_s, max_D_arrive_s) [closed-loop plan Sec. 2.1, What the UKF adds to a cycle's first decision; If 5 s is not met; Sec. 3, Row 11a, gap fix G1]" begin
+    case = dtr_ukf_case("main")
+    w1, w2, w10 = case.members[1:3]
+    # UF19 at k = 5, Δs = 1 s (`dtr_ukf_case`): a timed cycle's first call, press (0, 20]
+    # and ads (0, 20] from a carry of 2, has updates at samples 3, 8, ..., 38 and at tau
+    # (sample 40): n_U = 9; of these, after the start of adsorption (samples 21-40): 23, 28,
+    # 33, 38 and 40, n_U_ads = 5. A later call lies in adsorption: n_U_ads = n_U = 1. As
+    # they arrive, only the update at tau is on the decision's path: D_arrive = D without
+    # the UKF term + 1 * t_U(w).
+    for member in (w1, w2, w10), c in 2:DTR_CYCLES, p in eachindex(DTR_CURRENT.taus)
+        t_U = DTR_T_U[member.workers]
+        n_U_ads = p == 1 ? 5 : 1
+        row = dtr_decision(case.report, member, c, p)
+        @test row["n_U_ads"] == string(n_U_ads)
+        @test dtr_number(row, "ukf_ads_s") == n_U_ads * t_U
+        @test dtr_number(row, "D_arrive_s") == dtr_hand_D(member, c, p; t_GP = DTR_T_GP[member.workers]) + t_U
+    end
+    # Run cycle 2's first decision: at 2 workers ukf_ads_s 5/16 = 0.3125 s, D_arrive
+    # 4.125 + 1/16 = 4.1875 s; at 10 workers 5/64 = 0.078125 s, 4.0 + 1/64 = 4.015625 s.
+    for (member, ukf_ads, D_arrive) in ((w2, 0.3125, 4.1875), (w10, 0.078125, 4.015625))
+        row = dtr_decision(case.report, member, 2, 1)
+        @test (dtr_number(row, "ukf_ads_s"), dtr_number(row, "D_arrive_s")) == (ukf_ads, D_arrive)
+    end
+    # The largest D_arrive, run cycle 3's first decision (its held-out offset +0.25 s): at 1
+    # worker 5.125 + 1/8 = 5.25 s, at 2 4.375 + 1/16 = 4.4375 s, at 10 4.25 + 1/64 =
+    # 4.265625 s; reported, not in the criterion ((v) keeps max_D_s and the choice).
+    for (workers, expected) in ((1, 5.25), (2, 4.4375), (10, 4.265625))
+        @test dtr_number(dtr_configuration(case.report, "current_b4", workers), "max_D_arrive_s") == expected
+    end
+    # "UKF not counted": the columns are empty.
+    partial = dtr_ukf_case("partial")
+    for member in partial.members[1:3]
+        row = dtr_decision(partial.report, member, 2, 1)
+        @test (row["n_U_ads"], row["ukf_ads_s"], row["D_arrive_s"]) == ("", "", "")
+        @test dtr_configuration(partial.report, "current_b4", member.workers)["max_D_arrive_s"] == ""
     end
 end

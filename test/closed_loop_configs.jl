@@ -6,6 +6,7 @@
 # snapshot tools/closed_loop_t_solve.toml. No simulation; writes only under temporary
 # directories.
 using CO2CaptureAdsorptionModels
+using LinearAlgebra: Diagonal
 using Test
 using TOML
 
@@ -376,6 +377,18 @@ if !@isdefined(CC_DESIGN_W21C)
         current_b8 = (block_size = 8, max_evaluations = 20),
         variant_b10 = (block_size = 10, max_evaluations = 40),
     )
+    # Row 11a (Sec. 3, Row 11a; user, 2026-12-27): the UKF members' estimator settings are
+    # timing inputs, not design values. The label written beside each, the spread of D033
+    # (alpha = sqrt(spread / L), L + lambda = alpha^2 L = 3 at kappa = 0), k = 5 (filter plan
+    # question 4, PROVISIONAL) and R_n per signal type (outlet fractions 1, pressures Pa^2,
+    # T and T_w K^2); P0 and R_v_rate are the UKF smoke config's, read from it.
+    const CC_UKF_SMOKE = joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "closed_loop_ukf_smoke.toml")
+    const CC_UKF_LABEL = "timing input, not a design value"
+    const CC_UKF_SPREAD, CC_UKF_BETA, CC_UKF_KAPPA, CC_UKF_EVERY = 3.0, 2.0, 0.0, 5
+    const CC_UKF_R_N = Dict("y_out" => 1.0e-4, "P" => 1.0e6, "T" => 1.0, "T_w" => 1.0)
+    # The UKF members' worker counts and run order (Sec. 2.1, UKF members; Sec. 3, Row 11a:
+    # the 1-worker member first, the CL12 reference).
+    const CC_W21C_UKF_ORDER = [1, 10, 8, 4, 2]
 end
 
 """
@@ -435,6 +448,69 @@ function cc_check_both_numerics(config::AbstractDict)
     return true
 end
 
+"""
+    cc_ukf_table() -> Dict{String, Any}
+
+The design's `[ukf]` table as decided for row 11a (Sec. 3, Row 11a; user, 2026-12-27):
+the current search at block 4 at 1, 2, 4, 8 and 10 workers, 1 warm-up and 2 cycles, and
+`[ukf.estimator]` with the timing inputs of `CC_UKF_*`, `P0` and `R_v_rate` the UKF smoke
+config's six block values.
+"""
+function cc_ukf_table()
+    smoke = TOML.parsefile(CC_UKF_SMOKE)["estimator"]["ukf"]["noise"]
+    return Dict{String, Any}(
+        "search" => "current_b4", "workers" => copy(CC_W21C_WORKERS), "cycles" => 2, "warmup_cycles" => 1,
+        "estimator" => Dict{String, Any}(
+            "label" => CC_UKF_LABEL, "spread" => CC_UKF_SPREAD, "beta" => CC_UKF_BETA, "kappa" => CC_UKF_KAPPA,
+            "update_every" => CC_UKF_EVERY,
+            "noise" => Dict{String, Any}(
+                "P0" => smoke["P0"], "R_v_rate" => smoke["R_v_rate"], "R_n" => Dict{String, Any}(CC_UKF_R_N),
+            ),
+        ),
+    )
+end
+
+"""
+    cc_ukf_design(design::AbstractDict) -> Dict{String, Any}
+
+A copy of the W21c `design` with `ukf_members = true` and `[ukf]` = `cc_ukf_table()`.
+"""
+function cc_ukf_design(design::AbstractDict)
+    changed = deepcopy(Dict{String, Any}(design))
+    changed["ukf_members"] = true
+    changed["ukf"] = cc_ukf_table()
+    return changed
+end
+
+"""
+    cc_expected_R_n(measurements::AbstractDict) -> Vector{Float64}
+
+R_n per filter signal of a `[measurements]` table, written out from `filter_signals`'
+order (y_out_L, y_out_0, then P@z per pressure position, T@z per temperature position and,
+with the wall, T_w@z per temperature position) and `CC_UKF_R_N` by signal type.
+"""
+function cc_expected_R_n(measurements::AbstractDict)
+    n_P, n_T = length(measurements["P_positions"]), length(measurements["T_positions"])
+    return [
+        fill(CC_UKF_R_N["y_out"], 2); fill(CC_UKF_R_N["P"], n_P); fill(CC_UKF_R_N["T"], n_T);
+        fill(CC_UKF_R_N["T_w"], measurements["wall"] ? n_T : 0)
+    ]
+end
+
+"""
+    cc_get(table::AbstractDict, keys::AbstractString...) -> Any
+
+The value at the path `keys` in nested tables, `nothing` where a key is missing.
+"""
+function cc_get(table::AbstractDict, keys::AbstractString...)
+    value = table
+    for key in keys
+        (value isa AbstractDict && haskey(value, key)) || return nothing
+        value = value[key]
+    end
+    return value
+end
+
 @testset "CL51: the W21c batch, fallback and smoke configs regenerate byte for byte; members differ only in workers; t_solve the design's target on both grids; run order of Sec. 2.1; refusals [closed-loop plan Sec. 2.1, W38; as CL20]" begin
     tool = shared_sandbox(CC_TOOL)
     main = sandbox_global(tool, :main)
@@ -453,8 +529,10 @@ end
     member = (stem::AbstractString) -> TOML.parsefile(joinpath(output, set, "$stem.toml"))
     fallback_member = (stem::AbstractString) -> TOML.parsefile(joinpath(output, fallback_set, "$stem.toml"))
     closed_loop_stems = [cc_w21c_stem(set, String(search), w) for search in keys(CC_W21C_SEARCHES) for w in CC_W21C_WORKERS]
+    # W38's UKF member stems, `<set>_ukf_b<block>_w<w>` (row 11a).
+    ukf_stems = [cc_w21c_stem(set, "ukf_b4", w) for w in CC_W21C_WORKERS]
 
-    @testset "CL51 (design): set w21c, target 5 s, fallback 10 s of current_b4 at 1-10 workers, no UKF members yet [Sec. 2.1; questions 12 (a), 15 (d)]" begin
+    @testset "CL51 (design): set w21c, target 5 s, fallback 10 s of current_b4 at 1-10 workers, the UKF members in the set [Sec. 2.1; questions 12 (a), 15 (d); Sec. 6, row 11a]" begin
         @test design["kind"] == "w21c" && set == "w21c"
         # The user's target of 2026-12-24 and the fallback target of question 15 (d).
         @test design["timing"]["target_s"] == 5.0
@@ -462,8 +540,8 @@ end
         @test design["fallback"]["search"] == "current_b4" && design["fallback"]["workers"] == CC_W21C_WORKERS
         @test design["workers"] == CC_W21C_WORKERS
         @test sort!([s["name"] for s in design["searches"]]) == sort!(String.(collect(keys(CC_W21C_SEARCHES))))
-        # PR C's design; the follow-up commit that sets ukf_members (Sec. 6, row 11a) adds the UKF members' case here.
-        @test design["ukf_members"] == false
+        # Set by the follow-up commit of Sec. 6, row 11a, once the UKF's estimate is on origin/main.
+        @test design["ukf_members"] == true
         @test design["estimator"] == "no_correction"
         @test design["batch"]["concurrency"] == 1
         # Precondition of the off-grid refusals: the controller's max_dt is 1 s, so 4.9 s and 9.9 s are off its grid.
@@ -475,7 +553,8 @@ end
         @test sort!(readdir(output)) == sort!([set, fallback_set])
         expected = sort!(
             [
-                ["$stem.toml" for stem in closed_loop_stems]; "$(set)_profile.toml"; "run_list.toml"; joinpath("batch", "closed_loop_$set.toml")
+                ["$stem.toml" for stem in closed_loop_stems]; ["$stem.toml" for stem in ukf_stems]; "$(set)_profile.toml"; "run_list.toml";
+                joinpath("batch", "closed_loop_$set.toml")
             ]
         )
         @test cc_files(committed) == expected
@@ -557,7 +636,8 @@ end
             "$(set)_profile";
             [cc_w21c_stem(set, "variant_b10", w) for w in CC_W21C_RUN_ORDER];
             [cc_w21c_stem(set, "current_b4", w) for w in (1, 10)];
-            # The UKF members go here once ukf_members is true (follow-up commit).
+            # The UKF members, in the set since row 11a.
+            [cc_w21c_stem(set, "ukf_b4", w) for w in CC_W21C_UKF_ORDER];
             [cc_w21c_stem(set, "current_b4", w) for w in (8, 4, 2)];
             [cc_w21c_stem(set, "current_b8", w) for w in CC_W21C_RUN_ORDER]
         ]
@@ -575,6 +655,13 @@ end
         for entry in run_list["members"]
             if entry["config"] == cc_w21c_path(set, "$(set)_profile")
                 @test entry["kind"] == "predict_timing"
+                continue
+            end
+            if entry["config"] in cc_w21c_path.(set, ukf_stems)
+                # Row 11a: kind "ukf", the current search at block 4.
+                @test entry["kind"] == "ukf"
+                @test (entry["search"], entry["block_size"]) == ("current_b4", 4)
+                @test entry["config"] == cc_w21c_path(set, cc_w21c_stem(set, "ukf_b4", entry["workers"]))
                 continue
             end
             @test entry["kind"] == "closed_loop"
@@ -664,5 +751,166 @@ end
         @test all(c -> c["timing"]["t_solve"] == c["timing"]["fine"] == c["timing"]["coarse"] == smoke["timing"]["target_s"], configs)
         @test all(cc_check_both_numerics, configs)
         @test [m[2] for m in cc_batch_members(joinpath(committed_smoke, "batch", "closed_loop_$smoke_set.toml"))] == cc_w21c_path.(smoke_set, stems)
+    end
+
+    # Row 11a (Sec. 3, Row 11a): the UKF members of the set. A member file that was not
+    # written fails `isfile` and is not read further.
+    ukf_path = (w::Integer) -> joinpath(output, set, "$(cc_w21c_stem(set, "ukf_b4", w)).toml")
+    ukf_member = (w::Integer) -> isfile(ukf_path(w)) ? TOML.parsefile(ukf_path(w)) : nothing
+
+    @testset "CL51 (l): the UKF members: the base's seed, plant and feed; blas_threads 1, julia_threads = workers; the ukf estimator, re-planning; 1 warm-up of 2 cycles; t_solve the target on both grids; differing only in workers [Sec. 2.1, UKF members; Sec. 6, row 11a]" begin
+        configs = Dict{Int, Any}()
+        for w in CC_W21C_WORKERS
+            @test isfile(ukf_path(w))
+            config = ukf_member(w)
+            config === nothing && continue
+            configs[w] = config
+            @test config["seed"] == base_seed
+            for table in ("case", "departures", "feed", "numerics", "decision_bounds", "measurements")
+                @test config[table] == base[table]
+            end
+            @test config["execution"]["blas_threads"] == 1
+            @test config["execution"]["julia_threads"] == w && config["controller"]["workers"] == w
+            @test config["estimator"]["kind"] == "ukf" && config["rung"]["kind"] == "replanning"
+            # Sec. 2.1, UKF members: 1 warm-up and 1 timed cycle.
+            @test config["run"]["warmup_cycles"] == 1 && config["run"]["cycles"] == 2
+            t = config["timing"]
+            @test t["t_solve"] == t["fine"] == t["coarse"] == design["timing"]["target_s"]
+            @test cc_check_both_numerics(config)
+            @test Base.invokelatest(closed_loop_settings, config) isa NamedTuple
+            # New (row 11a, approved 2026-12-27): the current search at block 4's
+            # member of the same worker count but for the estimator and the run length.
+            @test cc_without(config, "estimator", "run") == cc_without(member(cc_w21c_stem(set, "current_b4", w)), "estimator", "run")
+        end
+        @test sort!(collect(keys(configs))) == CC_W21C_WORKERS
+        if haskey(configs, 1)
+            for w in CC_W21C_WORKERS[2:end]
+                haskey(configs, w) && @test cc_without_workers(configs[w]) == cc_without_workers(configs[1])
+            end
+            s = configs[1]["controller"]["search"]
+            @test (s["block_size"], s["max_evaluations"]) == (CC_W21C_SEARCHES.current_b4.block_size, CC_W21C_SEARCHES.current_b4.max_evaluations)
+        end
+    end
+
+    @testset "CL51 (m): the UKF members' estimator settings are the timing inputs: alpha = sqrt(3 / L) computed, beta 2, kappa 0, k = 5, the smoke config's variances, R_n per signal type over the base's filter signals, each labelled [Sec. 3, Row 11a, approved 2026-12-27; user, 2026-12-27; D033]" begin
+        smoke = TOML.parsefile(CC_UKF_SMOKE)["estimator"]["ukf"]["noise"]
+        # Precondition: the smoke config's R_n per signal (y_out_L, y_out_0, two P, five T,
+        # five T_w) is the decided value of its type.
+        @test smoke["R_n"] == [fill(1.0e-4, 2); fill(1.0e6, 2); fill(1.0, 5); fill(1.0, 5)]
+        @test cc_get(design, "ukf") == cc_ukf_table()
+        ncells = design["controller"]["numerics"]["ncells"]
+        @test ncells == 30
+        # D033: alpha = sqrt(3 / L), L = 6N transformed variables.
+        alpha = sqrt(3 / (6 * 30))
+        R_n = cc_expected_R_n(base["measurements"])
+        @test length(R_n) == 14
+        for w in CC_W21C_WORKERS
+            config = ukf_member(w)
+            @test config !== nothing
+            config === nothing && continue
+            u = cc_get(config, "estimator", "ukf")
+            @test u !== nothing
+            u === nothing && continue
+            @test u["alpha"] == alpha
+            @test (u["beta"], u["kappa"], u["update_every"]) == (2.0, 0.0, 5)
+            @test u["noise"]["P0"] == smoke["P0"] && u["noise"]["R_v_rate"] == smoke["R_v_rate"]
+            @test u["noise"]["R_n"] == R_n
+            # The reader puts each block's value on the N = 30 cells (6N x 6N), R_n on the signals.
+            noise = Base.invokelatest(closed_loop_settings, config).ukf.noise
+            per_cell = (values::AbstractVector) -> Matrix(Diagonal([values[b] for b in 1:6 for _ in 1:30]))
+            @test noise.P0 == per_cell(smoke["P0"]) && size(noise.P0) == (180, 180)
+            @test noise.R_v_rate == per_cell(smoke["R_v_rate"])
+            @test noise.R_n == Matrix(Diagonal(R_n))
+            text = read(ukf_path(w), String)
+            for entry in ("alpha", "beta", "kappa", "update_every", "noise.P0", "noise.R_v_rate", "noise.R_n")
+                @test occursin("  - estimator.ukf.$entry: $CC_UKF_LABEL", text)
+            end
+            @test occursin("sqrt(spread / L) with spread = 3.0 and L = 6 * 30 = 180 (D033)", text)
+        end
+        # alpha is computed from the controller's N, not typed: at N = 20, sqrt(3 / 120).
+        changed = cc_ukf_design(design)
+        changed["controller"]["numerics"]["ncells"] = 20
+        moved = mktempdir()
+        message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), moved))
+        @test message == ""
+        path = joinpath(moved, set, "$(cc_w21c_stem(set, "ukf_b4", 1)).toml")
+        @test isfile(path)
+        isfile(path) && @test TOML.parsefile(path)["estimator"]["ukf"]["alpha"] == sqrt(3 / (6 * 20))
+    end
+
+    @testset "CL51 (n): [ukf] refusals naming the entry, writing nothing: [ukf.estimator] missing, each entry missing, alpha given, an R_n type missing or unknown, five P0 values, another label, an unknown search or worker count; the complete table accepted [Sec. 3, Row 11a, approved 2026-12-27]" begin
+        accepted = mktempdir()
+        @test cc_refusal(() -> Base.invokelatest(main, cc_write_design(cc_ukf_design(design)), accepted)) == ""
+        @test isfile(joinpath(accepted, set, "$(cc_w21c_stem(set, "ukf_b4", 1)).toml"))
+        edits = Pair{Union{String, Regex}, Function}[
+            "ukf.estimator" => (u::AbstractDict) -> delete!(u, "estimator"),
+            [entry => (u::AbstractDict) -> delete!(u["estimator"], entry) for entry in ("label", "spread", "beta", "kappa", "update_every", "noise")]...,
+            "alpha" => (u::AbstractDict) -> (u["estimator"]["alpha"] = 0.129),
+            "T_w" => (u::AbstractDict) -> delete!(u["estimator"]["noise"]["R_n"], "T_w"),
+            "F_out" => (u::AbstractDict) -> (u["estimator"]["noise"]["R_n"]["F_out"] = 1.0),
+            "P0" => (u::AbstractDict) -> (u["estimator"]["noise"]["P0"] = u["estimator"]["noise"]["P0"][1:5]),
+            "label" => (u::AbstractDict) -> (u["estimator"]["label"] = "design value"),
+            "current_b9" => (u::AbstractDict) -> (u["search"] = "current_b9"),
+            # The entry and its value: "[ukf] workers" and the worker count 3 after it.
+            r"\[ukf\] workers.*\b3\b" => (u::AbstractDict) -> (u["workers"] = [3]),
+        ]
+        for (named, edit) in edits
+            changed = cc_ukf_design(design)
+            edit(changed["ukf"])
+            refused = mktempdir()
+            message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), refused))
+            @test occursin(named, message)
+            # Not the refusal of PR C's design ("ukf_members = true: ... row 11a").
+            @test !occursin("ukf_members = true", message)
+            @test isempty(readdir(refused))
+        end
+    end
+
+    @testset "CL51 (m), R_n by type with distinct values: y_out 2e-4, P 4e6 Pa^2, T 0.5 K^2, T_w 0.25 K^2 expand over the base's filter signals by type [Sec. 3, Row 11a, gap fix G4; filter_signals]" begin
+        # Precondition: the base measures two pressures and five temperatures, with the wall.
+        measurements = base["measurements"]
+        @test (length(measurements["P_positions"]), length(measurements["T_positions"]), measurements["wall"]) == (2, 5, true)
+        changed = cc_ukf_design(design)
+        changed["ukf"]["estimator"]["noise"]["R_n"] = Dict{String, Any}("y_out" => 2.0e-4, "P" => 4.0e6, "T" => 0.5, "T_w" => 0.25)
+        moved = mktempdir()
+        @test cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), moved)) == ""
+        # filter_signals' order: y_out_L, y_out_0, P at its two positions, T at five, T_w at five.
+        expected = [2.0e-4, 2.0e-4, 4.0e6, 4.0e6, 0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.25, 0.25, 0.25, 0.25]
+        for w in CC_W21C_WORKERS
+            path = joinpath(moved, set, "$(cc_w21c_stem(set, "ukf_b4", w)).toml")
+            @test isfile(path)
+            isfile(path) || continue
+            config = TOML.parsefile(path)
+            @test cc_get(config, "estimator", "ukf", "noise", "R_n") == expected
+            @test Base.invokelatest(closed_loop_settings, config).ukf.noise.R_n == Matrix(Diagonal(expected))
+        end
+    end
+
+    @testset "CL51 (n), the other refusals: ukf_members = true without [ukf]; [ukf] search, workers, cycles or warmup_cycles missing; an unknown [ukf] or [ukf.estimator.noise] entry; P0, R_v_rate or R_n missing; R_v_rate of seven values; each naming it, writing nothing [Sec. 3, Row 11a, gap fix G5]" begin
+        without = deepcopy(Dict{String, Any}(design))
+        without["ukf_members"] = true
+        delete!(without, "ukf")
+        refused = mktempdir()
+        message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(without), refused))
+        @test occursin("[ukf]", message)
+        # Not the refusal of PR C's design ("... the follow-up commit ... row 11a").
+        @test !occursin("follow-up commit", message)
+        @test isempty(readdir(refused))
+        edits = Pair{Union{String, Regex}, Function}[
+            [Regex("\\b$entry\\b") => (u::AbstractDict) -> delete!(u, entry) for entry in ("search", "workers", "cycles", "warmup_cycles")]...,
+            "threads" => (u::AbstractDict) -> (u["threads"] = 4),
+            "R_w" => (u::AbstractDict) -> (u["estimator"]["noise"]["R_w"] = 1.0),
+            [entry => (u::AbstractDict) -> delete!(u["estimator"]["noise"], entry) for entry in ("P0", "R_v_rate", "R_n")]...,
+            "R_v_rate" => (u::AbstractDict) -> push!(u["estimator"]["noise"]["R_v_rate"], 1.0e-2),
+        ]
+        for (named, edit) in edits
+            changed = cc_ukf_design(design)
+            edit(changed["ukf"])
+            refused = mktempdir()
+            message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), refused))
+            @test occursin(named, message)
+            @test !occursin("ukf_members = true", message)
+            @test isempty(readdir(refused))
+        end
     end
 end
