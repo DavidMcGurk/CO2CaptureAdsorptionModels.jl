@@ -1,7 +1,19 @@
 # Test list 2 of docs/plans/pse-gaussian-processes.md, Sec. 11.2: the models' use of the
 # physics prediction (GS11), forward selection (GSel1), the controller evaluators (GE2,
-# GE3) and the fit experiment's smoke run (GF1), on synthetic data. Nothing in the
+# GE3) and the fit experiment's smoke run (GF1), on synthetic data; and the evaluator-level
+# rows of test list 6 (Sec. 11.6): the GP inputs at a state (SD4) and the candidate
+# predictions and evaluator per model and margin (SD5, without the physics call's
+# arguments, which the single-decision experiment's tests check). Nothing in the
 # repository changes; the smoke run writes under mktempdir().
+#
+# Interfaces these tests fix (test list 6, Files):
+# - `gp_fixed(sample) -> AbstractDict{String, <:Real}`: the inputs of a state other than
+#   the decision (tau_s, y_feed, v_feed_m_s, N_bed_CO2_mol, T_mean_K, T_w_mean_K,
+#   Pu_previous, t_ads_previous_s, P_I_previous_Pa).
+# - `gp_input_row(fit, fixed, d) -> Matrix` (1 x length(fit.inputs)), t_ads_s and P_I_Pa
+#   from the candidate `d`, the other columns from `fixed`.
+# - `gp_candidate_predictions(fits, fixed, d, prediction) -> (; mu_Pu, sd_Pu, mu_Re,
+#   mu_beta)`, `prediction` the physics value (`nothing` for M1); no psi.
 using CO2CaptureAdsorptionModels
 using LinearAlgebra
 using StableRNGs: StableRNG
@@ -75,6 +87,136 @@ end
         @test (out.Re, out.beta) == (re.mean[1], be.mean[1])
         @test gp_evaluator(fits, fixed, 0.0, physics)(nothing, d).Pu == pu.mean[1]
     end
+end
+
+"""
+    sd_csv_row(path::AbstractString, cycle::Integer, point::Union{Nothing, Integer}) -> Dict{String, String}
+
+The row of the fixture CSV file `path` at `cycle` (and `point`, for points.csv), read as
+text, keyed by column.
+"""
+function sd_csv_row(path::AbstractString, cycle::Integer, point::Union{Nothing, Integer})
+    lines = split(chomp(read(path, String)), '\n')
+    header = split(lines[1], ',')
+    rows = [Dict{String, String}(zip(header, split(line, ','))) for line in lines[2:end]]
+    return only(filter(r -> r["cycle"] == string(cycle) && (point === nothing || r["point"] == string(point)), rows))
+end
+
+"""
+    sd_fit_with(fit::GPFit; standardisation::GPStandardisation = fit.standardisation, parameters::GPParameters = fit.parameters) -> GPFit
+
+A copy of `fit` with its standardisation or parameters replaced: a stub fit for the
+evaluator's non-finite checks.
+"""
+function sd_fit_with(fit::GPFit; standardisation::GPStandardisation = fit.standardisation, parameters::GPParameters = fit.parameters)
+    return GPFit(
+        fit.kind, fit.jitter, fit.inputs, standardisation, fit.params, parameters, fit.Z, fit.r, fit.Zm, fit.inducing,
+        fit.factors, fit.converged, fit.iterations, fit.gradient_norm, fit.start_bounds, fit.best_start, fit.rho_criterion,
+    )
+end
+
+@testset "SD4: the GP inputs at a state, from its points.csv row and the previous cycle's cycles.csv row; t_ads and P_I from the candidate [PSE GP plan :82, Sec. 8; test list 6 SD4]" begin
+    mktempdir() do parent
+        entries = read_run_list(write_gp_run_list(joinpath(parent, "run_list.toml"), [gp_run_entry("mpc_train_fx_test_r1", "test", "nominal", "feedback")]))
+        y = (c, p) -> 0.13 + 0.001 * c + 0.0001 * p
+        dir = write_gp_run(parent, "mpc_training_S_1ec2d8c", "mpc_train_fx_test_r1-r1", gp_standard_points(6, 1; y_feed = y))
+        samples = gp_samples(gp_run_info(dir, entries))
+        fixed_names = ["tau_s", "y_feed", "v_feed_m_s", "N_bed_CO2_mol", "T_mean_K", "T_w_mean_K", "Pu_previous", "t_ads_previous_s", "P_I_previous_Pa"]
+        expected_fixed = Dict{Tuple{Int, Int}, Dict{String, Float64}}()
+        for (cycle, point) in ((4, 3), (5, 4))
+            s = only(filter(s -> (s.cycle, s.point) == (cycle, point), samples))
+            row = sd_csv_row(joinpath(dir, "points.csv"), cycle, point)
+            previous = sd_csv_row(joinpath(dir, "cycles.csv"), cycle - 1, nothing)
+            num = (r::AbstractDict, name::AbstractString) -> parse(Float64, r[name])
+            expected = Dict(
+                "tau_s" => num(row, "tau_s"), "y_feed" => num(row, "y_feed"), "v_feed_m_s" => num(row, "v_feed_m_s"),
+                "N_bed_CO2_mol" => num(row, "N_bed_CO2_gas_mol") + num(row, "N_bed_CO2_adsorbed_mol"),
+                "T_mean_K" => num(row, "T_mean_K"), "T_w_mean_K" => num(row, "T_w_mean_K"), "Pu_previous" => num(previous, "Pu"),
+                "t_ads_previous_s" => num(previous, "t_ads_committed_s"), "P_I_previous_Pa" => num(previous, "P_I_committed_Pa"),
+            )
+            fixed = gp_fixed(s)
+            @test sort!(collect(keys(fixed))) == sort(fixed_names)
+            @test all(n -> fixed[n] == expected[n], fixed_names)
+            expected_fixed[(cycle, point)] = expected
+        end
+        # A fit with every input, in an order unlike GP_INPUTS's; gp_input_row reads only
+        # fit.inputs.
+        inputs = ["tau_s", "P_I_Pa", "Pu_previous", "y_feed", "t_ads_s", "N_bed_CO2_mol", "v_feed_m_s", "T_mean_K", "T_w_mean_K", "t_ads_previous_s", "P_I_previous_Pa"]
+        X = gp_input_matrix(samples, inputs)
+        fit = fit_gp(:M1, inputs, X, nothing, gp_output(samples, "Pu"), 1:5, gp_settings(; iterations = 5), StableRNG(7))
+        s = only(filter(s -> (s.cycle, s.point) == (4, 3), samples))
+        # The committed decision is put into `fixed` too: the row must still take t_ads and
+        # P_I from the candidate.
+        fixed = merge(gp_fixed(s), Dict("t_ads_s" => s.t_ads_s, "P_I_Pa" => s.P_I_Pa))
+        d1, d2 = CycleDecision(71.5, 41_000.0), CycleDecision(88.25, 62_500.0)
+        @test (d1.t_ads, d1.P_I) != (s.t_ads_s, s.P_I_Pa)
+        hand = (d::CycleDecision) -> reshape([n == "t_ads_s" ? d.t_ads : n == "P_I_Pa" ? d.P_I : expected_fixed[(4, 3)][n] for n in inputs], 1, :)
+        row1, row2 = gp_input_row(fit, fixed, d1), gp_input_row(fit, fixed, d2)
+        @test size(row1) == (1, length(inputs))
+        @test row1 == hand(d1) && row2 == hand(d2)
+        @test findall(vec(row1 .!= row2)) == [findfirst(==("P_I_Pa"), inputs), findfirst(==("t_ads_s"), inputs)]
+        # At the committed decision the row is the sample's row of the fitting matrix.
+        @test gp_input_row(fit, gp_fixed(s), CycleDecision(s.t_ads_s, s.P_I_Pa)) == gp_input_matrix([s], inputs)
+    end
+end
+
+@testset "SD5: candidate predictions equal predict_gp on the hand-built row; the evaluator returns Pu = mu - psi sd, psi = 0 and margin(alpha), exactly; M1 makes no physics call [PSE GP plan :82, Sec. 8, question 6; test list 6 SD5]" begin
+    fixed = Dict("tau_s" => 14.0)
+    d = CycleDecision(77.0, 48_000.0)
+    x = reshape([77.0, 48_000.0, 14.0], 1, 3)
+    prediction = (; Pu = 0.87, Re = 0.84, beta = 0.0015)
+    psis = [0.0; [margin(alpha) for alpha in (0.05, 0.01, 0.1)]]
+    for kind in (:M1, :M2, :M3, :M4)
+        fits = gm_fits(kind, StableRNG(45))
+        f = (name::Symbol) -> kind == :M1 ? nothing : [getfield(prediction, name)]
+        pu, re, be = predict_gp(fits.Pu, x, f(:Pu)), predict_gp(fits.Re, x, f(:Re)), predict_gp(fits.beta, x, f(:beta))
+        p = gp_candidate_predictions(fits, fixed, d, kind == :M1 ? nothing : prediction)
+        @test (p.mu_Pu, p.sd_Pu, p.mu_Re, p.mu_beta) == (pu.mean[1], pu.sd[1], re.mean[1], be.mean[1])
+        @test p.sd_Pu > 0
+        for psi in psis
+            calls = Any[]
+            physics = (model, candidate) -> (push!(calls, (model, candidate)); prediction)
+            out = gp_evaluator(fits, fixed, psi, physics)(:worker_model, d)
+            @test out.Pu == p.mu_Pu - psi * p.sd_Pu
+            @test (out.Re, out.beta) == (p.mu_Re, p.mu_beta)
+            # M1 makes no physics call even when given one; M2-M4 make one, with the
+            # worker's model and the candidate.
+            @test calls == (kind == :M1 ? Any[] : Any[(:worker_model, d)])
+        end
+    end
+end
+
+@testset "SD5: a non-finite GP mean or sd makes the evaluator raise CandidateRefused naming the output [test list 6 SD5, question 7]" begin
+    base = gm_fits(:M1, StableRNG(46))
+    fixed = Dict("tau_s" => 14.0)
+    d = CycleDecision(77.0, 48_000.0)
+    x = reshape([77.0, 48_000.0, 14.0], 1, 3)
+    # Stub fits: a NaN noise variance gives a NaN sd and a finite mean; an infinite output
+    # mean gives an infinite mean and a finite sd (predict_gp, src/gp/models.jl:410).
+    nan_sd = (fit::GPFit) -> sd_fit_with(fit; parameters = GPParameters(fit.parameters.kernel, NaN, fit.parameters.rho, fit.parameters.beta_2))
+    inf_mean = (fit::GPFit) -> sd_fit_with(fit; standardisation = GPStandardisation(fit.standardisation.x_mean, fit.standardisation.x_std, Inf, fit.standardisation.y_std))
+    a, b = predict_gp(nan_sd(base.Pu), x, nothing), predict_gp(inf_mean(base.Pu), x, nothing)
+    @test isnan(a.sd[1]) && isfinite(a.mean[1]) && isinf(b.mean[1]) && isfinite(b.sd[1])
+    cases = [
+        ("sd_Pu", (; Pu = nan_sd(base.Pu), Re = base.Re, beta = base.beta)),
+        ("mu_Pu", (; Pu = inf_mean(base.Pu), Re = base.Re, beta = base.beta)),
+        ("mu_Re", (; Pu = base.Pu, Re = inf_mean(base.Re), beta = base.beta)),
+        ("mu_beta", (; Pu = base.Pu, Re = base.Re, beta = inf_mean(base.beta))),
+    ]
+    for (name, fits) in cases, psi in (0.0, margin(0.05))
+        err = try
+            gp_evaluator(fits, fixed, psi, nothing)(nothing, d)
+            nothing
+        catch e
+            e
+        end
+        @test err isa CandidateRefused
+        @test err isa CandidateRefused && occursin(name, err.message)
+        # A refusal is a failed candidate for search_decision, not an error that ends the run.
+        @test err isa CandidateRefused && CO2CaptureAdsorptionModels.candidate_failure(err)
+    end
+    # Finite fits are not refused.
+    @test isfinite(gp_evaluator(base, fixed, margin(0.05), nothing)(nothing, d).Pu)
 end
 
 @testset "GE3: an evaluator inside search_decision [closed-loop harness interface]" begin

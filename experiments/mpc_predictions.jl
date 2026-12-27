@@ -25,6 +25,8 @@ const TRAINING = CLOSED_LOOP.TRAINING
 using CO2CaptureAdsorptionModels
 using CO2CaptureAdsorptionModels: package_root
 using TOML: TOML
+# point_ledger, keyed_rows and the loading of a saved point (state, position, held feed).
+Base.include(@__MODULE__, joinpath(@__DIR__, "common", "saved_points.jl"))
 const LOADED = time()
 
 const TOP_ENTRIES = ("seed", "state_source", "feed_information", "cycles", "inputs", "controller", "execution")
@@ -170,71 +172,29 @@ function prediction_model(source::NamedTuple, numerics::NamedTuple)
 end
 
 """
-    point_ledger(row::AbstractDict) -> Ledger{Float64}
-
-The ledger of the cycle up to a recorded point, from the `LEDGER_COLUMNS` of its
-points.csv row (mol, J, s), which the training script writes with `string`, so that the
-values are read back bit for bit.
-"""
-function point_ledger(row::AbstractDict)
-    values = [parse(Float64, row[name]) for name in TRAINING.LEDGER_COLUMNS]
-    steps = length(CYCLE_STEPS)
-    moles = 2 * length(PLANT_DEVICES) * steps
-    # LEDGER_COLUMNS nest component inside device inside step: column-major order of n.
-    n = reshape(values[1:moles], 2, length(PLANT_DEVICES), steps)
-    return Ledger(n, values[(moles + 1):(moles + steps)], values[(moles + steps + 1):end])
-end
-
-"""
-    keyed_rows(rows::AbstractVector{<:AbstractDict}, file::AbstractString, run_id::AbstractString) -> Dict{Tuple{String, String}, Dict{String, String}}
-
-The rows of `file` of a source run by (cycle, point) as text; `ArgumentError` naming the
-run and the file if a key is listed twice.
-"""
-function keyed_rows(rows::AbstractVector{<:AbstractDict}, file::AbstractString, run_id::AbstractString)
-    keyed = Dict{Tuple{String, String}, Dict{String, String}}()
-    for row in rows
-        key = (row["cycle"], row["point"])
-        haskey(keyed, key) && throw(ArgumentError("source run $run_id: $file lists cycle $(key[1]), point $(key[2]) twice"))
-        keyed[key] = row
-    end
-    return keyed
-end
-
-"""
     source_predictions(run::CO2CaptureAdsorptionModels.Run, source::NamedTuple, settings::NamedTuple) -> Int
 
 Append to `predictions.csv` and `timing.csv` the predictions of one source run and return
 their number. The samples are the rows of its points.csv with `admissible = true` and
 `warmup = false`, in file order. For each, on a new controller model of the run
-(`prediction_model`): the saved state at the point (`states_index.csv`, `read_state` with
-the plant's cells) restricted onto the controller grid (`restrict_state`); the position
-(cycle, step, elapsed time in s) and the head ledger (`point_ledger`) of the points.csv
-row; the cycle's committed decision (`t_ads_committed_s`, s; `P_I_committed_Pa`, Pa;
-cycles.csv); and the feed held at τ, the points.csv `y_feed` and `v_feed_m_s` of the
-segment that ended there, as a constant `FeedInput`; then `predict_cycle` for
+(`prediction_model`): the saved state restricted onto the controller grid, the position,
+the head ledger and the feed held at τ of `saved_point` (experiments/common/saved_points.jl);
+the cycle's committed decision (`t_ads_committed_s`, s; `P_I_committed_Pa`, Pa;
+cycles.csv); then `predict_cycle` for
 `settings.cycles` cycle. A restricted state outside Mocca's bounds and every error of
 `predict_cycle` end the run with that error, its finished rows kept. Plan Sec. 2.11.
 """
 function source_predictions(run::CO2CaptureAdsorptionModels.Run, source::NamedTuple, settings::NamedTuple)
     (; run_id, directory) = source
-    file = (name::AbstractString) -> joinpath(directory, name)
-    points = TRAINING.csv_rows(file("points.csv"))
-    states = keyed_rows(TRAINING.csv_rows(file("states_index.csv")), "states_index.csv", run_id)
-    cycles = Dict(row["cycle"] => row for row in TRAINING.csv_rows(file("cycles.csv")))
+    tables = saved_run_tables(directory, run_id)
     model = prediction_model(source, settings.numerics)
     count = 0
-    for point in points
+    for point in tables.points
         (point["admissible"] == "true" && point["warmup"] == "false") || continue
-        key = (point["cycle"], point["point"])
-        haskey(states, key) || throw(ArgumentError("source run $run_id: no saved state for cycle $(key[1]), point $(key[2])"))
-        haskey(cycles, key[1]) || throw(ArgumentError("source run $run_id: cycle $(key[1]) of points.csv is not in cycles.csv"))
-        saved, cycle = states[key], cycles[key[1]]
-        state = restrict_state(model, read_state(file(saved["file"]), parse(Int, saved["record"]), source.ncells))
-        position = CyclePosition(parse(Int, point["cycle"]), Symbol(point["step"]), parse(Float64, point["elapsed_s"]))
+        (; state, position, ledger, feed) = saved_point(model, directory, run_id, tables, point, source.ncells)
+        cycle = tables.cycles[point["cycle"]]
         decision = CycleDecision(parse(Float64, cycle["t_ads_committed_s"]), parse(Float64, cycle["P_I_committed_Pa"]))
-        feed = FeedInput(parse(Float64, point["y_feed"]), parse(Float64, point["v_feed_m_s"]))
-        timed = @timed predict_cycle(model, state, position, point_ledger(point), decision, feed; cycles = settings.cycles)
+        timed = @timed predict_cycle(model, state, position, ledger, decision, feed; cycles = settings.cycles)
         predicted = timed.value.cycle
         outcome = predicted.outcome
         append_output(

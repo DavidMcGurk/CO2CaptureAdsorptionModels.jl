@@ -307,6 +307,27 @@ end
     @test run_bootstrap([0, 10], [10, 10], 4000, StableRNG(31)) == a
 end
 
+@testset "SD10, SD11: run_resamples gives draws, run by run within each resample, and its interval is recomputed from them [PSE GP plan Sec. 8; test list 6 SD10, SD11]" begin
+    n, B = 4, 3
+    draws = run_resamples(n, B, StableRNG(33))
+    @test size(draws) == (n, B) && eltype(draws) <: Integer
+    # The draw order of run_bootstrap before it became a user of run_resamples
+    # (src/gp/metrics.jl:78-84 at origin/main): resample by resample, n draws of
+    # rand(rng, 1:n) each, so that GM3's intervals and kept results do not move.
+    rng = StableRNG(33)
+    @test draws == reshape([rand(rng, 1:n) for _ in 1:(n * B)], n, B)
+    violations, counts = [1, 0, 3, 2], [5, 4, 6, 5]
+    for (b_count, seed) in ((3, 33), (500, 34))
+        resamples = run_resamples(n, b_count, StableRNG(seed))
+        rates = [sum(violations[resamples[:, b]]) / sum(counts[resamples[:, b]]) for b in 1:b_count]
+        r = run_bootstrap(violations, counts, b_count, StableRNG(seed))
+        @test r.rate == 6 / 20
+        @test (r.lower, r.upper) == (empirical_quantile(rates, 0.025), empirical_quantile(rates, 0.975))
+    end
+    @test_throws ArgumentError run_resamples(0, 3, StableRNG(1))
+    @test_throws ArgumentError run_resamples(3, 0, StableRNG(1))
+end
+
 @testset "GE1: the margin psi_alpha = Phi^-1(1 - alpha) [PSE GP plan question 6]" begin
     for alpha in (0.01, 0.05, 0.1)
         @test isapprox(normal_cdf(margin(alpha)), 1 - alpha; rtol = 1.0e-12)

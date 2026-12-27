@@ -63,25 +63,34 @@ function empirical_quantile(values::AbstractVector{<:Real}, q::Real)
 end
 
 """
+    run_resamples(n::Integer, B::Integer, rng::StableRNG) -> Matrix{Int}
+
+The `B` run-level bootstrap resamples of `n` runs (plan Sec. 8): column b holds the
+indices of the runs drawn with replacement in resample b, drawn `rand(rng, 1:n)` run by
+run within each resample, resample by resample. Throws for n < 1 or B < 1.
+"""
+function run_resamples(n::Integer, B::Integer, rng::StableRNG)
+    n >= 1 || throw(ArgumentError("at least one run is needed, got n = $n"))
+    B >= 1 || throw(ArgumentError("at least one resample is needed, got B = $B"))
+    draws = Matrix{Int}(undef, n, B)
+    for b in 1:B, i in 1:n
+        draws[i, b] = rand(rng, 1:n)
+    end
+    return draws
+end
+
+"""
     run_bootstrap(violations::AbstractVector{<:Integer}, counts::AbstractVector{<:Integer}, B::Integer, rng::StableRNG) -> NamedTuple
 
 The run-level bootstrap interval of a violation rate (plan Sec. 8): `rate` =
 sum(violations) / sum(counts) over runs, and `lower`, `upper` the 2.5 % and 97.5 %
-`empirical_quantile`s of the rate over `B` resamples, each drawing the runs with
-replacement and keeping every state of a drawn run.
+`empirical_quantile`s of the rate over the `B` resamples of `run_resamples`, each keeping
+every state of a drawn run.
 """
 function run_bootstrap(violations::AbstractVector{<:Integer}, counts::AbstractVector{<:Integer}, B::Integer, rng::StableRNG)
     n = length(violations)
     n == length(counts) && n >= 1 || throw(ArgumentError("one violation count and one state count per run are needed"))
-    rates = Vector{Float64}(undef, B)
-    for b in 1:B
-        v, c = 0, 0
-        for _ in 1:n
-            i = rand(rng, 1:n)
-            v += violations[i]
-            c += counts[i]
-        end
-        rates[b] = v / c
-    end
+    draws = run_resamples(n, B, rng)
+    rates = [sum(view(violations, view(draws, :, b))) / sum(view(counts, view(draws, :, b))) for b in 1:B]
     return (; rate = sum(violations) / sum(counts), lower = empirical_quantile(rates, 0.025), upper = empirical_quantile(rates, 0.975))
 end
