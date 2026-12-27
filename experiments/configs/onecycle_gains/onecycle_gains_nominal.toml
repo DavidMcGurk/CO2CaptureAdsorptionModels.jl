@@ -1,0 +1,81 @@
+# Kept config of experiments/onecycle_gains.jl: item 5 (E) of the official runs, the
+# one-cycle gains of the plant and of the N = 30 controller model at each time-step level
+# (docs/plans/mpc-official-runs.md Sec. 3.5, amendment 2026-12-27). The source batch and
+# member label were written by script: the one array-check batch in results/ whose member
+# ran experiments/configs/mpc_training/launch/mpc_train_launch_training_r1.toml (launch
+# run r1), its member's run finished, clean and on origin/main, its config.toml
+# byte-identical to that file.
+#
+#     julia --project experiments/onecycle_gains.jl experiments/configs/onecycle_gains/onecycle_gains_nominal.toml
+seed = 1   # recorded only; nothing is drawn at random
+
+[source]
+batch = "array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c"
+label = "mpc_train_launch_training_r1-r1"
+cycle = 1                                         # the saved start of cycle 1: the Newton steady state
+point_label = "cycle_start"
+departures_from = "tools/mpc_nominal_point.toml"  # the nominal point: operating.t_ads only
+
+[feed]
+kind = "design"   # the design feed, held constant (D012)
+
+[perturbation]
+from = "source_excitation_smallest"   # h_t and h_P: the source's first [excitation] amplitudes
+
+# Plan Sec. 2.4 levels (user decisions 2 and 3 of 2026-12-26; open questions 1 and 2):
+# dt1 is January's [controller.numerics] (tools/closed_loop_design_phase_b.toml, equal to
+# tools/closed_loop_design_w21c.toml); dt2, dt4 and dt8 keep first_dt at 0.05 s and take
+# the plant's min_dt, 2^-8 s (D004, amended 2026-12-27).
+[[levels]]
+label = "dt1"
+
+    [levels.numerics]
+    ncells = 30
+    max_dt = 1.0                # s
+    first_dt = 0.05             # s
+    min_dt = 0.015625           # s; 2^-6
+    nonlinear_tolerance = 1e-6  # T* (D004)
+    simulator = "fresh"
+
+[[levels]]
+label = "dt2"
+
+    [levels.numerics]
+    ncells = 30
+    max_dt = 0.5                # s
+    first_dt = 0.05             # s
+    min_dt = 0.00390625         # s; 2^-8
+    nonlinear_tolerance = 1e-6  # T* (D004)
+    simulator = "fresh"
+
+[[levels]]
+label = "dt4"
+
+    [levels.numerics]
+    ncells = 30
+    max_dt = 0.25               # s
+    first_dt = 0.05             # s
+    min_dt = 0.00390625         # s; 2^-8
+    nonlinear_tolerance = 1e-6  # T* (D004)
+    simulator = "fresh"
+
+[[levels]]
+label = "dt8"
+
+    [levels.numerics]
+    ncells = 30
+    max_dt = 0.125              # s
+    first_dt = 0.05             # s
+    min_dt = 0.00390625         # s; 2^-8
+    nonlinear_tolerance = 1e-6  # T* (D004)
+    simulator = "fresh"
+
+# C4's bound: the pilot report cited in D004's Evidence column, its pairs.csv layout row
+# on the Mac (pilot criterion P6), an upper bound for one cycle.
+[checks]
+layout_report_from = "D004"
+layout_machine = "mac"
+
+[execution]
+julia_threads = 1
+blas_threads = 1
