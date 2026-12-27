@@ -2,7 +2,9 @@
 # one-cycle predictions of a controller model of N_c = 5 cells from the saved states of
 # TD2's N = 10 nominal smoke run of experiments/mpc_training.jl. Test TD16
 # (test/mpc_predictions.jl) replaces [inputs] batch and runs_root with paths under
-# mktempdir(). [controller.numerics] are the training smoke run's step settings. Not a result.
+# mktempdir(), and in (g) removes runs_root, so that the source runs are read from the
+# results root in use (RESULTS_ROOT, else results/; runs_root is optional, plan Sec. 2.15).
+# [controller.numerics] are the training smoke run's step settings. Not a result.
 seed = 1                    # required of every config; nothing is drawn at random
 state_source = "full_state" # the saved plant state restricted onto the controller grid (W16)
 feed_information = "held"   # the feed of the segment that ended at tau, from points.csv
@@ -10,7 +12,7 @@ cycles = 1                  # one-cycle predictions
 
 [inputs]
 batch = "fixture/batch.toml"   # its [[members]] name the source runs by run_directory
-runs_root = "fixture/runs"
+runs_root = "fixture/runs"    # optional; omitted, the results root in use
 
 [controller.numerics]
 ncells = 5
