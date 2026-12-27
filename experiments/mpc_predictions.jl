@@ -8,7 +8,8 @@
 # `feed_information = "held"`: the feed of the segment that ended at tau (points.csv), never
 # the realised later feed. The controller model is the source run's case with its operating
 # departures only (its mismatch is the plant's alone) on [controller.numerics]. Reads the
-# source runs, never writes to them.
+# source runs, never writes to them. The source runs are found in [inputs] runs_root, or,
+# when it is omitted (plan Sec. 2.15), in the results root in use (RESULTS_ROOT, else results/).
 #
 #     julia --project experiments/mpc_predictions.jl experiments/configs/mpc_predictions_smoke.toml
 #
@@ -28,7 +29,8 @@ using TOML: TOML
 const LOADED = time()
 
 const TOP_ENTRIES = ("seed", "state_source", "feed_information", "cycles", "inputs", "controller", "execution")
-const INPUT_ENTRIES = ("batch", "runs_root")
+const INPUT_ENTRIES = ("batch",)
+const OPTIONAL_INPUT_ENTRIES = ("runs_root",)
 const CONTROLLER_ENTRIES = ("numerics",)
 
 """
@@ -63,8 +65,9 @@ const PREDICTIONS_TIMING_HEADER = [
     prediction_settings(config::AbstractDict) -> NamedTuple
 
 The checked config: `state_source` (`:full_state`), `feed_information` (`:held`),
-`cycles` (1), `inputs` (the `[inputs]` table: `batch` and `runs_root`, paths relative to the
-repository or absolute) and `numerics`, the controller model's `[controller.numerics]`
+`cycles` (1), `inputs` (the `[inputs]` table: `batch` and, optionally, `runs_root`, paths
+relative to the repository or absolute; without `runs_root` the source runs are found in
+the results root in use, plan Sec. 2.15) and `numerics`, the controller model's `[controller.numerics]`
 (read as closed_loop.jl reads it). Refuses an unknown or missing entry in every table and
 any other value, with an `ArgumentError` naming the table, entry and value. Reads no
 source run.
@@ -88,8 +91,12 @@ function prediction_settings(config::AbstractDict)
     cycles = get(config, "cycles", nothing)
     (cycles isa Integer && !(cycles isa Bool) && cycles == 1) ||
         throw(ArgumentError("cycles must be 1 (one-cycle predictions), got $(repr(cycles))"))
-    inputs = TRAINING.exact_table(config, "inputs", INPUT_ENTRIES)
-    for name in INPUT_ENTRIES
+    inputs = TRAINING.config_table(config, "inputs")
+    TRAINING.check_known_entries(inputs, (INPUT_ENTRIES..., OPTIONAL_INPUT_ENTRIES...); table_name = "inputs")
+    missing_inputs = [name for name in INPUT_ENTRIES if !haskey(inputs, name)]
+    isempty(missing_inputs) || throw(ArgumentError("[inputs] lacks the entries $(join(missing_inputs, ", "))"))
+    for name in (INPUT_ENTRIES..., OPTIONAL_INPUT_ENTRIES...)
+        haskey(inputs, name) || continue
         value = inputs[name]
         (value isa AbstractString && !isempty(value)) ||
             throw(ArgumentError("[inputs] $name must be a path, got $(repr(value))"))
@@ -109,10 +116,11 @@ end
 repository_path(path::AbstractString, repository::AbstractString) = isabspath(path) ? String(path) : joinpath(repository, path)
 
 """
-    prediction_sources(settings::NamedTuple, repository::AbstractString) -> Vector{NamedTuple}
+    prediction_sources(settings::NamedTuple, repository::AbstractString; root::AbstractString = results_root()) -> Vector{NamedTuple}
 
 The source runs named by the `[[members]]` of the batch file `[inputs] batch`, in its
-order, each found in `[inputs] runs_root` by the last component of its `run_directory`
+order, each found in `[inputs] runs_root`, or in the results root `root` when the config
+has no `runs_root` (plan Sec. 2.15), by the last component of its `run_directory`
 (a trailing separator ignored): per run its `run_id` (that component), `directory`, `provenance`, the plant's `ncells`, the decision
 `bounds` and `p_controller`, the case's parameters with the run's operating departures
 only. A run whose config has a column departure is refused: the restriction maps the
@@ -122,8 +130,9 @@ directory name (empty, `.`, `..` or the root), a missing directory, a run withou
 its provenance, a member `label` other than the run's `run_label`, a run listed twice,
 and the errors of the training script's config checks on the run's config.
 """
-function prediction_sources(settings::NamedTuple, repository::AbstractString)
+function prediction_sources(settings::NamedTuple, repository::AbstractString; root::AbstractString = results_root())
     path = (name::AbstractString) -> repository_path(settings.inputs[name], repository)
+    runs_root = haskey(settings.inputs, "runs_root") ? path("runs_root") : String(root)
     members = get(TOML.parsefile(path("batch")), "members", nothing)
     (members isa AbstractVector && !isempty(members)) ||
         throw(ArgumentError("[inputs] batch $(path("batch")) has no [[members]]"))
@@ -136,7 +145,7 @@ function prediction_sources(settings::NamedTuple, repository::AbstractString)
         run_id = isempty(parts) ? "" : last(parts)
         CO2CaptureAdsorptionModels.is_plain_file_name(run_id) ||
             throw(ArgumentError("batch member run_directory = $(repr(named)) names no run directory"))
-        directory = joinpath(path("runs_root"), run_id)
+        directory = joinpath(runs_root, run_id)
         isdir(directory) || throw(ArgumentError("batch member $run_id: no run directory $directory"))
         any(s -> s.run_id == run_id, sources) && throw(ArgumentError("batch member $run_id is listed twice"))
         provenance = TOML.parsefile(joinpath(directory, "provenance.toml"))
@@ -266,7 +275,7 @@ end
 Run the predictions of the config at `config_path` in a new run directory and return it.
 Before the run directory is made: the config is checked (`prediction_settings`), the
 threads set (`apply_execution`) and every source run read and checked
-(`prediction_sources`), so that an input error leaves no run directory. Then
+(`prediction_sources`; in `[inputs] runs_root`, or in `root` when it is omitted), so that an input error leaves no run directory. Then
 `sources.toml` (per source run its `run_id`, `directory`, `commit`, `dirty` and
 `end_time`), `load_timing.toml`, and per source run in batch order its predictions
 (`source_predictions`). If a prediction fails, the error is rethrown without
@@ -277,7 +286,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     config = TOML.parsefile(config_path)
     settings = prediction_settings(config)
     TRAINING.apply_execution(config)
-    sources = prediction_sources(settings, repository)
+    sources = prediction_sources(settings, repository; root)
     built = time()
 
     run = start_run("mpc_predictions", config_path; root, repository, state_source = String(settings.state_source))

@@ -16,7 +16,8 @@
 #   feed of the segment that ended at tau, points.csv y_feed and v_feed_m_s), `cycles` (1),
 #   `[inputs]` (`batch`, whose `[[members]]` name the source runs by `run_directory` and
 #   optionally `label`, and `runs_root`, where each member's directory is found by its
-#   basename; paths relative to the repository or absolute), `[controller.numerics]`
+#   basename; paths relative to the repository or absolute; `runs_root` optional since
+#   Sec. 2.15, the results root in use when omitted), `[controller.numerics]`
 #   (entries as an mpc_training `[numerics]`) and `[execution]`.
 # - The samples are the rows of the source run's points.csv with admissible = true and
 #   warmup = false (PSE plan line 58; src/gp/data.jl gp_samples).
@@ -391,6 +392,29 @@ end
         @test found.run_id == basename(source)
         @test found.directory == source
     end
+end
+
+@testset "TD16 (g): a config without runs_root reads its source runs from the results root in use, with the same predictions bit for bit [plan Sec. 2.15]" begin
+    run = mp_prediction_run()
+    # The source run copied into a root of its own, which only RESULTS_ROOT names.
+    copy = mp_copy_run(run.source, (::AbstractString) -> nothing)
+    config = mp_config(copy, c -> delete!(c["inputs"], "runs_root"))
+    @test !haskey(TOML.parsefile(config)["inputs"], "runs_root")
+    directory = mp_main(config, dirname(copy))
+    @test read(joinpath(directory, "predictions.csv")) == read(joinpath(run.directory, "predictions.csv"))
+    @test only(TOML.parsefile(joinpath(directory, "sources.toml"))["runs"])["directory"] == copy
+    # In a results root without the source run: refused naming its run ID, before a run directory is made.
+    refused = mp_refusal(config)
+    @test refused.error isa ArgumentError
+    @test occursin(basename(copy), refused.message)
+    @test isempty(refused.root_entries)
+end
+
+@testset "TD16 (h): an empty runs_root is refused, naming it, before a run directory is made [plan Sec. 2.15]" begin
+    refused = mp_refusal(mp_config(mp_source_run(), c -> c["inputs"]["runs_root"] = ""))
+    @test refused.error isa ArgumentError
+    @test occursin("runs_root", refused.message)
+    @test isempty(refused.root_entries)
 end
 
 @testset "TD16 (f): from a source run with isotherm and operating departures, the controller model carries the operating departure only, bit for bit [plan Sec. 2.11 line 248; closed-loop plan, controller parameters]" begin

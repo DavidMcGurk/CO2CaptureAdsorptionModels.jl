@@ -362,6 +362,7 @@ end
     map_interpolation_report_configs = String[]
     gp_configs = String[]
     mpc_prediction_configs = String[]
+    mpc_prediction_generated = Dict("batches" => String[], "manifests" => String[])
     predict_timing_configs = String[]
     decision_timing_report_configs = String[]
     iso_purity_configs = String[]
@@ -424,6 +425,25 @@ end
                 # Phase B's full_state configs need closed_loop_settings to accept full_state (PR B item B2).
                 @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
                 push!(closed_loop_generated["configs"], name)
+            end
+            continue
+        end
+        # The generated W19 sets (MPC plan Sec. 2.15, experiments/configs/mpc_predictions/): run
+        # configs by prediction_settings, the one-member batch files of source runs (a label and
+        # a run ID, no path), the manifest by its reader.
+        if occursin(joinpath("configs", "mpc_predictions", ""), file)
+            name = relpath(file, root)
+            if haskey(config, "job") && haskey(config, "members")
+                @test !isempty(withenv(() -> call_sandbox(array, :read_array_manifest, file, root), TEST_GIT_ENV...).members)
+                push!(mpc_prediction_generated["manifests"], name)
+            elseif basename(dirname(file)) == "batch"
+                member = only(config["members"])
+                @test Set(keys(member)) == Set(["label", "run_directory"])
+                @test CO2CaptureAdsorptionModels.is_plain_file_name(member["run_directory"])
+                push!(mpc_prediction_generated["batches"], name)
+            else
+                @test call_sandbox(mpc_predictions, :prediction_settings, config) isa NamedTuple
+                push!(mpc_prediction_configs, name)
             end
             continue
         end
@@ -692,7 +712,16 @@ end
     @test x2c_configs == joinpath.("experiments", "configs", ["x2c_front_time.toml", "x2c_front_time_smoke.toml"])
     @test mocca_reference_configs == joinpath.("experiments", "configs", ["mocca_reference.toml", "mocca_reference_smoke.toml"])
     @test mpc_configs == joinpath.("experiments", "configs", ["mpc_training_mismatch_smoke.toml", "mpc_training_smoke.toml"])
-    @test mpc_prediction_configs == [joinpath("experiments", "configs", "mpc_predictions_smoke.toml")]
+    # The smoke config and the W19 pilot's set (MPC plan Sec. 2.15): its two configs, their
+    # one-member batch files and its manifest.
+    prediction_pilot = joinpath("experiments", "configs", "mpc_predictions", "pilot")
+    prediction_labels = ["mpc_train_launch_test_r1-r1", "mpc_train_launch_training_r1-r1"]
+    @test mpc_prediction_configs == [
+        joinpath.(prediction_pilot, ["mpc_predictions_pilot_$label.toml" for label in prediction_labels]);
+        joinpath("experiments", "configs", "mpc_predictions_smoke.toml")
+    ]
+    @test mpc_prediction_generated["batches"] == joinpath.(prediction_pilot, "batch", ["sources_pilot_$label.toml" for label in prediction_labels])
+    @test mpc_prediction_generated["manifests"] == [joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml")]
     # The smoke config only: the kept run's config waits for the user's criterion (W21).
     @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
     # W39: the main and confirmation templates and the smoke config (CL53).

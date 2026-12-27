@@ -185,6 +185,8 @@ const FAST_GROUPS = [
         # The controller-model predictions (W19, stage 3; TD16), from the saved states of
         # mpc_training.jl's nominal run, reused when it exists.
         "mpc_predictions.jl",
+        # The W19 pilot's generated configs, batch files and manifest (TD19, plan Sec. 2.15; no simulation).
+        "mpc_predictions_configs.jl",
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",

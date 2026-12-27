@@ -1,0 +1,32 @@
+# Design file of the W19 pilot of experiments/mpc_predictions.jl (docs/plans/mpc-interface-and-training-data.md,
+# Sec. 2.15, approved 2026-12-27; PSE GP plan Sec. 5): the full_state pass on two source runs of
+# launch 651797, on the cluster (experiments/cluster/README.md). tools/mpc_predictions_configs.jl
+# turns it into one config per source run, a one-member batch file for each and the array
+# manifest, reading the batch check from the results root in use:
+#
+#     RESULTS_ROOT=<root holding the batch check> julia --project tools/mpc_predictions_configs.jl tools/mpc_predictions_design_pilot.toml experiments/configs/mpc_predictions/pilot
+#
+# Memory in bytes, walltime in s.
+
+# Required of every config and manifest; the predictions are deterministic and nothing draws from it.
+seed = 20261227
+set = "pilot"
+# The array_check run of launch 651797, by its run ID in the results root; its batch.toml
+# lists the members, whose run_directory gives each source run's run ID.
+batch_check = "array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c"
+# The source runs, by their labels in the batch check, in the order of the manifest.
+members = ["mpc_train_launch_training_r1-r1", "mpc_train_launch_test_r1-r1"]
+# [controller.numerics] of the configs: that of W21c's design, read by the tool, not repeated here.
+controller_design = "tools/closed_loop_design_w21c.toml"
+# Set from the pilot's timing (criterion WP4) for the official set.
+provisional = ["job.memory_bytes", "job.walltime_s"]
+
+# PROVISIONAL: memory as the training launch manifest's (4 GiB), walltime 24 h.
+[job]
+memory_bytes = 4294967296
+walltime_s = 86400
+
+# One Julia thread and one BLAS thread per task.
+[execution]
+julia_threads = 1
+blas_threads = 1
