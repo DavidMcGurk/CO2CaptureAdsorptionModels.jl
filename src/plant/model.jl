@@ -325,14 +325,36 @@ The `(sim, cfg)` pair Mocca sets up for the model's process from `state` with
 simulator_setup(model::CycleModel, state::PlantState) = process_simulator(model, set_state(model, state))
 
 """
-    report_steps(model::CycleModel, position::CyclePosition, t_end::Real) -> Vector{<:Real}
+    report_grid(model::CycleModel, position::CyclePosition, t_end::Real; restart_ramp::Bool = false) -> Vector{<:Real}
+
+The report-step ends (s, step-local) of the segment from `position.elapsed` to `t_end`
+with the model's numerics: the step's grid (`step_grid`), or with `restart_ramp` the ramp
+restarted at the segment's start (`restarted_grid`; filter plan question 9 (c), D012).
+"""
+function report_grid(model::CycleModel, position::CyclePosition, t_end::Real; restart_ramp::Bool = false)
+    (; max_dt, first_dt, min_dt) = model.numerics
+    restart_ramp && return restarted_grid(position.elapsed, t_end; max_dt, first_dt, min_dt)
+    return step_grid(position.elapsed, t_end; max_dt, first_dt, min_dt)
+end
+
+"""
+    report_steps(model::CycleModel, position::CyclePosition, t_end::Real; restart_ramp::Bool = false) -> Vector{<:Real}
 
 `segment_steps` (s) of the segment from `position.elapsed` to `t_end` (s, step-local)
-with the model's numerics.
+with the model's numerics; with `restart_ramp`, the differences of
+`[position.elapsed; report_grid(...; restart_ramp)]`, under the same growth limit
+(`ArgumentError` naming both report steps).
 """
-function report_steps(model::CycleModel, position::CyclePosition, t_end::Real)
-    (; max_dt, first_dt, min_dt) = model.numerics
-    return segment_steps(position.elapsed, t_end; max_dt, first_dt, min_dt)
+function report_steps(model::CycleModel, position::CyclePosition, t_end::Real; restart_ramp::Bool = false)
+    if !restart_ramp
+        (; max_dt, first_dt, min_dt) = model.numerics
+        return segment_steps(position.elapsed, t_end; max_dt, first_dt, min_dt)
+    end
+    grid = report_grid(model, position, t_end; restart_ramp)
+    steps = diff([convert(eltype(grid), position.elapsed); grid])
+    k = growth_break(steps)
+    k === nothing || throw(ArgumentError(growth_message(steps, k)))
+    return steps
 end
 
 """
@@ -409,7 +431,7 @@ end
 run_reused(case::Mocca.MoccaCase, setup::Tuple) = Mocca.simulate_process(case; simulator = setup[1], config = setup[2])
 
 """
-    simulate_segment(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput) -> SimulatedSteps
+    simulate_segment(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput; restart_ramp::Bool = false) -> SimulatedSteps
 
 One Mocca call on the segment from `position.elapsed` to `t_end` (s, step-local) of the
 step of `position`, from `state`, under `decision` and with the applied `feed`: one
@@ -420,19 +442,20 @@ recorded. Binds the model to the current task. Errors, in this order:
 `check_cycle_decision` (a decision other than the one `position` carries), from
 `check_segment_window`, from `segment_steps` (growth limit) and from `set_state`;
 `IncompleteSegment` unless the hook counted every requested report step completed. A
-state count different from the accepted ministeps is an internal `ErrorException`.
-Plan Secs. 2.1, 2.3, 11 (finding (1)).
+state count different from the accepted ministeps is an internal `ErrorException`. The
+report steps are `report_steps` with `restart_ramp` (the step's grid by default).
+Plan Secs. 2.1, 2.3, 11 (finding (1)); filter plan question 9 (c).
 """
 function simulate_segment(
         model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision,
-        feed::FeedInput,
+        feed::FeedInput; restart_ramp::Bool = false,
     )
     bind_task!(model)
     require_positive_finite(:duration, t_end - position.elapsed, "s")
     check_decision(decision, model.p.operating, model.bounds)
     check_cycle_decision(position, decision)
     check_segment_window(model, position, t_end, decision)
-    steps = report_steps(model, position, t_end)
+    steps = report_steps(model, position, t_end; restart_ramp)
     state0 = set_state(model, state)
     forces = fill(stage_force(model, position, t_end, decision, feed), length(steps))
     case = Mocca.MoccaCase(model.process.model, steps, forces; state0, parameters = model.process.parameters)
@@ -508,26 +531,25 @@ function next_position(position::CyclePosition, t_end::Real, D::Real, decision::
 end
 
 """
-    advance_sampled(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput, samples::AbstractVector{<:Real}) -> Tuple{PlantState, CyclePosition, SegmentRecord, Vector{<:PlantState}}
+    advance_sampled(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput, samples::AbstractVector{<:Real}; restart_ramp::Bool = false) -> Tuple{PlantState, CyclePosition, SegmentRecord, Vector{<:PlantState}}
 
 One segment from `position` to `t_end` (s, step-local): `simulate_segment`, then the
 state after its last ministep, the next position (`next_position`, with the decision it
 carries), the segment's record and the plant states at the step-local times `samples`
-(s), each of which must be the end of one of the segment's report steps (`step_grid`,
-compared exactly). The sampled states are read from the ministep states Mocca returned
+(s), each of which must be the end of one of the segment's report steps (`report_grid`
+with `restart_ramp`, compared exactly). The sampled states are read from the ministep states Mocca returned
 for the one call, at the ministep that completed the report step (the model's
 ministep hook); nothing more is simulated. `ArgumentError` naming the time, the segment
 and the step for a sample time that is not a report-step end of the segment; the errors
-of `simulate_segment`.
+of `simulate_segment`; `restart_ramp` is passed to it (filter plan question 9 (c)).
 """
 function advance_sampled(
         model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision,
-        feed::FeedInput, samples::AbstractVector{<:Real},
+        feed::FeedInput, samples::AbstractVector{<:Real}; restart_ramp::Bool = false,
     )
-    steps = simulate_segment(model, state, position, t_end, decision, feed)
+    steps = simulate_segment(model, state, position, t_end, decision, feed; restart_ramp)
     ends = copy(model.hook.ends)
-    (; max_dt, first_dt, min_dt) = model.numerics
-    grid = step_grid(position.elapsed, t_end; max_dt, first_dt, min_dt)
+    grid = report_grid(model, position, t_end; restart_ramp)
     length(ends) == length(grid) && last(ends) == length(steps.states) ||
         error("the ministep hook recorded $(length(ends)) report-step ends for $(length(grid)) report steps")
     sampled = PlantState{eltype(model.V_f)}[]
@@ -547,16 +569,16 @@ function advance_sampled(
 end
 
 """
-    advance_until(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput) -> Tuple{PlantState, CyclePosition, SegmentRecord}
+    advance_until(model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision, feed::FeedInput; restart_ramp::Bool = false) -> Tuple{PlantState, CyclePosition, SegmentRecord}
 
 One segment from `position` to `t_end` (s, step-local): `advance_sampled` with no sample
-time, without the empty list of sampled states.
+time and `restart_ramp`, without the empty list of sampled states.
 """
 function advance_until(
         model::CycleModel, state::PlantState, position::CyclePosition, t_end::Real, decision::CycleDecision,
-        feed::FeedInput,
+        feed::FeedInput; restart_ramp::Bool = false,
     )
-    state, position, record, _ = advance_sampled(model, state, position, t_end, decision, feed, typeof(t_end)[])
+    state, position, record, _ = advance_sampled(model, state, position, t_end, decision, feed, typeof(t_end)[]; restart_ramp)
     return state, position, record
 end
 

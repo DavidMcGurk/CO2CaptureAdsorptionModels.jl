@@ -168,6 +168,16 @@ struct BoundCounts{T <: Real}
 end
 
 """
+    no_moves(::Type{T}) -> BoundCounts{T}
+
+The counts of no move: every count 0 and every distance zero in `T`.
+"""
+function no_moves(::Type{T}) where {T <: Real}
+    zeros = NamedTuple{BOUND_VARIABLES}(ntuple(_ -> 0, length(BOUND_VARIABLES)))
+    return BoundCounts(zeros, zeros, NamedTuple{BOUND_VARIABLES}(ntuple(_ -> zero(T), length(BOUND_VARIABLES))))
+end
+
+"""
     merge_counts(a::BoundCounts, b::BoundCounts) -> BoundCounts
 
 The counts of `a` and `b` added and the larger of their distances, variable by variable;

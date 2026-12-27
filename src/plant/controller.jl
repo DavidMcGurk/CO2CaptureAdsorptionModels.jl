@@ -466,7 +466,9 @@ end
 The policy state before the first cycle: the estimator's initial state from `state` at
 `position`, no decision point returned yet in the cycle, no committed plan, no searches;
 `controllers`, the controller state of every estimator call (decision points and cycle
-ends, in order); `timings`, per decision the wall times (s) of `estimator_input`
+ends, in order); `diagnostics`, the estimator's `call_diagnostics` of each call (decision
+points and cycle ends) in the same order as `controllers` (`nothing` for an estimator that
+keeps none); `timings`, per decision the wall times (s) of `estimator_input`
 (`input_s`), `estimate` (`estimate_s`) and `search_decision` (`search_s`), and the plant
 time its input covers (`span_s`, s; `input_span`); `cycle_end_timings`, per cycle-end
 call its `cycle` and the same times of `cycle_end_input` and its `estimate`; and `delays`,
@@ -477,6 +479,7 @@ function initial_closed_loop_state(policy::ClosedLoopPolicy, state::PlantState, 
     est = initial_estimator_state(policy.estimator, state, position)
     return (;
         est, returned = Float64[], committed = nothing, searches = SearchResult[], controllers = ControllerState[],
+        diagnostics = Any[],
         timings = NamedTuple{(:input_s, :estimate_s, :search_s, :span_s), NTuple{4, Float64}}[],
         cycle_end_timings = NamedTuple{(:cycle, :input_s, :estimate_s, :span_s), Tuple{Int, Float64, Float64, Float64}}[],
         delays = Float64[],
@@ -500,8 +503,9 @@ end
 modelled delays under a delay model); the estimate; `search_decision` from the controller
 state with the measured feed at tau and the effect time tau + t_solve as a soft boundary
 (both stay at tau + t_solve under the modelled delay, which is known only when the search
-ends); the plan (or none) and the new policy state, the search and its timing appended
-(the timer starts before `estimator_input`; `initial_closed_loop_state`). With a delay
+ends); the plan (or none) and the new policy state, the search, controller state, call
+diagnostics and timing appended (the timer starts before `estimator_input`;
+`initial_closed_loop_state`). With a delay
 model, the plan's delay `round_delay(model, raw_delay(model, counts))` (s), with the
 search's candidates per block and the input's span (`input_span`) as its counts, is
 appended to `delays`, unchecked: `run_cycle` checks it against t_solve. Closed-loop plan
@@ -538,7 +542,9 @@ function plan(policy::ClosedLoopPolicy, policy_state::NamedTuple, observation::O
     end
     state = (;
         policy_state..., est, returned = [policy_state.returned; tau], searches = [policy_state.searches; search],
-        controllers = [policy_state.controllers; controller], timings = [policy_state.timings; timing], delays,
+        controllers = [policy_state.controllers; controller],
+        diagnostics = Any[policy_state.diagnostics; [call_diagnostics(policy_state.est, est)]],
+        timings = [policy_state.timings; timing], delays,
     )
     return search.decision, state
 end
@@ -560,9 +566,10 @@ The policy state for the next cycle: the estimator's cycle-end call (`cycle_end_
 which gives `FullState` the plant's state at the cycle's end and the cycle's ledger),
 the committed plan of `record` (the plan that ended adsorption, `record.plans[source]`,
 or the initial plan if `source` is 0), no decision point returned yet (and no delay), the cycle-end
-controller state appended to `controllers`, and the call's timing appended to
-`cycle_end_timings`: the wall times (s) of `cycle_end_input` and of its `estimate`, and
-the plant time its input covers (s; `input_span`). Closed-loop plan Sec. 3, W35.
+controller state and call diagnostics appended to `controllers` and `diagnostics`, and the
+call's timing appended to `cycle_end_timings`: the wall times (s) of `cycle_end_input` and
+of its `estimate`, and the plant time its input covers (s; `input_span`). Closed-loop plan
+Sec. 3, W35.
 """
 function end_cycle(policy::ClosedLoopPolicy, policy_state::NamedTuple, record::CycleRecord, position::CyclePosition)
     started = time_ns()
@@ -578,6 +585,7 @@ function end_cycle(policy::ClosedLoopPolicy, policy_state::NamedTuple, record::C
     return (;
         policy_state..., est, returned = Float64[], delays = Float64[], committed,
         controllers = [policy_state.controllers; controller],
+        diagnostics = Any[policy_state.diagnostics; [call_diagnostics(policy_state.est, est)]],
         cycle_end_timings = [policy_state.cycle_end_timings; timing],
     )
 end

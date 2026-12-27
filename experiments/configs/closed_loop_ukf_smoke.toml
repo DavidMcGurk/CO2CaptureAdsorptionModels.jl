@@ -1,0 +1,127 @@
+# Smoke configuration of experiments/closed_loop.jl with the unscented Kalman filter (filter
+# plan W34; test UF11 of docs/plans/mpc-ukf-filter.md): closed_loop_smoke.toml with
+# [estimator] kind = "ukf". Two cycles of re-planning, the first a warm-up cycle, an N = 10
+# plant from the initial bed and an N = 5 controller from its own Newton steady state.
+# Every value is a smoke input chosen to run in minutes around the base case of Table 4
+# (t_ads = 15 s, P_I = 0.2 bar), and every weight and noise value of [estimator.ukf] is a
+# smoke input with no source (filter plan question 5, open), not a design value of the
+# pilot or the gate. Not a result.
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "base"
+
+[numerics]
+ncells = 10
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s; 2^-6
+nonlinear_tolerance = 1e-6  # Mocca's default
+simulator = "fresh"
+
+[run]
+cycles = 2
+warmup_cycles = 1
+states_cycles_per_file = 2  # both cycles in one state file, written at the last cycle
+
+[initial]
+route = "initial_bed"
+
+# Bounds on the decision (s, Pa).
+[decision_bounds]
+t_ads_min = 10.0
+t_ads_max = 20.0
+P_I_min = 15000.0
+P_I_max = 30000.0
+
+# Decisions back to back, fine = coarse = t_solve (closed-loop plan, question 2 (a')), s.
+[timing]
+start = 4.0
+coarse = 4.0
+fine = 4.0
+window = 3.0
+t_solve = 4.0
+min_gap = 0.015625
+
+[recording]
+adsorption_times = [7.0]
+
+[measurements]
+T_positions = [0.1, 0.25, 0.5, 0.75, 0.9]
+P_positions = [0.0, 1.0]
+wall = true
+sampling_interval = 2.0
+
+[feed]
+kind = "constant"
+
+[estimator]
+kind = "ukf"
+
+# The unscented weights (1; wan2000 Eq. 15) and the samples per update (question 4): smoke
+# inputs. With a sample every 2 s and decision points every 4 s, the updates by count fall
+# in blowdown, evacuation and pressurisation, and those at the decision points in adsorption.
+[estimator.ukf]
+alpha = 1.0
+beta = 2.0
+kappa = 0.0
+update_every = 5
+
+# Diagonal variances (question 5 (a) format, PROVISIONAL), smoke inputs: P0 and R_v_rate by
+# block of the transformed variables (log P, logit y_CO2, log q_CO2, log q_N2 in 1 and 1/s;
+# T, T_w in K^2 and K^2/s); R_n per filter signal: y_out_L, y_out_0 (1), P@0.0, P@1.0 (Pa^2),
+# T at the five positions, T_w at the five positions (K^2).
+[estimator.ukf.noise]
+P0 = [1.0e-4, 1.0e-4, 1.0e-4, 1.0e-4, 1.0, 1.0]
+R_v_rate = [1.0e-6, 1.0e-6, 1.0e-6, 1.0e-6, 1.0e-2, 1.0e-2]
+R_n = [1.0e-4, 1.0e-4, 1.0e6, 1.0e6, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+[rung]
+kind = "replanning"
+
+# The physics-only controller (W26): purity target and omega dimensionless, scales in s
+# and Pa; one worker.
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 5.0
+P_I_scale = 5000.0
+workers = 1
+
+[controller.numerics]
+ncells = 5
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# The controller's Newton start (question 4 (a)); small caps for the smoke test.
+[controller.css]
+method = "newton"
+tol = 1e-9
+handover = 3
+krylov = "auto"
+coarse_cells = "none"
+max_cycles = 500
+warm_start = false
+confirm_cycles = 1
+confirm_nonlinear_tolerance = 1e-8
+fallback_max_cycles = 3
+nonlinear_tolerance = 1e-8
+keep_step_pattern = false
+
+# NOMAD (W30): budget, frame and mesh sizes in the scaled variables, block size.
+[controller.search]
+max_evaluations = 8
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.001, 0.001]
+direction_type = "ORTHO N+1 QUAD"
+block_size = 4
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[departures]

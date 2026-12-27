@@ -31,33 +31,6 @@ end
 CO2CaptureAdsorptionModels.initial_plan(policy::EstimatingPolicy, policy_state::Any, nominal::CycleDecision) = nominal
 
 """
-    poisoned(observation::Observation) -> Observation
-
-`observation` with every value of its plant state (if any) and of its ledger replaced by NaN.
-"""
-function poisoned(observation::Observation)
-    o = observation
-    ledger = Ledger(fill(NaN, size(o.ledger.n)), fill(NaN, length(o.ledger.E)), fill(NaN, length(o.ledger.duration)))
-    state = o.state === nothing ? nothing : nan_state(o.state)
-    return Observation(o.cycle, o.point, o.position, o.in_force, o.earliest_stop, o.measurements, o.inputs, ledger, state)
-end
-
-"""
-    nan_state(state::PlantState) -> PlantState
-
-A copy of `state` with every floating-point array of its bed and devices filled with NaN.
-"""
-function nan_state(state::PlantState)
-    copied = deepcopy(state)
-    parts = copied.devices === nothing ? (copied.bed,) : (copied.bed, copied.devices...)
-    for part in parts, name in fieldnames(typeof(part))
-        value = getfield(part, name)
-        value isa AbstractArray{<:AbstractFloat} && fill!(value, NaN)
-    end
-    return copied
-end
-
-"""
     plan(policy::EstimatingPolicy, policy_state::NamedTuple, observation::Observation) -> Tuple
 
 Estimate from the observation, log `(; input, controller)` and return the scripted plan.

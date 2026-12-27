@@ -6,10 +6,11 @@
 # (`NominalPolicy`), re-planning at the decision points of [timing], or one decision at its
 # start, by the physics-only controller (W26) on the controller model of [controller]
 # (the case's parameters with the run's operating departures, without its mismatch).
-# The estimator is [estimator] kind: FullState (the plant state through the mapping, W16)
-# or NoCorrection. Both start from the controller model's own steady state (question 4
-# (a)), the Newton route with [controller.css], which FullState holds until its first
-# call; the plant starts as [initial] says. Rows are appended per cycle, so a killed run
+# The estimator is [estimator] kind: FullState (the plant state through the mapping, W16),
+# NoCorrection, or the unscented filter (filter plan W34, with its [estimator.ukf] table;
+# its per-update diagnostics go to filter_updates.csv). Each starts from the controller model's own
+# steady state (question 4 (a)), the Newton route with [controller.css], which FullState
+# holds until its first call; the plant starts as [initial] says. Rows are appended per cycle, so a killed run
 # keeps its finished cycles; the first `warmup_cycles` are flagged.
 #
 #     julia --project experiments/closed_loop.jl experiments/configs/closed_loop_smoke.toml
@@ -18,6 +19,7 @@ const SCRIPT_START = time()
 const TRAINING = Module(:ClosedLoopTraining)
 Base.include(TRAINING, joinpath(@__DIR__, "mpc_training.jl"))
 using CO2CaptureAdsorptionModels
+using LinearAlgebra: Diagonal
 using TOML: TOML
 const LOADED = time()
 
@@ -70,8 +72,21 @@ const SEARCH_ENTRIES = ("max_evaluations", "initial_frame_size", "min_mesh_size"
 
 The values of `[estimator] kind` and `[rung] kind`.
 """
-const ESTIMATOR_KINDS = ("full_state", "no_correction")
+const ESTIMATOR_KINDS = ("full_state", "no_correction", "ukf")
 const RUNG_KINDS = ("nominal", "replanning", "single")
+
+"""
+    UKF_ENTRIES, UKF_NOISE_ENTRIES -> Tuple
+
+The entries of `[estimator.ukf]`: the unscented weights' `alpha`, `beta`, `kappa` (1;
+wan2000 Eq. 15), `update_every` (samples per update, question 4) and the table `noise`,
+whose entries are `UKF_NOISE_ENTRIES`: the variances of `P0` (6, one per block of the
+transformed variables: log P, logit y_CO2, log q_CO2, log q_N2 in 1, T and T_w in K^2) and
+of `R_v_rate` (6, the same per s), and `R_n` (one per filter signal, in its unit squared),
+each matrix diagonal (filter plan question 5 (a), PROVISIONAL).
+"""
+const UKF_ENTRIES = ("alpha", "beta", "kappa", "update_every", "noise")
+const UKF_NOISE_ENTRIES = ("P0", "R_v_rate", "R_n")
 
 """
     CONTROLLER_NEWTON_OUTPUTS -> NamedTuple
@@ -129,8 +144,22 @@ function controller_table(
         controller::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}};
         optional::Tuple{Vararg{AbstractString}} = (),
     )
-    label = "controller.$name"
-    table = get(controller, name, nothing)
+    return nested_table(controller, "controller", name, entries; optional)
+end
+
+"""
+    nested_table(parent::AbstractDict, parent_label::AbstractString, name::AbstractString, entries::Tuple{Vararg{AbstractString}}; optional::Tuple{Vararg{AbstractString}} = ()) -> AbstractDict
+
+The table `[<parent_label>.<name>]` of `parent` holding all of `entries` and possibly some
+of `optional`, nothing else; an `ArgumentError` naming the table and the unknown or
+missing entries otherwise.
+"""
+function nested_table(
+        parent::AbstractDict, parent_label::AbstractString, name::AbstractString, entries::Tuple{Vararg{AbstractString}};
+        optional::Tuple{Vararg{AbstractString}} = (),
+    )
+    label = "$parent_label.$name"
+    table = get(parent, name, nothing)
     table isa AbstractDict || throw(ArgumentError("[$label] must be a table, got $(repr(table))"))
     TRAINING.check_known_entries(table, (entries..., optional...); table_name = label)
     missing_entries = [entry for entry in entries if !haskey(table, entry)]
@@ -177,11 +206,92 @@ function check_estimator_departures(estimator::Symbol, departures::AbstractVecto
 end
 
 """
+    ukf_settings(estimator::AbstractDict, measurements::MeasurementSet, ncells::Integer) -> NamedTuple
+
+`(; alpha, beta, kappa, update_every, noise)` of `[estimator.ukf]` (`UKF_ENTRIES`) for a
+controller model of `ncells` cells: `noise`, the `FilterNoise` with `P0` and `R_v_rate`
+diagonal, each block's variance on its N cells, and `R_n` diagonal over the filter signals
+of `measurements`. `ArgumentError` naming the table, entry and value for a missing or
+unknown entry, a weight that is not finite, `update_every` below 1 or a list of the wrong
+length, and the errors of `FilterNoise` and `UnscentedWeights`.
+"""
+function ukf_settings(estimator::AbstractDict, measurements::MeasurementSet, ncells::Integer)
+    label = "estimator.ukf"
+    table = nested_table(estimator, "estimator", "ukf", UKF_ENTRIES)
+    alpha, beta, kappa = (TRAINING.finite_real(table, name, "1"; table_name = label) for name in ("alpha", "beta", "kappa"))
+    update_every = TRAINING.positive_integer(table, "update_every"; table_name = label)
+    noise_label = "$label.noise"
+    noise_table = nested_table(table, label, "noise", UKF_NOISE_ENTRIES)
+    blocks = (name::AbstractString, unit::AbstractString) -> TRAINING.real_list(noise_table, name, unit; table_name = noise_label, length = 6)
+    P0 = blocks("P0", "1 (log and logit blocks) or K^2 (T, T_w)")
+    R_v_rate = blocks("R_v_rate", "s⁻¹ (log and logit blocks) or K^2 s⁻¹ (T, T_w)")
+    m = length(CO2CaptureAdsorptionModels.filter_signals(measurements))
+    R_n = TRAINING.real_list(noise_table, "R_n", "the unit squared of each filter signal"; table_name = noise_label, length = m)
+    diagonal = (values::AbstractVector{<:Real}) -> Matrix(Diagonal(values))
+    by_block = (values::AbstractVector{<:Real}) -> diagonal([values[k] for k in 1:6 for _ in 1:ncells])
+    noise = FilterNoise(by_block(R_v_rate), diagonal(R_n), by_block(P0), measurements)
+    UnscentedWeights(Float64, 6 * ncells, alpha, beta, kappa)
+    return (; alpha, beta, kappa, update_every, noise)
+end
+
+"""
+    check_ukf_timing(timing::DecisionTiming, sampling_interval::Real, numerics::NamedTuple) -> DecisionTiming
+
+`timing`, or an `ArgumentError` naming the key and its value in s, unless every decision
+point is a sample time on the controller's step grid, as the unscented filter's update at
+each decision point needs (question 4, revised 2026-12-24): `start` is a positive multiple
+of `sampling_interval` (s), and so are `fine` and `coarse` (re-planning); `start` is a
+point of the step grid of the controller `numerics` (`max_dt`, `first_dt`, `min_dt`, s),
+and, for re-planning, `fine` and `coarse` are multiples of its `max_dt` with `start + fine`
+and `start + coarse` multiples of it on that grid, so that every later decision point is
+one too (as `check_timing`). Without decision points, `timing` as given.
+"""
+function check_ukf_timing(timing::DecisionTiming, sampling_interval::Real, numerics::NamedTuple)
+    timing.points === :none && return timing
+    unit = (t::Real) -> CO2CaptureAdsorptionModels.with_unit(t, "s")
+    is_multiple = CO2CaptureAdsorptionModels.is_multiple
+    sampling = "[measurements] sampling_interval = $(unit(sampling_interval))"
+    timing.start > 0 && is_multiple(timing.start, sampling_interval) || throw(
+        ArgumentError(
+            "[timing] start = $(unit(timing.start)) must be a positive multiple of $sampling for the ukf estimator, " *
+                "which updates at each decision point with the sample there",
+        ),
+    )
+    intervals = timing.points === :repeated ? (("fine", timing.fine), ("coarse", timing.coarse)) : ()
+    for (name, interval) in intervals
+        is_multiple(interval, sampling_interval) || throw(
+            ArgumentError("[timing] $name = $(unit(interval)) must be a multiple of $sampling for the ukf estimator"),
+        )
+    end
+    (; max_dt, first_dt, min_dt) = numerics
+    on_grid = (t::Real) -> CO2CaptureAdsorptionModels.on_step_grid(t; max_dt, first_dt, min_dt)
+    on_grid(timing.start) || throw(
+        ArgumentError(
+            "[timing] start = $(unit(timing.start)) is not a point of the controller's step grid ([controller.numerics]) " *
+                "for the ukf estimator, whose update at a decision point ends a segment there",
+        ),
+    )
+    for (name, interval) in intervals
+        t = timing.start + interval
+        is_multiple(interval, max_dt) && is_multiple(t, max_dt) && on_grid(t) || throw(
+            ArgumentError(
+                "[timing] $name = $(unit(interval)): $name and start + $name = $(unit(t)) must be multiples of the " *
+                    "controller's max_dt = $(unit(max_dt)) on its step grid for the ukf estimator",
+            ),
+        )
+    end
+    return timing
+end
+
+"""
     closed_loop_settings(config::AbstractDict) -> NamedTuple
 
 The settings of a closed-loop config: `training`, mpc_training_settings of its plant tables
 (every table but `CLOSED_LOOP_TABLES`, with the nominal excitation), whose `[initial]` route
-must be `newton` or `initial_bed`; `estimator` and `rung` (Symbols); `state_access`, derived
+must be `newton` or `initial_bed`; `estimator` and `rung` (Symbols); `ukf`, the settings
+of `[estimator.ukf]` (`ukf_settings`; the table only with kind `ukf`, `nothing` for the other
+kinds), whose decision points `check_ukf_timing` checks and which refuses `[timing] delay =
+"modelled"` until the closed-loop plan's row 11a; `state_access`, derived
 (`check_state_access`); `timing`, the rung's (`:nominal` none, `:replanning` the
 [timing] of the training tables, checked by `check_closed_loop_timing`, `:single` one point
 at tau = 0, the start of adsorption); `p_controller`, the case's parameters with the run's operating departures
@@ -201,8 +311,12 @@ function closed_loop_settings(config::AbstractDict)
     training.initial in (:newton, :initial_bed) ||
         throw(ArgumentError("[initial] route must be \"newton\" or \"initial_bed\" in a closed-loop run, got \"$(training.initial)\""))
 
-    estimator_table = TRAINING.exact_table(config, "estimator", ("kind",))
+    estimator_table = TRAINING.config_table(config, "estimator")
+    TRAINING.check_known_entries(estimator_table, ("kind", "ukf"); table_name = "estimator")
     estimator = TRAINING.choice(estimator_table, "kind", ESTIMATOR_KINDS; table_name = "estimator")
+    estimator === :ukf || !haskey(estimator_table, "ukf") || throw(
+        ArgumentError("[estimator.ukf] is read only with [estimator] kind = \"ukf\", got kind = \"$estimator\""),
+    )
     state_access = check_state_access(estimator, estimator === :full_state)
 
     rung = TRAINING.choice(TRAINING.exact_table(config, "rung", ("kind",)), "kind", RUNG_KINDS; table_name = "rung")
@@ -250,9 +364,23 @@ function closed_loop_settings(config::AbstractDict)
     )
     workers = TRAINING.positive_integer(table, "workers"; table_name = "controller")
     delay_model = delay_model_settings(config, delay, rung, timing, training, numerics, nomad)
+    ukf = if estimator === :ukf
+        # Under a modelled delay the next decision point is tau + d_k, which neither lands on a
+        # sample by construction nor counts the filter's updates (n_U) until harness row 11a.
+        delay_model === nothing || throw(
+            ArgumentError(
+                "[timing] delay = \"modelled\" is refused with the ukf estimator until the delay model counts the " *
+                    "filter's updates and its decision points are checked against the samples (closed-loop plan Sec. 6, row 11a)",
+            ),
+        )
+        check_ukf_timing(timing, training.measurements.sampling_interval, numerics)
+        ukf_settings(estimator_table, training.measurements, numerics.ncells)
+    else
+        nothing
+    end
     return (;
         training, estimator, rung, state_access, timing, p_controller, controller_numerics = numerics, controller_css,
-        controller, workers, delay_model,
+        controller, workers, delay_model, ukf,
     )
 end
 
@@ -414,11 +542,12 @@ end
 quoted(text::AbstractString) = "\"" * replace(replace(text, "\"" => "\"\""), r"[\r\n]+" => " ") * "\""
 
 """
-    CYCLE_COLUMNS, DECISION_COLUMNS, CANDIDATE_COLUMNS, ESTIMATE_COLUMNS, DECISION_TIMING_COLUMNS, CYCLE_TIMING_COLUMNS, CYCLE_END_TIMING_COLUMNS, BLOCK_TIMING_COLUMNS -> Vector{String}
+    CYCLE_COLUMNS, DECISION_COLUMNS, CANDIDATE_COLUMNS, ESTIMATE_COLUMNS, DECISION_TIMING_COLUMNS, FILTER_UPDATE_COLUMNS, CYCLE_TIMING_COLUMNS, CYCLE_END_TIMING_COLUMNS, BLOCK_TIMING_COLUMNS -> Vector{String}
 
 The columns of `cycles.csv`, `decisions.csv`, `candidates.csv`, `estimates.csv`,
-`decision_timing.csv`, `timing.csv`, `cycle_end_timing.csv` and `block_timing.csv`; SI
-units in the names. W35's columns follow the earlier ones, which keep their places
+`decision_timing.csv`, `filter_updates.csv` (`filter_update_rows`), `timing.csv`,
+`cycle_end_timing.csv` and `block_timing.csv`; SI units in the names (the distances of P,
+y and q are relative, 1). W35's columns follow the earlier ones, which keep their places
 (closed-loop plan Sec. 3, W35), and so do W37's `d_s` (the decision's modelled delay, or
 t_solve under (a′), s) and `early_effect` (`early_effect` of the plan in force at tau) in
 `decisions.csv`.
@@ -439,6 +568,12 @@ const ESTIMATE_COLUMNS = [
     "E_bed_est_J", "E_bed_plant_J", "E_wall_est_J", "E_wall_plant_J", "P_c_gap_max_Pa",
 ]
 const DECISION_TIMING_COLUMNS = ["cycle", "point", "estimate_s", "search_s", "threads", "input_s", "span_s"]
+const FILTER_UPDATE_COLUMNS = [
+    "cycle", "call", "point", "row", "step", "t_s", "dt_s", "used", "unavailable",
+    ("lower_$v" for v in CO2CaptureAdsorptionModels.BOUND_VARIABLES)...,
+    ("upper_$v" for v in CO2CaptureAdsorptionModels.BOUND_VARIABLES)...,
+    ("distance_$v" * (v in (:T, :T_w) ? "_K" : "") for v in CO2CaptureAdsorptionModels.BOUND_VARIABLES)...,
+]
 const CYCLE_TIMING_COLUMNS = ["cycle", "wall_s", "maxrss_bytes", "load_1min_start", "load_1min_end"]
 const CYCLE_END_TIMING_COLUMNS = ["cycle", "input_s", "estimate_s", "span_s", "threads"]
 const BLOCK_TIMING_COLUMNS = ["cycle", "point", "block", "candidates", "wall_s", "slowest_s"]
@@ -473,7 +608,35 @@ function chosen_candidate(search::SearchResult)
 end
 
 """
-    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector) -> Nothing
+    filter_update_rows(cycle::Integer, call::AbstractString, point::Integer, controller::ControllerState, diagnostics::NamedTuple) -> Vector{String}
+
+The lines of `filter_updates.csv` (`FILTER_UPDATE_COLUMNS`) of one call of the unscented
+filter, `call` "decision" at its decision `point` or "cycle_end" (point 0), from its
+`call_diagnostics`: one row `update` per update, with its step, step-local time (s), the
+process time of its predict `dt` (s, D032), the numbers of filter signals used and
+unavailable (D030) and the bound moves of the predict's sigma points (D006); then one row
+`estimate`, at the call's end (`controller.position`), with the bound moves of the
+controller state (D006, question 12 (a)) and `dt`, `used`, `unavailable` empty. Filter
+plan W34.
+"""
+function filter_update_rows(
+        cycle::Integer, call::AbstractString, point::Integer, controller::ControllerState, diagnostics::NamedTuple,
+    )
+    counts = (c::CO2CaptureAdsorptionModels.BoundCounts) -> Any[values(c.lower)..., values(c.upper)..., values(c.distance)...]
+    lines = [
+        TRAINING.csv_line(Any[cycle, call, point, "update", u.step, u.t, u.dt, u.used, u.unavailable, counts(u.counts)...])
+            for u in diagnostics.updates
+    ]
+    position = controller.position
+    push!(
+        lines,
+        TRAINING.csv_line(Any[cycle, call, point, "estimate", position.step, position.elapsed, "", "", "", counts(diagnostics.moves)...]),
+    )
+    return lines
+end
+
+"""
+    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector; diagnostics::AbstractVector = []) -> Nothing
 
 Appends the rows of the cycle `record` to the run's tables: its cycle row; per decision
 point its decision row (with the chosen candidate's prediction), candidates, timing
@@ -485,7 +648,8 @@ average before `harness_cycle` and after `end_cycle`); and the plant states at i
 decision points and end to `pending`, written to `states_<n>.bin` and `states_index.csv`
 every `states_cycles_per_file` cycles and at the last cycle (as the training generator). `searches`,
 `timings` are the cycle's (one per decision point), `controllers` its controller states
-(decision points, then the cycle end). An estimate row holds the bed inventory (mol) of
+and `diagnostics` its estimator's `call_diagnostics` (decision points, then the cycle end);
+for the unscented filter, each call's rows of `filter_updates.csv` (`filter_update_rows`). An estimate row holds the bed inventory (mol) of
 the estimate and of the plant state at the call, their bed and wall energies summed over
 the cells (J; `bed_energy`, `wall_energy`) and, for `FullState`, whose estimate is
 `restrict_state` of that plant state, `pressure_gap` (Pa; NaN for other estimators).
@@ -494,7 +658,7 @@ function write_closed_loop_cycle(
         run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel},
         record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector,
         cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real,
-        pending::AbstractVector,
+        pending::AbstractVector; diagnostics::AbstractVector = [],
     )
     t, csv_line = settings.training, TRAINING.csv_line
     k, omega = record.cycle, settings.controller.omega
@@ -552,6 +716,9 @@ function write_closed_loop_cycle(
         calls = [(("decision", j, decisions[j].position.elapsed, decisions[j].state)) for j in eachindex(decisions)]
         push!(calls, ("cycle_end", 0, 0.0, last(record.points).state))
         for (c, (call, point, tau, plant_state)) in enumerate(calls)
+            if c <= length(diagnostics) && diagnostics[c] !== nothing
+                append_output(run, "filter_updates.csv", join(filter_update_rows(k, call, point, controllers[c], diagnostics[c])))
+            end
             estimate_state = controllers[c].state
             estimate_inventory = bed_inventory(estimator_model, estimate_state)
             gap = settings.estimator === :full_state ? pressure_gap(plant_state.bed, estimate_state.bed) : NaN
@@ -589,9 +756,9 @@ end
 One closed-loop run from the config at `config_path` (`closed_loop_settings`, every check
 before the run directory is made): the plant's start ([initial]); for the controlled rungs,
 the controller model's Newton start (`controller_start`, written to `controller_start.bin`)
-given to the estimator of [estimator] kind (`FullState` or `NoCorrection`, on the
-controller model), a worker pool of `workers` controller models and `ClosedLoopPolicy`
-with the run's seed; then
+given to the estimator of [estimator] kind (`FullState`, `NoCorrection` or, with the
+policy's own pool, `UnscentedFilter`, on the controller model), a worker pool of
+`workers` controller models and `ClosedLoopPolicy` with the run's seed; then
 `cycles` cycles of `harness_cycle`, each followed by `end_cycle`, the causality check of
 its decision points (`check_cycle_causal`) and its rows. Returns the run directory.
 Closed-loop plan Sec. 2.4.
@@ -633,12 +800,21 @@ function main(config_path::AbstractString)
             )
             create_output(run, file, TRAINING.csv_header(columns))
         end
+        controlled && settings.estimator === :ukf &&
+            create_output(run, "filter_updates.csv", TRAINING.csv_header(FILTER_UPDATE_COLUMNS))
         position = CyclePosition(1, :press, 0.0)
         policy, policy_state = NominalPolicy(), nothing
         if controlled
             start = controller_start(run, settings, estimator_model)
             write_states(run, "controller_start.bin", [start])
-            estimator = settings.estimator === :full_state ? FullState(estimator_model) : NoCorrection(estimator_model)
+            estimator = if settings.estimator === :full_state
+                FullState(estimator_model)
+            elseif settings.estimator === :no_correction
+                NoCorrection(estimator_model)
+            else
+                (; alpha, beta, kappa, update_every, noise) = settings.ukf
+                UnscentedFilter(estimator_model, pool, t.measurements, noise; alpha, beta, kappa, update_every)
+            end
             policy = ClosedLoopPolicy(
                 estimator, pool, settings.controller, settings.timing, t.bounds,
                 settings.p_controller.operating; run_seed = CO2CaptureAdsorptionModels.config_seed(config),
@@ -650,6 +826,7 @@ function main(config_path::AbstractString)
         for k in 1:t.cycles
             searches_before = controlled ? length(policy_state.searches) : 0
             controllers_before = controlled ? length(policy_state.controllers) : 0
+            diagnostics_before = controlled ? length(policy_state.diagnostics) : 0
             load_1min_start = Sys.loadavg()[1]
             started = time()
             state, next, policy_state, record = harness_cycle(settings, model, state, position, policy, policy_state; feed = trajectory, t_run)
@@ -663,9 +840,10 @@ function main(config_path::AbstractString)
             controllers = controlled ? policy_state.controllers[(controllers_before + 1):end] : ControllerState[]
             timings = controlled ? policy_state.timings[(searches_before + 1):end] : NamedTuple[]
             cycle_end_timing = controlled ? last(policy_state.cycle_end_timings) : nothing
+            diagnostics = controlled ? policy_state.diagnostics[(diagnostics_before + 1):end] : Any[]
             write_closed_loop_cycle(
                 run, settings, model, estimator_model, record, searches, controllers, timings, cycle_end_timing, wall_s,
-                load_1min_start, load_1min_end, pending,
+                load_1min_start, load_1min_end, pending; diagnostics,
             )
             position, t_run = next, record.t_run_end
         end
