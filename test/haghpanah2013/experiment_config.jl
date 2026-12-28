@@ -774,9 +774,11 @@ end
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
     @test count(file -> occursin(joinpath("iso_purity", "c2a", "cell_"), file), iso_purity_configs) == 576
     @test count(file -> occursin(joinpath("iso_purity", "item5", "cell_"), file), iso_purity_configs) == 3
-    # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) also runs on x1_report.jl.
-    @test x1_report_configs ==
-        joinpath.("experiments", "configs", ["plant_convergence_report.toml", "x1_report.toml", "x1_report_smoke.toml"])
+    # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) and item 1's
+    # Table 6 report (docs/plans/mpc-official-runs.md Sec. 6.1; T6-5) also run on x1_report.jl.
+    @test x1_report_configs == joinpath.(
+        "experiments", "configs", ["plant_convergence_report.toml", "table6_report.toml", "x1_report.toml", "x1_report_smoke.toml"],
+    )
     @test ward2022_configs == joinpath.("experiments", "configs", ["ward2022_comparison.toml", "ward2022_comparison_smoke.toml"])
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
     # is committed: the throughput report writes them into its run directory (M4).

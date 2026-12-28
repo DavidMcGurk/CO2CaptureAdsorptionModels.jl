@@ -452,3 +452,66 @@ function t6g_map(path::AbstractString)
     open(io -> TOML.print(io, Dict("observables" => rows, "front_widths" => Any[], "not_covered" => Any[], "startup_tau" => full["startup_tau"])), path, "w")
     return Dict(row["id"] => row for row in rows)
 end
+
+# ---- T6-5: the committed report config and the tracked files it is checked against (no results/).
+
+const T6R_CONFIG = joinpath(T6G_REPOSITORY, "experiments", "configs", "table6_report.toml")
+const T6R_SNAPSHOT = joinpath(T6G_REPOSITORY, "tools", "table6_report_inputs.toml")
+const T6R_X1 = joinpath(T6G_REPOSITORY, "experiments", "configs", "x1_report.toml")
+const T6R_LAUNCH = joinpath(T6G_REPOSITORY, "tools", "mpc_training_design_launch.toml")
+const T6R_LEVELS = joinpath(T6G_REPOSITORY, "tools", "x1_levels.toml")
+# The entries that carry X1's runs at 0.07 bar (Q1 (i) (c)), by table.
+const T6R_X1_ENTRIES = (("sequences", "TN"), ("sequences", "TT"), ("sequences", "TTF"), ("tolerance_sets", "FP_newton_table6"))
+# The run-carrying entries of table6_report.toml (plan Sec. 6.1; D016; Q2 (a)).
+const T6R_RUN_ENTRIES = (
+    T6R_X1_ENTRIES..., ("sequences", "TN_pl0.02bar"), ("sequences", "TT_pl0.02bar"), ("sequences", "TTF_pl0.02bar"),
+)
+
+"""
+    t6r_inputs() -> NamedTuple
+
+The tracked files T6-5 reads, parsed: the committed `table6_report.toml`, its snapshot
+`tools/table6_report_inputs.toml`, `x1_report.toml`, the level file and the launch design.
+"""
+function t6r_inputs()
+    return (;
+        config = TOML.parsefile(T6R_CONFIG), snapshot = TOML.parsefile(T6R_SNAPSHOT), x1 = TOML.parsefile(T6R_X1),
+        levels = TOML.parsefile(T6R_LEVELS), launch = TOML.parsefile(T6R_LAUNCH),
+    )
+end
+
+"""
+    t6r_entry(config::AbstractDict, kind::AbstractString, name::AbstractString) -> Dict{String, Any}
+
+The one table named `name` in the array of tables `kind` of a parsed report config.
+"""
+t6r_entry(config::AbstractDict, kind::AbstractString, name::AbstractString) =
+    only(table for table in get(config, kind, Any[]) if table["name"] == name)
+
+"""
+    t6r_rows(snapshot::AbstractDict, name::AbstractString) -> Vector{Dict{String, Any}}
+
+The snapshot's `[[runs]]` rows of the entry `name`, in position order.
+"""
+t6r_rows(snapshot::AbstractDict, name::AbstractString) =
+    sort!([row for row in snapshot["runs"] if row["entry"] == name]; by = row -> row["position"])
+
+"""
+    t6r_without(table::AbstractDict, removed::AbstractVector{<:Pair}) -> Dict{String, Any}
+
+A copy of the parsed `table` without the entries `subtable => key` in `removed`.
+"""
+function t6r_without(table::AbstractDict, removed::AbstractVector{<:Pair})
+    copy_ = deepcopy(Dict{String, Any}(table))
+    for (subtable, key) in removed
+        delete!(copy_[subtable], key)
+    end
+    return copy_
+end
+
+"""
+    t6r_config_of(row::AbstractDict) -> Dict{String, Any}
+
+The committed run config at the snapshot row's `config` path, parsed.
+"""
+t6r_config_of(row::AbstractDict) = TOML.parsefile(joinpath(T6G_REPOSITORY, row["config"]))

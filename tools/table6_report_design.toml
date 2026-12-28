@@ -1,0 +1,163 @@
+# Input of tools/table6_report_inputs.jl, item 1's Table 6 report config (docs/plans/mpc-official-runs.md
+# Sec. 6.1; test list docs/plans/mpc-official-runs-tests.md, sections E and E2). Hand-written; it holds
+# no number from program output. Each batch ID is the results/batch_* directory whose config.toml is
+# byte-identical to the committed batch file, entered by
+#     for f in <committed batch files>; do for d in results/batch_*/; do cmp -s "$f" "$d/config.toml" && echo "$f $(basename "$d")"; done; done
+# and checked again by the tool. A label is a committed config's stem with the launcher's replicate
+# suffix, not a run ID; the tool resolves it to its run through its batch's batch.toml. Then:
+#     julia --project tools/table6_report_inputs.jl snapshot tools/table6_report_design.toml results
+#     julia --project tools/table6_report_inputs.jl configs tools/table6_report_design.toml experiments/configs/table6_report.toml
+
+# The snapshot the tool writes, and the tracked files the config is written from.
+inputs = "tools/table6_report_inputs.toml"
+x1_report = "experiments/configs/x1_report.toml"
+launch_design = "tools/mpc_training_design_launch.toml"   # the plant pair (plan Sec. 2.1, frozen plant)
+beside_reference_file = "test/reference/ward2022.toml"    # Ward and Pini's bars beside the rows (Q5 (a))
+# The entries rerun from X1 at 0.07 bar (Q1 (i) (c)): x1_report.toml's entries of these names, with
+# their runs replaced; their run counts must be X1's, or one more for the fine time set (Q2 (a)).
+x1_entries = ["TN", "TT", "TTF", "FP_newton_table6"]
+
+# The 17 runs at 0.07 and 0.02 bar, and the added (400, 1/64 s) run at 0.07 bar with the identity rerun
+# of the shared run (Q6 (b)).
+[[batches]]
+batch = "batch_batch_20261225T225638.296Z_1b76617"
+committed = "experiments/configs/x1_table6_007/batch.toml"
+
+[[batches]]
+batch = "batch_batch_20261225T174109.301Z_1b76617"
+committed = "experiments/configs/x1_trf/batch.toml"
+
+[[batches]]
+batch = "batch_batch_20261226T144456.192Z_eef0607"
+committed = "experiments/configs/x1_table6_007_dt64/batch.toml"
+
+# The identity rerun of the shared (400, 1/8 s) run at 0.07 bar (Q6 (b); open question 1, 2026-12-26).
+[identity]
+batch = "batch_batch_20261226T144456.192Z_eef0607"
+label = "x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar_identity-r1"
+
+# Run-carrying entries, labels coarse to fine (for a tolerance set, loosest first).
+[[entries]]
+kind = "sequences"
+name = "TN"            # N = 50, 100, 200, 400 at 1/8 s, 0.07 bar
+labels = [
+    "x1_tn_newton_n50_dt8_pl0.07bar-r1",
+    "x1_tn_newton_n100_dt8_pl0.07bar-r1",
+    "x1_tn_newton_n200_dt8_pl0.07bar-r1",
+    "x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar-r1",
+]
+
+[[entries]]
+kind = "sequences"
+name = "TT"            # N = 400 at max_dt = 1, 1/2, 1/4, 1/8 s, 0.07 bar
+labels = [
+    "x1_tt_newton_n400_dt1_pl0.07bar-r1",
+    "x1_tt_newton_n400_dt2_pl0.07bar-r1",
+    "x1_tt_newton_n400_dt4_pl0.07bar-r1",
+    "x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar-r1",
+]
+
+[[entries]]
+kind = "sequences"
+name = "TTF"           # N = 400 at max_dt = 1/8, 1/16, 1/32, 1/64 s, 0.07 bar (Q2 (a))
+labels = [
+    "x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar-r1",
+    "x1_ctf_newton_n400_dt16_pl0.07bar-r1",
+    "x1_ctf_newton_n400_dt32_pl0.07bar-r1",
+    "x1_trf_newton_n400_dt64_pl0.07bar-r1",
+]
+
+[[entries]]
+kind = "sequences"
+name = "TN_pl0.02bar"  # N = 50, 100, 200, 400 at 1/8 s, 0.02 bar (D016)
+variable = "ncells"
+noise_set = "FP_newton_table6"
+labels = [
+    "x1_tr_newton_n50_dt8_pl0.02bar-r1",
+    "x1_tr_newton_n100_dt8_pl0.02bar-r1",
+    "x1_tr_newton_n200_dt8_pl0.02bar-r1",
+    "x1_tr_newton_n400_dt8_pl0.02bar-r1",
+]
+
+[[entries]]
+kind = "sequences"
+name = "TT_pl0.02bar"  # the shared (400, 1/8 s) run at 0.02 bar alone, as NT in plant_convergence_report.toml
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+labels = ["x1_tr_newton_n400_dt8_pl0.02bar-r1"]
+
+[[entries]]
+kind = "sequences"
+name = "TTF_pl0.02bar" # N = 400 at max_dt = 1/8, 1/16, 1/32, 1/64 s, 0.02 bar (Q2 (a))
+variable = "max_dt"
+noise_set = "FP_newton_table6"
+labels = [
+    "x1_tr_newton_n400_dt8_pl0.02bar-r1",
+    "x1_trf_newton_n400_dt16_pl0.02bar-r1",
+    "x1_trf_newton_n400_dt32_pl0.02bar-r1",
+    "x1_trf_newton_n400_dt64_pl0.02bar-r1",
+]
+
+[[entries]]
+kind = "tolerance_sets"
+name = "FP_newton_table6"   # (400, 1/8 s) at 0.07 bar, T* = 1e-6 and 1e-8: the solver floor of both rows (D016)
+labels = [
+    "x1_fp_newton_n400_dt8_tol1e-6_pl0.07bar-r1",
+    "x1_fp_newton_n400_dt8_tol1e-8_pl0.07bar-r1",
+]
+
+# The 0.02 bar combination (D016; D018 (f)).
+[[combined]]
+name = "C_table6_002"
+space = "TN_pl0.02bar"
+time = "TT_pl0.02bar"
+time_fine = "TTF_pl0.02bar"
+
+# The two rows (plan decision 2): every observable-map row at the point with a reference entry, and
+# Ward and Pini's V1 and V2 bars beside the productivity and energy entries (T6-9 (a); Q5 (a)).
+[[gap]]
+point = "table6_002"
+combined = "C_table6_002"
+entries = [
+    "v7-energy-pl0.02bar",
+    "v7-purity-min-pl0.02bar",
+    "v7-recovery-min-pl0.02bar",
+    "v8-energy-min",
+    "v8-productivity",
+    "v8-energy-penalty",
+    "v11-productivity-pl0.02bar",
+]
+
+    [[gap.beside]]
+    entry = "v11-productivity-pl0.02bar"
+    ids = ["v1-productivity-blue-pl0.02bar", "v1-productivity-orange-pl0.02bar"]
+
+    [[gap.beside]]
+    entry = "v8-productivity"
+    ids = ["v1-productivity-blue-pl0.02bar", "v1-productivity-orange-pl0.02bar"]
+
+    [[gap.beside]]
+    entry = "v7-energy-pl0.02bar"
+    ids = ["v2-energy-blue-pl0.02bar", "v2-energy-orange-pl0.02bar"]
+
+    [[gap.beside]]
+    entry = "v8-energy-min"
+    ids = ["v2-energy-blue-pl0.02bar", "v2-energy-orange-pl0.02bar"]
+
+[[gap]]
+point = "table6_007"
+combined = "C_table6"
+entries = [
+    "v7-energy-pl0.07bar",
+    "v7-purity-min-pl0.07bar",
+    "v7-recovery-min-pl0.07bar",
+    "v11-productivity-pl0.07bar",
+]
+
+    [[gap.beside]]
+    entry = "v11-productivity-pl0.07bar"
+    ids = ["v1-productivity-blue-pl0.07bar", "v1-productivity-orange-pl0.07bar"]
+
+    [[gap.beside]]
+    entry = "v7-energy-pl0.07bar"
+    ids = ["v2-energy-blue-pl0.07bar", "v2-energy-orange-pl0.07bar"]

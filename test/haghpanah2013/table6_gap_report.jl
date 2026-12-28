@@ -1,10 +1,13 @@
-# Tests T6-3, T6-4, T6-6 to T6-10 and T6-12 (a) of item 1 of
+# Tests T6-3, T6-4, T6-6 to T6-10, T6-12 (a) and (c) of item 1 of
 # docs/plans/mpc-official-runs-tests.md (Table 6 reproduction at the seen rows, plan
 # docs/plans/mpc-official-runs.md Sec. 6.1, amended 2026-12-23): gap.csv of
 # experiments/x1_report.jl on synthetic run directories written by EB33's writer, whose
-# values are the closed forms of section C (table6_gap_report_helpers.jl). T6-11 is in
-# x1_fine_time_report.jl and T6-12 (b) in x1_report.jl. Everything is written under
-# mktempdir().
+# values are the closed forms of section C (table6_gap_report_helpers.jl). T6-5 checks the
+# committed experiments/configs/table6_report.toml against tracked files only: x1_report.toml,
+# the snapshot tools/table6_report_inputs.toml, the committed run configs, the level file and
+# the launch design; it reads no results/ and types no run ID. T6-11 is in
+# x1_fine_time_report.jl, T6-12 (b) in x1_report.jl and T6-13 (the snapshot tool) in
+# test/table6_report_inputs.jl. Everything is written under mktempdir().
 #
 # These T6- IDs are a different family from the A2 IDs T1-T3 of
 # test/haghpanah2013/transport.jl; the plan's T1-T4 are criteria, not tests.
@@ -393,4 +396,215 @@ using TOML: TOML
         refused(bad -> (gap(bad, "Cae")["reported_beside"] = ["TT4_none"]), ["TT4_none"])
         refused(bad -> (gap(bad, "Cae")["reported_beside"] = ["TT7"]), ["TT7", "g7_t4", "table6_007"])
     end
+end
+
+@testset "T6-12 (c), an addition to the test list (approved 2026-12-26): four-run fine sets end to end; estimate = φ(finest pair) - e_d = c_e - s_e K τ_a τ_b with τ_a and τ_b the two finest steps of the finest three runs, at both rows (integration test) [F18; eca2019, Eqs. (4), (8)-(10); D018; Q2 (a)]" begin
+    repository = T6G_REPOSITORY
+    common = Module(gensym(:common))
+    Base.include(common, joinpath(repository, "experiments", "common", "haghpanah2013.jl"))
+    header = sandbox_global(common, :PERFORMANCE_HEADER)
+    reference = Dict(entry.id => entry for entry in load_reference(joinpath(repository, "test", "reference", "haghpanah2013.toml")))
+    inputs = mktempdir()
+    map_path = joinpath(inputs, "observables.toml")
+    map_rows = t6g_map(map_path)
+    entries = t6g_entries(reference, map_rows)
+    t6g_check_fixture(entries)
+    fine = 0.125  # s, the fourth fine step, half the finest of section C's fine set
+    four = [e for e in entries if e.combination in ("C7", "Ca")]
+    # C7's and Ca's fine sets with a fourth, finer run, built with the section C construction.
+    runs = [
+        t6g_runs(entries);
+        [
+            t6g_newton(
+                "$(T6G_COMBINATIONS[name].prefix)_t$(t6g_step_name(fine))", T6G_COMBINATIONS[name].point, 80, fine,
+                t6g_values([e for e in four if e.combination == name], 80, fine),
+            ) for name in ("C7", "Ca")
+        ]
+    ]
+    root = mktempdir()
+    foreach(run -> eb33_write_run(root, run, header), runs)
+    config = t6g_config(map_path)
+    fine_runs = (p::String) -> ["$(p)_n80", "$(p)_t05", "$(p)_t025", "$(p)_t$(t6g_step_name(fine))"]
+    # Own time sequences, so that each time sequence keeps one time_fine (check_refinement_names).
+    append!(
+        config["sequences"], [
+            t6g_sequence("TT7_4", "max_dt", ["g7_t4", "g7_t2", "g7_n80"], "FP7"), t6g_sequence("TTF7_4", "max_dt", fine_runs("g7"), "FP7"),
+            t6g_sequence("TTa_4", "max_dt", ["ga_n80"], "FPa"), t6g_sequence("TTFa_4", "max_dt", fine_runs("ga"), "FPa"),
+        ],
+    )
+    config["combined"] = [
+        Dict{String, Any}("name" => "C7_4", "space" => "TN7", "time" => "TT7_4", "time_fine" => "TTF7_4"),
+        Dict{String, Any}("name" => "Ca_4", "space" => "TNa", "time" => "TTa_4", "time_fine" => "TTFa_4"),
+    ]
+    ids = (name::String) -> [e.id for e in four if e.combination == name]
+    config["gap"] = [t6g_gap("table6_007", "C7_4", T6G_PLANT, ids("C7")), t6g_gap("table6_002", "Ca_4", T6G_PLANT, ids("Ca"))]
+    delete!(config, "newton_plain")
+    config_path = joinpath(inputs, "table6_report_t6_12c.toml")
+    open(io -> TOML.print(io, config), config_path, "w")
+    directory = withenv(() -> call_sandbox(eb_report_sandbox(), :main, config_path), "RESULTS_ROOT" => root)
+    gap_rows = eb_csv_rows(joinpath(directory, "gap.csv")).rows
+    @test length(gap_rows) == length(four)
+    for e in four
+        combined = e.combination * "_4"
+        r = only(r for r in gap_rows if r["combined"] == combined && r["id"] == e.id)
+        tau_a, tau_b = t6g_tau(80, fine, e.point), t6g_tau(80, T6G_FINE_DT[2], e.point)
+        estimate = e.c - e.s * EB38_K * tau_a * tau_b
+        tol = T6G_TOL * abs(e.entry.value)
+        # The fixture separates the right fine limit from the coarsest three's (mutation of T6-12 (c)).
+        @test abs(e.s * EB38_K * (t6g_tau(80, T6G_FINE_DT[1], e.point) * tau_b - tau_a * tau_b)) > T6G_GUARD * tol
+        @test (r["finest_ncells"], parse(Float64, r["finest_max_dt_s"])) == ("80", fine)
+        @test r["finest_run"] == "$(T6G_COMBINATIONS[e.combination].prefix)_t$(t6g_step_name(fine))"
+        @test !isempty(r["estimate"]) && abs(parse(Float64, r["estimate"]) - estimate) <= tol
+        @test !isempty(r["gap"]) && abs(parse(Float64, r["gap"]) - (estimate - e.entry.value)) <= tol
+    end
+end
+
+@testset "T6-5 (a): 0.07 bar is X1's configuration rerun, with the added run: X1's entries except runs, no [plant] or [[newton_plain]], X1's lengths and shared positions (TTF one longer), configs equal to X1's by the snapshot's parsed hashes at other commits, the 17 runs at one commit and the added run at another, the identity rerun identical, and the runs as in the snapshot [plan Sec. 6.1, Method bullet 1 (amended 2026-12-23); Q1, Q2 (a), Q6 (b); answers of 2026-12-26]" begin
+    t = t6r_inputs()
+    config, snapshot, x1 = t.config, t.snapshot, t.x1
+    without_runs = (table::AbstractDict) -> Dict(k => v for (k, v) in table if k != "runs")
+    runs_of = (c::AbstractDict, kind::String, name::String) -> t6r_entry(c, kind, name)["runs"]
+    @testset "entries parse equal to X1's except runs; no [plant] (answer 2026-12-26) and no [[newton_plain]] (Q1 (ii) (b))" begin
+        for (kind, name) in (T6R_X1_ENTRIES..., ("combined", "C_table6"))
+            @test without_runs(t6r_entry(config, kind, name)) == without_runs(t6r_entry(x1, kind, name))
+        end
+        @test !haskey(config, "plant")
+        @test !haskey(config, "newton_plain")
+    end
+    @testset "lengths and shared positions" begin
+        for (kind, name) in T6R_X1_ENTRIES
+            extra = name == "TTF" ? 1 : 0
+            @test length(runs_of(config, kind, name)) == length(runs_of(x1, kind, name)) + extra
+        end
+        for c in (config, x1)
+            shared = last(runs_of(c, "sequences", "TN"))
+            @test last(runs_of(c, "sequences", "TT")) == shared
+            @test first(runs_of(c, "sequences", "TTF")) == shared
+            @test first(runs_of(c, "tolerance_sets", "FP_newton_table6")) == shared
+        end
+    end
+    @testset "against X1, by the snapshot" begin
+        without_x1 = 0
+        for (kind, name) in T6R_X1_ENTRIES
+            x1_runs = runs_of(x1, kind, name)
+            for row in t6r_rows(snapshot, name)
+                if row["position"] <= length(x1_runs)
+                    @test get(row, "x1_run", nothing) == x1_runs[row["position"]]
+                    @test row["config_parsed_sha256"] == get(row, "x1_config_parsed_sha256", nothing)
+                    @test row["commit"] != get(row, "x1_commit", nothing)
+                else
+                    without_x1 += 1
+                    @test (name, row["position"]) == ("TTF", length(x1_runs) + 1)
+                    @test !any(startswith("x1_"), keys(row))
+                    # The added run: X1's (400, 1/16 s) config with only the step changed (T6-1 (b)).
+                    step = ["numerics" => "max_dt", "numerics" => "first_dt"]
+                    added = t6r_config_of(row)
+                    ctf = TOML.parsefile(joinpath(T6G_REPOSITORY, "experiments", "configs", "x1", "x1_ctf_newton_n400_dt16_pl0.07bar.toml"))
+                    @test t6r_without(added, step) == t6r_without(ctf, step)
+                    @test added["numerics"]["max_dt"] == 1 / 64
+                    @test added["numerics"]["first_dt"] == t.levels["first_dt_factor"] * added["numerics"]["max_dt"]
+                end
+            end
+        end
+        @test without_x1 == 1
+    end
+    identity = snapshot["identity"]
+    added = only(row for row in t6r_rows(snapshot, "TTF") if row["position"] == length(runs_of(x1, "sequences", "TTF")) + 1)
+    @testset "commits (Q6 (b))" begin
+        batch_commit = Dict(b["batch"] => b["commit"] for b in snapshot["batches"])
+        @test added["batch"] == identity["batch"]
+        rerun = [row for row in snapshot["runs"] if row["batch"] != identity["batch"]]
+        @test !isempty(rerun)
+        @test length(unique(row["commit"] for row in rerun)) == 1
+        @test Set(row["batch"] for row in rerun) == setdiff(Set(keys(batch_commit)), [identity["batch"]])
+        @test all(row -> row["commit"] == batch_commit[row["batch"]], rerun)
+        @test length(batch_commit) == 3
+        @test added["commit"] == batch_commit[identity["batch"]]
+        @test added["commit"] != first(rerun)["commit"]
+        @test all(row -> row["dirty"] === false && row["on_origin_main"] === true, snapshot["runs"])
+    end
+    @testset "identity rerun (Q6 (b); open question 1, answer 2026-12-26)" begin
+        @test identity["kept_run"] == first(runs_of(config, "sequences", "TTF"))
+        @test identity["commit"] == added["commit"]
+        @test !isempty(identity["files"])
+        @test identity["identical"] === true
+        @test identity["steps_identical"] === true
+    end
+    @testset "the runs of each entry are the snapshot's, in position order" begin
+        @test Set(row["entry"] for row in snapshot["runs"]) == Set(name for (_, name) in T6R_RUN_ENTRIES)
+        for (kind, name) in T6R_RUN_ENTRIES
+            rows = t6r_rows(snapshot, name)
+            @test [row["position"] for row in rows] == 1:length(rows)
+            @test runs_of(config, kind, name) == [row["run"] for row in rows]
+        end
+    end
+end
+
+@testset "T6-5 (b): X1's error methods unchanged: [refinement], [noise_floor], [peclet] and [inputs] observable_map and reference_file as parsed in x1_report.toml; beside_reference_file is ward2022.toml [plan Sec. 6.1, Method line (celik2008, eca2019; D013 to D019)]" begin
+    t = t6r_inputs()
+    for key in ("refinement", "noise_floor", "peclet")
+        @test t.config[key] == t.x1[key]
+    end
+    for key in ("observable_map", "reference_file")
+        @test t.config["inputs"][key] == t.x1["inputs"][key]
+    end
+    @test t.config["inputs"]["beside_reference_file"] == "test/reference/ward2022.toml"
+end
+
+@testset "T6-5 (c): the 0.02 bar layout C_table6_002 (TN_pl0.02bar of 4 runs, TT_pl0.02bar its last run, TTF_pl0.02bar of 4 runs from it) and TTF at 0.07 bar, by the committed configs; solver floor FP_newton_table6; no TT4_pl0.02bar or reported_beside; check_time_fine passes [D016; D018 (f); Q2 (a)]" begin
+    t = t6r_inputs()
+    config, snapshot, points = t.config, t.snapshot, t.levels["points"]
+    runs_of = (name::String) -> t6r_entry(config, "sequences", name)["runs"]
+    c = t6r_entry(config, "combined", "C_table6_002")
+    @test (c["space"], c["time"], c["time_fine"]) == ("TN_pl0.02bar", "TT_pl0.02bar", "TTF_pl0.02bar")
+    @test length(runs_of("TN_pl0.02bar")) == 4
+    @test runs_of("TT_pl0.02bar") == [last(runs_of("TN_pl0.02bar"))]
+    @test length(runs_of("TTF_pl0.02bar")) == 4
+    @test first(runs_of("TTF_pl0.02bar")) == last(runs_of("TN_pl0.02bar"))
+    numerics = (row::AbstractDict) -> begin
+        run_config = t6r_config_of(row)
+        (run_config["numerics"]["ncells"], run_config["numerics"]["max_dt"], run_config["case"]["P_L"])
+    end
+    P2, P7 = points["table6_002"]["P_L"], points["table6_007"]["P_L"]
+    @test numerics.(t6r_rows(snapshot, "TN_pl0.02bar")) == [(n, 1 / 8, P2) for n in (50, 100, 200, 400)]
+    @test numerics.(t6r_rows(snapshot, "TTF_pl0.02bar")) == [(400, dt, P2) for dt in (1 / 8, 1 / 16, 1 / 32, 1 / 64)]
+    @test t6r_entry(config, "combined", "C_table6")["time_fine"] == "TTF"
+    @test numerics.(t6r_rows(snapshot, "TTF")) == [(400, dt, P7) for dt in (1 / 8, 1 / 16, 1 / 32, 1 / 64)]
+    at_002 = [s for s in config["sequences"] if endswith(s["name"], "_pl0.02bar")]
+    @test Set(s["name"] for s in at_002) == Set(["TN_pl0.02bar", "TT_pl0.02bar", "TTF_pl0.02bar"])
+    @test all(s -> s["noise_set"] == "FP_newton_table6", at_002)
+    @test !any(s -> s["name"] == "TT4_pl0.02bar", config["sequences"])
+    @test !any(g -> haskey(g, "reported_beside"), config["gap"])
+    sandbox = eb_report_sandbox()
+    settings = call_sandbox(sandbox, :x1_report_settings, config, T6G_REPOSITORY)
+    @test Set(c.name for c in settings.combined) == Set(["C_table6", "C_table6_002"])
+    @test all(c -> call_sandbox(sandbox, :check_time_fine, settings, c) === nothing, settings.combined)
+end
+
+@testset "T6-5 (d): two [[gap]] tables, table6_002 with C_table6_002 and table6_007 with C_table6; entries are the map rows at each point with a reference entry; the plant pair is the launch design's; Ward and Pini's V1 and V2 beside the productivity and energy entries (T6-9 (a)); the settings pass x1_report_settings [plan Sec. 2.1 (frozen plant); plan decision 2; Sec. 6.1 bullet 3 (Q5 (a))]" begin
+    t = t6r_inputs()
+    config, points = t.config, t.levels["points"]
+    gaps = config["gap"]
+    @test length(gaps) == 2
+    by_point = Dict(g["point"] => g for g in gaps)
+    @test Set(keys(by_point)) == Set(["table6_002", "table6_007"])
+    @test by_point["table6_002"]["combined"] == "C_table6_002"
+    @test by_point["table6_007"]["combined"] == "C_table6"
+    observables = TOML.parsefile(joinpath(T6G_REPOSITORY, config["inputs"]["observable_map"]))["observables"]
+    reference = Set(entry.id for entry in load_reference(joinpath(T6G_REPOSITORY, config["inputs"]["reference_file"])))
+    numerics = t.launch["numerics"]
+    for (point, g) in by_point
+        expected = Set(row["id"] for row in observables if get(row, "point", nothing) == point && row["id"] in reference)
+        @test !isempty(expected)
+        @test Set(g["entries"]) == expected
+        @test length(g["entries"]) == length(expected)
+        @test g["plant_ncells"] == numerics["ncells"]
+        @test g["plant_max_dt"] == numerics["max_dt"]
+        label = points[point]["label"]
+        v1, v2 = ["v1-productivity-$colour-$label" for colour in ("blue", "orange")], ["v2-energy-$colour-$label" for colour in ("blue", "orange")]
+        expected_beside = Dict("v11-productivity-$label" => v1, "v7-energy-$label" => v2)
+        point == "table6_002" && merge!(expected_beside, Dict("v8-productivity" => v1, "v8-energy-min" => v2))
+        @test Dict(b["entry"] => b["ids"] for b in get(g, "beside", Any[])) == expected_beside
+    end
+    @test call_sandbox(eb_report_sandbox(), :x1_report_settings, config, T6G_REPOSITORY) isa NamedTuple
 end
