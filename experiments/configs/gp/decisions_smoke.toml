@@ -1,0 +1,51 @@
+# Smoke configuration of experiments/gp_single_decisions.jl (PSE GP plan, test list 6, Sec.
+# 11.6; SD1, SD13). The tests (test/gp_single_decisions.jl) replace [inputs] states,
+# closed_loop and the [fits] with fixture paths under mktempdir(): two source runs of the
+# training smoke config, stub M2-M4 fits and a closed-loop config with the source runs'
+# plant tables and this config's closed-loop controller settings (B1 of the PR 2 design).
+# t_solve, Pu_min, omega, the scales and the NOMAD settings are read from the named
+# closed-loop config, the W21c member config (t_solve 5.0 s, PROVISIONAL until W21c
+# confirms it; omega PROVISIONAL), never from this file. Not a result.
+seed = 20261227
+purpose = "smoke"                 # smoke | pilot | kept | timing
+state_source = "full_state"       # no_correction is refused until W19's no_correction pass exists
+
+[inputs]
+states = "experiments/configs/gp/decision_states.csv"   # header run_id,cycle,point,stratum
+slice = [1, 2]                                          # first and last row, 1-based, inclusive
+closed_loop = "experiments/configs/closed_loop/w21c/w21c_current_b4_w1.toml"
+physics = "experiments/configs/mpc_predictions_smoke.toml"   # its [controller.numerics] build the controller model (B2)
+
+# One gp_fit run directory per output; the fit's kind must be the table's model.
+[fits.M1]
+Pu = "fixture/fit_M1_Pu"
+Re = "fixture/fit_M1_Re"
+beta = "fixture/fit_M1_beta"
+
+[fits.M2]
+Pu = "fixture/fit_M2_Pu"
+Re = "fixture/fit_M2_Re"
+beta = "fixture/fit_M2_beta"
+
+[fits.M3]
+Pu = "fixture/fit_M3_Pu"
+Re = "fixture/fit_M3_Re"
+beta = "fixture/fit_M3_beta"
+
+[fits.M4]
+Pu = "fixture/fit_M4_Pu"
+Re = "fixture/fit_M4_Re"
+beta = "fixture/fit_M4_beta"
+
+# psi = 0 and the physics-only reference (psi = 0) are always run.
+[margins]
+alphas = [0.05]
+
+[decisions]
+workers = 1        # worker tasks of the searches and plant cycles, each with its own models
+cache = true       # candidate predictions cached across psi within a state (plan :227)
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1

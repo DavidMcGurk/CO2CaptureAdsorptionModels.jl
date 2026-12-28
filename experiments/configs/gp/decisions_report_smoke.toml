@@ -1,0 +1,10 @@
+# Smoke configuration of experiments/gp_single_decisions_report.jl (PSE GP plan, test list 6,
+# Sec. 11.6; SD10, SD11, SD14). The tests replace [inputs] batches with batches of hand-made
+# or smoke member runs under mktempdir(). Not a result.
+seed = 20261227            # seed of the run-level bootstrap (StableRNG)
+
+[inputs]
+batches = ["fixture_batch"]   # batch IDs in the results root (array check or launcher schema)
+
+[bootstrap]
+B = 200                       # resamples, at least 1

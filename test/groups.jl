@@ -206,6 +206,14 @@ const FAST_GROUPS = [
         # controller model at each level (OG3-OG19), on its own N = 10 Newton-start source run.
         "onecycle_gains.jl",
     ],
+    # Test list 6 of the PSE GP plan, in its own process for the Stop hook's time limit
+    # (decided 2026-12-28): the single decisions from known states, their report and
+    # member-config tool (SD1, SD3, SD5-SD14). The fixture makes its own TD2 nominal run and
+    # W19 rows; when the whole tier runs in one process it reuses those of mpc_training.jl
+    # and mpc_predictions.jl (group "experiments", which runs first).
+    "gp_decisions" => [
+        "gp_single_decisions.jl",
+    ],
     # The closed-loop script and its reports, on the closed-loop smoke runs.
     "closed_loop" => [
         # The closed-loop script (W27; CL6, CL16-CL19, CL39; W35, W36 of W21c: CL47, CL48 (e)),

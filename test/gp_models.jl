@@ -23,23 +23,8 @@ using TOML
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 @isdefined(gp_settings) || include("gp_sparse_helpers.jl")
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
-
-"""
-    gm_fits(kind::Symbol, rng::StableRNG) -> NamedTuple
-
-Fits of model `kind` for Pu, Re and beta on 60 synthetic samples with inputs t_ads_s,
-P_I_Pa and tau_s, the physics prediction of output l being 0.9 times its target plus
-a smooth term.
-"""
-function gm_fits(kind::Symbol, rng::StableRNG)
-    n = 60
-    X = hcat(40 .+ 70 .* rand(rng, n), 33_000 .+ 40_000 .* rand(rng, n), 20 .* rand(rng, n))
-    targets = (; Pu = 0.9 .+ 0.001 .* (X[:, 1] .- 75), Re = 0.9 .- 0.001 .* (X[:, 1] .- 75), beta = 1.0e-6 .* (X[:, 2] .- 53_000))
-    inputs = ["t_ads_s", "P_I_Pa", "tau_s"]
-    physics_of(y::AbstractVector{<:Real}) = 0.9 .* y .+ 0.01 .* sin.(X[:, 3])
-    fit(y::AbstractVector{<:Real}) = fit_gp(kind, inputs, X, kind == :M1 ? nothing : physics_of(y), y .+ 0.002 .* randn(rng, n), 1:10, gp_settings(; iterations = 200), StableRNG(100))
-    return (; Pu = fit(targets.Pu), Re = fit(targets.Re), beta = fit(targets.beta))
-end
+# gm_fits, shared with test list 6.
+@isdefined(gm_fits) || include("gp_single_decisions_helpers.jl")
 
 @testset "GS11: M2's kernel input is the physics prediction of the same output only [perdikaris2017 U4 (ii)]" begin
     fits = gm_fits(:M2, StableRNG(41))

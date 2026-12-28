@@ -1,0 +1,48 @@
+# Design file of the pilot of the single decisions (docs/plans/pse-gaussian-processes.md,
+# test list 6, Sec. 11.6; question 9: "Cost confirmed by a small pilot before the array is
+# asked for"; B8 of the PR 2 design). tools/gp_single_decisions_configs.jl turns it into one
+# config of experiments/gp_single_decisions.jl per slice and the array manifest:
+#
+#     julia --project tools/gp_single_decisions_configs.jl tools/gp_single_decisions_design_pilot.toml experiments/configs/gp/decisions/pilot
+#
+# The pilot runs on the cluster (saved states restart bitwise only on the machine type that
+# wrote them, plan :89); the checkout's results/ must hold, or link to, the launch runs and
+# the M1 fit runs (B12). Paths are relative to the repository root. Memory in bytes,
+# walltime in s.
+seed = 20261227
+set = "pilot"
+purpose = "pilot"
+state_source = "full_state"
+# The committed states file (tools/gp_decision_states.jl at the smoke t_solve of 5.0 s).
+states = "experiments/configs/gp/decision_states.csv"
+# Five states of each stratum: the first rows of stratum 1 (rows 1-500) and of stratum 2
+# (rows 501-1000), one member per range.
+ranges = [[1, 5], [501, 505]]
+slice_size = 5
+# t_solve, Pu_min, omega, the scales and NOMAD: the W21c member config (t_solve and omega
+# PROVISIONAL). The controller numerics: the W19 pilot config, W21c's design (B2).
+closed_loop = "experiments/configs/closed_loop/w21c/w21c_current_b4_w1.toml"
+physics = "experiments/configs/mpc_predictions/pilot/mpc_predictions_pilot_mpc_train_launch_test_r1-r1.toml"
+# Plan :227, pending confirmation with the MPC session.
+alphas = [0.05, 0.01, 0.1]
+# One worker: the cluster array's tasks run one Julia thread and one BLAS thread
+# (experiments/cluster/slurm_array.jl).
+workers = 1
+# Set from the pilot's cost (wall time and peak memory per state and model) for the array.
+provisional = ["job.memory_bytes", "job.walltime_s"]
+
+# The M1 fits of experiments/configs/gp/evaluate_M1_{Pu,Re,beta}.toml (fit_run), as in
+# timing_M1.toml. M2-M4 wait for W19's physics predictions.
+[fits.M1]
+Pu = "results/gp_fit_20261223T165036.229Z_331051d"
+Re = "results/gp_fit_20261223T165036.161Z_331051d"
+beta = "results/gp_fit_20261223T090305.539Z_24d4cb8"
+
+# PROVISIONAL: memory 8 GiB, walltime 24 h.
+[job]
+memory_bytes = 8589934592
+walltime_s = 86400
+
+[execution]
+julia_threads = 1
+blas_threads = 1
