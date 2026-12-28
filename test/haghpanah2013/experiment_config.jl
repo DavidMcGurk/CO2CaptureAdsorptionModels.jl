@@ -297,6 +297,10 @@ end
     # which reads no source run.
     mpc_predictions = Module(gensym(:mpc_predictions))
     Base.include(mpc_predictions, joinpath(root, "experiments", "mpc_predictions.jl"))
+    # The boundary effect (January design question 16) by its script's boundary_settings,
+    # which reads no source run.
+    boundary_effect = Module(gensym(:boundary_effect))
+    Base.include(boundary_effect, joinpath(root, "experiments", "boundary_effect.jl"))
     # The timing and profile of predict_cycle (W21 of the MPC plan) by its script's
     # timing_settings, which simulates nothing.
     predict_timing = Module(gensym(:predict_timing))
@@ -387,6 +391,7 @@ end
     gp_configs = String[]
     mpc_prediction_configs = String[]
     mpc_prediction_generated = Dict("batches" => String[], "manifests" => String[])
+    boundary_effect_checked = Dict("configs" => String[], "batches" => String[])
     predict_timing_configs = String[]
     decision_timing_report_configs = String[]
     iso_purity_configs = String[]
@@ -455,6 +460,23 @@ end
                 # Phase B's full_state configs need closed_loop_settings to accept full_state (PR B item B2).
                 @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config) isa NamedTuple
                 push!(closed_loop_generated["configs"], name)
+            end
+            continue
+        end
+        # The boundary effect's configs by boundary_settings; its sources.toml, the source runs'
+        # [[members]] copied from W19's official batch files, in their form (a label and a run
+        # ID, no path).
+        if startswith(basename(file), "boundary_effect") || occursin(joinpath("configs", "boundary_effect", ""), file)
+            name = relpath(file, root)
+            if basename(file) == "sources.toml"
+                members = config["members"]
+                @test !isempty(members)
+                @test all(member -> Set(keys(member)) == Set(["label", "run_directory"]), members)
+                @test all(member -> CO2CaptureAdsorptionModels.is_plain_file_name(member["run_directory"]), members)
+                push!(boundary_effect_checked["batches"], name)
+            else
+                @test call_sandbox(boundary_effect, :boundary_settings, config) isa NamedTuple
+                push!(boundary_effect_checked["configs"], name)
             end
             continue
         end
@@ -783,6 +805,9 @@ end
     @test mpc_prediction_generated["manifests"] == [
         joinpath(prediction_official, "cluster", "mpc_predictions_official.toml"), joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml"),
     ]
+    # The boundary effect's six-run config, its smoke config and its sources.toml.
+    @test boundary_effect_checked["configs"] == joinpath.("experiments", "configs", ["boundary_effect.toml", "boundary_effect_smoke.toml"])
+    @test boundary_effect_checked["batches"] == [joinpath("experiments", "configs", "boundary_effect", "sources.toml")]
     # The smoke config only: the kept run's config waits for the user's criterion (W21).
     @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
     # W39: the main and confirmation templates and the smoke config (CL53).

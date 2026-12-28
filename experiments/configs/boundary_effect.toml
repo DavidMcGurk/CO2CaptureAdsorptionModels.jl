@@ -1,0 +1,30 @@
+# The boundary effect of January design question 16: for saved launch states of six
+# training-data runs, the controller model's one-cycle prediction with no segment boundary
+# (as W19, experiments/mpc_predictions.jl) against the prediction with the soft boundary at
+# tau + t_solve that the physics-only controller places (predicted_outcome of
+# src/plant/controller.jl), from the same state, head ledger, held feed and committed
+# decision.
+#
+#     julia --project experiments/boundary_effect.jl experiments/configs/boundary_effect.toml
+#
+# No [inputs] runs_root: the source runs are read from the results root in use
+# (RESULTS_ROOT, else results/). [controller.numerics]: those of the W19 pilot config
+# experiments/configs/mpc_predictions/pilot/mpc_predictions_pilot_mpc_train_launch_training_r1-r1.toml.
+seed = 20261228             # required of every config; nothing is drawn at random
+t_solve_s = [5.0, 10.0]     # s; the boundary is placed at tau + t_solve for each value
+stride = 20                 # every 20th admissible non-warm-up point of each source run, from the first
+
+[inputs]
+batch = "experiments/configs/boundary_effect/sources.toml"
+
+[controller.numerics]
+ncells = 30
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s
+nonlinear_tolerance = 1.0e-6
+simulator = "fresh"
+
+[execution]
+julia_threads = 1
+blas_threads = 1

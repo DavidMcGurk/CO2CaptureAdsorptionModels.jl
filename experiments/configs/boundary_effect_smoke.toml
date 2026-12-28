@@ -1,0 +1,32 @@
+# Smoke configuration of experiments/boundary_effect.jl (January design question 16; tests
+# BE1-BE7, test/boundary_effect.jl): the predictions without and with the soft boundary at
+# tau + t_solve of a controller model of N_c = 5 cells from the saved states of TD2's
+# N = 10 nominal smoke run of experiments/mpc_training.jl. The tests replace [inputs] batch
+# and runs_root with paths under mktempdir(). [controller.numerics] are those of
+# experiments/configs/mpc_predictions_smoke.toml, so that the predictions without a
+# boundary are TD16's. Not a result.
+seed = 1                    # required of every config; nothing is drawn at random
+# s; smoke inputs. 2 s is the training smoke run's own t_solve. 3 s is long enough that the
+# last decision point of the adsorption step lies past the committed t_ads in some smoke
+# cycle and before it in another, so that pairs are both computed and skipped for the
+# boundary's position as well as for the step (the points of the pressurisation step);
+# BE4 checks that both occur.
+t_solve_s = [2.0, 3.0]
+stride = 1                  # every admissible non-warm-up point
+
+[inputs]
+batch = "fixture/batch.toml"   # its [[members]] name the source runs by run_directory
+runs_root = "fixture/runs"    # optional; omitted, the results root in use
+
+[controller.numerics]
+ncells = 5
+max_dt = 1.0                # s
+first_dt = 0.05             # s
+min_dt = 0.015625           # s
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# Julia and BLAS threads (A2b W7): the fast tier runs with one Julia thread.
+[execution]
+julia_threads = 1
+blas_threads = 1
