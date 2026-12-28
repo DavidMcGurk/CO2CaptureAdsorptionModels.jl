@@ -288,3 +288,26 @@ end
         @test all(s -> s["run_id"] == "ukf_noise_smoke_mild", mild_samples)
     end
 end
+
+@testset "UF47: the noise script refuses an instrument file whose checked_by_user is empty or blank, naming checked_by_user and the file, before any run directory is made [filter plan UF47; user, 28 Dec 2026]" begin
+    smoke_fig3 = joinpath(UN_ROOT, TOML.parsefile(UN_SMOKE)["fig3"])
+    for value in ("", "   ")
+        unsigned = TOML.parsefile(smoke_fig3)
+        unsigned["checked_by_user"] = value
+        path = joinpath(mktempdir(), "unsigned_fig3.toml")
+        open(io -> TOML.print(io, unsigned), path, "w")
+        config = un_smoke_config(parsed -> (parsed["fig3"] = path))
+        root = un_smoke_root()
+        before = sort!(readdir(root))
+        message = try
+            un_main(UN_SCRIPT, config, root)
+            ""
+        catch caught
+            caught isa ArgumentError || rethrow()
+            sprint(showerror, caught)
+        end
+        @test occursin("checked_by_user", message)
+        @test occursin("unsigned_fig3.toml", message)
+        @test sort!(readdir(root)) == before
+    end
+end
