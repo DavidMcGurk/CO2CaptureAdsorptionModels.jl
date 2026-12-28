@@ -363,6 +363,13 @@ end
     # The iso-purity cell configs (official-runs plan Sec. 2.4; a [cell] table) by their
     # script's cell_settings.
     iso_purity = shared_sandbox(joinpath(root, "experiments", "iso_purity_cell.jl"))
+    # The UKF gate's noise and D033 check configs (filter plan UF41, UF45) by their scripts'
+    # settings, which read the source run from the results root last: in an empty root each
+    # config passes every other check and is refused naming its source run. The smoke
+    # fixtures under configs/ukf_noise/ by the noise script's readers, the smoke closed-loop
+    # config by closed_loop_settings.
+    ukf_noise = shared_sandbox(joinpath(root, "experiments", "ukf_noise.jl"))
+    d033_check = shared_sandbox(joinpath(root, "experiments", "d033_check.jl"))
     # The item 6 run configs (official-runs plan Sec. 3.6; an [omega] table) by their
     # script's omega_settings.
     omega = shared_sandbox(joinpath(root, "experiments", "omega_pulse.jl"))
@@ -399,6 +406,7 @@ end
     predict_timing_configs = String[]
     decision_timing_report_configs = String[]
     iso_purity_configs = String[]
+    ukf_gate_configs = String[]
     omega_configs = String[]
     omega_data = String[]
     mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
@@ -674,6 +682,29 @@ end
             @test !isempty(in_script(report, :x1_run_settings, config))
             continue
         end
+        if occursin(joinpath("configs", "ukf_noise", ""), file)
+            if basename(file) == "smoke_fig3.toml"
+                @test call_sandbox(ukf_noise, :read_fig3, file) isa NamedTuple
+            elseif basename(file) == "smoke_closed_loop.toml"
+                @test closed_loop_loaded && call_sandbox(closed_loop, :closed_loop_settings, config).estimator === :ukf
+            else
+                @test !isempty(config["plants"]) && all(plant -> plant["name"] isa AbstractString, config["plants"])
+            end
+            push!(ukf_gate_configs, relpath(file, root))
+            continue
+        end
+        if startswith(basename(file), "ukf_noise") || startswith(basename(file), "d033_check")
+            script, reader = startswith(basename(file), "ukf_noise") ? (ukf_noise, :noise_settings) : (d033_check, :d033_settings)
+            refused = try
+                call_sandbox(script, reader, config, mktempdir(), root)
+                nothing
+            catch caught
+                caught isa ArgumentError ? sprint(showerror, caught) : rethrow()
+            end
+            @test refused !== nothing && occursin("source_run", refused) && occursin(config["source_run"], refused)
+            push!(ukf_gate_configs, relpath(file, root))
+            continue
+        end
         @test CO2CaptureAdsorptionModels.config_seed(config) isa Int
         @test call(:execution_settings, config) isa NamedTuple
         if haskey(config, "omega")
@@ -850,6 +881,15 @@ end
         "experiments", "configs", ["plant_convergence_report.toml", "table6_report.toml", "x1_report.toml", "x1_report_smoke.toml"],
     )
     @test ward2022_configs == joinpath.("experiments", "configs", ["ward2022_comparison.toml", "ward2022_comparison_smoke.toml"])
+    @test ukf_gate_configs == sort!(
+        joinpath.(
+            "experiments", "configs",
+            [
+                "d033_check.toml", "d033_check_smoke.toml", "ukf_noise.toml", "ukf_noise_smoke.toml",
+                joinpath.("ukf_noise", ["smoke_closed_loop.toml", "smoke_design.toml", "smoke_fig3.toml", "smoke_run_list.toml"])...,
+            ],
+        ),
+    )
     # EB23: every generated X1 config and the K7 probes were among those checked. No X1 batch
     # is committed: the throughput report writes them into its run directory (M4).
     x1 = joinpath(configs_directory, "x1")

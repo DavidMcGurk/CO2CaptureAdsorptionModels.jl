@@ -1,0 +1,30 @@
+# The D033 tolerance check (docs/deviations.md, D033; decision 5 of the user, 27 Dec 2026, and
+# open point 11 answered on 28 Dec 2026), run by experiments/d033_check.jl: the gate's first
+# update interval from x_hat0 with the gate's P0, its sigma points propagated on the
+# controller model at the gate's nonlinear tolerance and at two tighter ones. The check
+# passes if, for every variable, the mean predicted at the first tolerance lies within
+# relative_limit of the predicted standard deviation of the tightest converged tolerance,
+# and its predicted variance within relative_limit of that tolerance's variance. Diagonal
+# variances only; process noise left out of the compared covariance (it is the same at
+# every tolerance). A tolerance that stalls is reported, not used; the verdict is then
+# judged against the tightest that converged, and labelled so.
+#
+# closed_loop_config: the W21c UKF member at one worker, the gate's run setup (r11's
+# plant, controller, feed and seed; its [estimator.ukf] weights (sqrt(3/L), 2, 0) and
+# update interval update_every 5 × sampling 1 s; filter plan question 19, D033).
+# source_run: r11 (the gate draw), whose controller_start.bin is x_hat0 and whose start
+# profiles give P0 as experiments/ukf_noise.jl computes it.
+seed = 20261228
+closed_loop_config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w1.toml"
+source_run = "closed_loop_20261222T092633.045Z_376298a"
+# The first is the gate's [controller.numerics] nonlinear_tolerance; strictly decreasing.
+tolerances = [1.0e-6, 1.0e-7, 1.0e-8]
+relative_limit = 0.01
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Decision 1 (27 Dec): the T_w block of P0, K^2.
+[p0]
+T_w_variance = 1.0

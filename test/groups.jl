@@ -228,6 +228,9 @@ const FAST_GROUPS = [
         "closed_loop.jl",
         "decision_timing.jl",
         "closed_loop_report.jl",
+        # CL55 of the UKF gate (PR 1): the gate criterion of the report on fabricated UKF and
+        # NoCorrection runs (CL21's fabrication, closed_loop_report_helpers.jl).
+        "closed_loop_report_gate.jl",
         # W37 of W21c: the modelled delay in the driver and the script (CL50); (a) reuses
         # closed_loop.jl's smoke run when it exists.
         "closed_loop_delay.jl",
@@ -246,6 +249,17 @@ const FAST_GROUPS = [
         "plant/ukf.jl",
         "plant/ukf_estimator.jl",
         "closed_loop_ukf.jl",
+    ],
+    # The UKF gate, PR 1 (filter plan UF33-UF46, approved 2026-12-28): the noise script
+    # experiments/ukf_noise.jl on fabricated inputs and N = 5 models (UF33, UF35, UF36,
+    # UF38-UF40, UF42), then on its smoke runs (a closed-loop run from the plant's Newton
+    # start and three mpc_training smoke runs, made once per process in ukf_noise_helpers.jl;
+    # UF34, UF46, UF37, UF41), and the D033 check experiments/d033_check.jl (UF43-UF45).
+    # Its own process, beside group "ukf", for the Stop hook's time limit.
+    "ukf_noise" => [
+        "ukf_noise.jl",
+        "ukf_noise_smoke.jl",
+        "d033_check.jl",
     ],
 ]
 

@@ -1,0 +1,31 @@
+# Smoke fixture of experiments/ukf_noise.jl (tests UF41 of docs/plans/mpc-ukf-filter.md):
+# the plants of the smoke training runs with their mismatch factors, in the form of a
+# training run list ([[plants]] name and departures). Smoke inputs chosen by hand, not
+# the mild or severe draws of the launch. Not a result.
+set = "ukf_noise_smoke"
+
+# The nominal plant: the draw of the source run (no departures), which the smoke config
+# excludes.
+[[plants]]
+name = "nominal"
+
+    [plants.departures]
+
+[[plants]]
+name = "mild_a"
+
+    [plants.departures]
+    "isotherm.b_0.CO2" = 1.02
+
+[[plants]]
+name = "severe_a"
+
+    [plants.departures]
+    "isotherm.b_0.CO2" = 1.1
+    "isotherm.q_sd.CO2" = 0.9
+
+[[plants]]
+name = "severe_b"
+
+    [plants.departures]
+    "isotherm.b_0.CO2" = 0.9

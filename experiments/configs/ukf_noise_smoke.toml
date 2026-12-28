@@ -1,0 +1,36 @@
+# Smoke configuration of experiments/ukf_noise.jl (test UF41 of docs/plans/mpc-ukf-filter.md):
+# the noise measurement on smoke runs that the test makes in a temporary results root under
+# the directory names below: a closed-loop run of ukf_noise/smoke_closed_loop.toml from the
+# plant's Newton start (N = 10 plant, N = 5 controller) as the source of the start
+# profiles, the controller of ukf_noise/smoke_closed_loop.toml (update interval 2 × 2 s),
+# and three mpc_training smoke runs (N = 10, three cycles, the first a warm-up) of the
+# plants of ukf_noise/smoke_run_list.toml, at the levels of ukf_noise/smoke_design.toml.
+# The instrument file is the smoke fixture ukf_noise/smoke_fig3.toml. Every value is a smoke
+# input, not a design value of the gate. Not a result.
+seed = 1
+source_run = "ukf_noise_smoke_source"
+closed_loop_config = "experiments/configs/ukf_noise/smoke_closed_loop.toml"
+fig3 = "experiments/configs/ukf_noise/smoke_fig3.toml"
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# Inside the cell centres of the N = 5 controller grid, [0.1, 0.9] L.
+[measurements]
+T_fractions = [0.25, 0.5, 0.75]
+P_fractions = [0.0, 1.0]
+wall = false
+
+[p0]
+T_w_variance = 1.0   # K^2
+
+[q]
+samples_per_draw = 4
+
+[training]
+run_list = "experiments/configs/ukf_noise/smoke_run_list.toml"
+design = "experiments/configs/ukf_noise/smoke_design.toml"
+level = "severe"
+exclude_draws_of = ["ukf_noise_smoke_source"]
+runs = ["ukf_noise_smoke_mild", "ukf_noise_smoke_severe_a", "ukf_noise_smoke_severe_b"]

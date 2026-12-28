@@ -1,0 +1,115 @@
+# Instrument accuracies of the pilot plant of Krishnamurthy et al. (2014), transcribed from
+# the instrument table inside Figure 3 ("Schematic of the pilot plant ... The instrument
+# specifications are also listed here."), p. 1832. Read by experiments/ukf_noise.jl for the
+# measurement noise R_n of the UKF gate (filter plan question 5; decision 3 of 2026-12-27;
+# open point 9 of 2026-12-28: one standard deviation = the stated accuracy). A normal
+# citation, not a spec. On 2026-12-27 the user named Fig. 3 as the source of the accuracies
+# (decision 3); this transcription is not yet checked by the user: it is unchecked until
+# the user fills `checked_by_user` below.
+#
+# Each [[instruments]] entry keeps the table's text as printed (`range_printed`,
+# `error_printed`) beside the numbers read from it. `accuracy_unit` "percent_full_scale" is
+# the table's "% FS": a percentage of the span `span` (in `span_unit`), the table's RANGE
+# column. "degC" is an accuracy in °C, a temperature difference, so equal in K.
+#
+# [signals] maps each signal type of the filter (measurement.jl) to the instrument whose
+# accuracy it takes; "UNCLEAR" marks a mapping the paper leaves open, with its candidates.
+# The script refuses a signal mapped to "UNCLEAR" (it does not choose one).
+#
+# Items marked UNCLEAR, for the user (the first resolved):
+#   - y_out_L (resolved 28 Dec 2026: A2, see [signals]): the outlet at z = L is read in
+#     adsorption and blowdown (measurement.jl).
+#     The text (p. 1833, "Description of the Pilot Plant Setup") says the exit CO2 was
+#     analysed "using different infrared CO2 analyzers for the high pressure adsorption,
+#     blowdown, and evacuation steps, respectively", so A1 (0-5 %) in adsorption and A2
+#     (0-50 %) in blowdown: two accuracies, 1 % FS of 5 % and of 50 %, for one signal.
+#     Candidates: A1, A2, or the larger of the two (A2).
+#   - analyzer spans: printed as "0-5%", "0-50%", "0-100%" without saying vol % or
+#     mol %; read here as CO2 mole fraction in percent (ideal gas: vol % = mol %).
+#   - PT1-PT4: "0-10 bar" without saying absolute or gauge; the span width (10 bar) is
+#     the same either way, so the accuracy does not depend on it.
+#   - T1-T4: the Fig. 3 caption calls them thermocouples (p. 1832); the table lists "LAB FACILITY
+#     PT-100" (a resistance thermometer) with ±1 °C. The accuracy is taken as printed.
+#   - "MANUFACTURER REPORTED ERROR" is not said to be a standard deviation, a bound or a
+#     confidence interval; open point 9 (a) takes it as one standard deviation.
+
+source = "Krishnamurthy, S., Rao, V.R., Guntuka, S., Sharratt, P., Haghpanah, R., Rajendran, A., Amanullah, M., Karimi, I.A. and Farooq, S. (2014) 'CO2 capture from dry flue gas by vacuum swing adsorption: a pilot plant study', AIChE Journal, 60(5), pp. 1830-1842. doi:10.1002/aic.14435"
+bibkey = "krishnamurthy2014"
+file = "docs/papers/Krishnamurthy et al. - 2014 - CO2 capture from dry flue gas by vacuum swing adsorption (Paper).pdf"
+accuracy_to_sd = "one standard deviation equals the stated accuracy (open point 9 (a), approved 2026-12-28)"
+# Filled by the user after checking this transcription against the figure; left empty here.
+checked_by_user = ""
+
+[[instruments]]
+id = "PT1-PT4"
+brand = "GE UNIK 5000"
+quantity = "pressure at the inlet and outlet of each column"
+range_printed = "0-10 bar"
+error_printed = "±0.04% FS"
+accuracy = 0.04
+accuracy_unit = "percent_full_scale"
+span = [0.0, 10.0]
+span_unit = "bar"
+figure = "Fig. 3, instrument table, row PT1-PT4, p. 1832"
+
+[[instruments]]
+id = "T1-T4"
+brand = "LAB FACILITY PT-100"
+quantity = "bed temperature at 0.043, 0.28, 0.51 and 0.75 m (p. 1833, Description of the Pilot Plant Setup)"
+range_printed = "-100 to 450°C"
+error_printed = "±1°C"
+accuracy = 1.0
+accuracy_unit = "degC"
+span = [-100.0, 450.0]
+span_unit = "degC"
+figure = "Fig. 3, instrument table, row T1-T4, p. 1832"
+
+[[instruments]]
+id = "A1"
+brand = "QUANTEK INSTRUMENTS 906"
+quantity = "exit CO2, high-pressure adsorption step (p. 1833, 'respectively')"
+range_printed = "0-5%"
+error_printed = "±1% FS"
+accuracy = 1.0
+accuracy_unit = "percent_full_scale"
+span = [0.0, 5.0]
+span_unit = "percent"
+figure = "Fig. 3, instrument table, row A1, p. 1832"
+
+[[instruments]]
+id = "A2"
+brand = "QUANTEK INSTRUMENTS 906"
+quantity = "exit CO2, blowdown step (p. 1833, 'respectively')"
+range_printed = "0-50%"
+error_printed = "±1% FS"
+accuracy = 1.0
+accuracy_unit = "percent_full_scale"
+span = [0.0, 50.0]
+span_unit = "percent"
+figure = "Fig. 3, instrument table, row A2, p. 1832"
+
+[[instruments]]
+id = "A3"
+brand = "QUANTEK INSTRUMENTS 906"
+quantity = "exit CO2, evacuation step (p. 1833, 'respectively')"
+range_printed = "0-100%"
+error_printed = "±1% FS"
+accuracy = 1.0
+accuracy_unit = "percent_full_scale"
+span = [0.0, 100.0]
+span_unit = "percent"
+figure = "Fig. 3, instrument table, row A3, p. 1832"
+
+# The table's other rows (flow controllers FC1, FC2; flow meters FM1, FM2; power meters
+# PM1, PM2) measure no filter signal (the flows are left out of the filter, question 7 (a))
+# and are not transcribed.
+
+[signals]
+P = "PT1-PT4"
+T = "T1-T4"
+y_out_0 = "A3"
+# y_out_L: A2, the larger of the two (decision 1 of the user, 28 Dec 2026): in blowdown the
+# outlet is beyond A1's 0-5 % span, so A2's accuracy is the only one valid in both steps;
+# the filter has one R_n for every step. The schematic places A1 on the adsorption product
+# line and A2 after the blowdown pump VP1, both at the top of the columns (Fig. 3, p. 1832).
+y_out_L = "A2"
