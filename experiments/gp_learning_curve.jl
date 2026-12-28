@@ -184,7 +184,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     base_samples = gp_run_samples(filter(i -> i.plant == LC_BASE_PLANT, runs.infos), union(runs.fitting, runs.validation))
     isempty(base_samples) && throw(ArgumentError("the base plant $LC_BASE_PLANT has no training run"))
     plants = [learning_plant(runs, p) for p in settings.plants]
-    table = settings.kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository), settings.inputs["state_source"])
+    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository)
     output, inputs, levels = settings.model["output"], settings.model["inputs"], settings.coverage_levels
     run = start_run("gp_learning_curve", config_path; root, repository)
     rng = run_rng(config)

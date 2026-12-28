@@ -30,7 +30,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     score_stems = settings.model["score_runs"] == "validation" ? runs.validation : runs.test
     fitting = gp_run_samples(runs.infos, fit_stems)
     scored = gp_run_samples(runs.infos, score_stems)
-    table = settings.kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository), settings.inputs["state_source"])
+    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository)
     run = start_run("gp_fit", config_path; root, repository)
     rng = run_rng(config)
     started = time()
