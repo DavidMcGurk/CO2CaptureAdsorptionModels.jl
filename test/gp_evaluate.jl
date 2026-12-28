@@ -2,8 +2,9 @@
 # on the test runs (plan Sec. 6): a fit restored from its run directory (GV1), the
 # evaluation samples and domain (GV2), the bins in y_feed (GV3), the errors per bin (GV4),
 # the plant groups (GV5), the physics reference (GV6), the regions (GV7), the per-run
-# calibration and its spread (GV8) and the smoke run (GV9). Nothing in the repository
-# changes; runs write under mktempdir().
+# calibration and its spread (GV8) and the smoke run (GV9); test list 8 (Sec. 11.8): a fit
+# and an evaluation with a W19 physics batch (PB5). Nothing in the repository changes; runs
+# write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using Test
@@ -285,4 +286,75 @@ end
         @test haskey(summary["regions"]["all"]["all"], "nlpd")
         @test summary["regions"]["all"]["all"]["runs"] == 1
     end
+end
+
+@testset "PB5: restore_fit_run and gp_evaluate read a W19 physics batch as its members' predictions.csv concatenated; restore_fit_run's results root redirects physics_runs_root [PSE GP plan test list 8, PB5]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        results = mkpath(joinpath(parent, "results"))
+        physics = pb_physics(results, launch)
+        fit = function (name::AbstractString, inputs::AbstractDict)
+            change = (c::AbstractDict) -> (c["model"]["kind"] = "M2"; merge!(c["inputs"], inputs); c)
+            return gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, name)); fixture = _ -> launch, change)
+        end
+        batch_inputs = Dict("physics" => physics.batch, "physics_runs_root" => physics.runs_root)
+        batch_fit, csv_fit = fit("batch", batch_inputs), fit("csv", Dict("physics" => physics.csv))
+        sandbox = gv_sandbox()
+        a, b = gv_call(sandbox, :restore_fit_run, batch_fit, "/"), gv_call(sandbox, :restore_fit_run, csv_fit, "/")
+        # 4 runs x 10 non-warm-up cycles x 5 admissible points (gp_standard_points).
+        @test length(a.table) == length(read_physics(physics.csv, "full_state")) == 200
+        @test a.table == b.table
+        test = gv_call(sandbox, :test_samples, a.runs)
+        X = gp_input_matrix(test, a.fit.inputs)
+        pa, pb = predict_gp(a.fit, X, physics_vector(test, a.table, "Pu")), predict_gp(b.fit, X, physics_vector(test, b.table, "Pu"))
+        @test pa.mean == pb.mean && pa.sd == pb.sd
+        evaluate = function (name::AbstractString, fit_dir::AbstractString, inputs::AbstractDict)
+            config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "gp", "evaluate_smoke.toml"))
+            config["inputs"]["fit_run"] = fit_dir
+            merge!(config["inputs"], inputs)
+            path = joinpath(parent, "evaluate_$name.toml")
+            open(io -> TOML.print(io, config), path, "w")
+            main = Base.invokelatest(getglobal, sandbox, :main)
+            return Base.invokelatest(main, path; root = mkpath(joinpath(parent, "results_evaluate_$name")))
+        end
+        with_batch = evaluate("batch", batch_fit, batch_inputs)
+        with_csv = evaluate("csv", csv_fit, Dict("physics" => physics.csv))
+        @test "physics_rmse" in split(readline(joinpath(with_batch, "bins.csv")), ',')
+        for file in ("bins.csv", "calibration.csv")
+            @test read(joinpath(with_batch, file)) == read(joinpath(with_csv, file))
+        end
+        # summary.toml names the fit run, which differs; every other entry must match.
+        summaries = [TOML.parsefile(joinpath(d, "summary.toml")) for d in (with_batch, with_csv)]
+        @test [pop!(s, "fit_run") for s in summaries] == [basename(batch_fit), basename(csv_fit)]
+        @test summaries[1] == summaries[2]
+        # A copy of the batch fit whose config names the batch and its runs root by results/
+        # paths: readable only through a results root.
+        copy = joinpath(parent, "relative_fit")
+        cp(batch_fit, copy)
+        path = joinpath(copy, "config.toml")
+        c = TOML.parsefile(path)
+        c["inputs"]["physics"] = "results/w19_check/batch.toml"
+        c["inputs"]["physics_runs_root"] = "results/w19_runs"
+        open(io -> TOML.print(io, c), path, "w")
+        checkout = joinpath(parent, "checkout")
+        restore = Base.invokelatest(getglobal, sandbox, :restore_fit_run)
+        @test Base.invokelatest(restore, copy, checkout; results_root = results).table == a.table
+        @test_throws ArgumentError Base.invokelatest(restore, copy, checkout)
+    end
+end
+
+@testset "PB5: an evaluation without a physics table refuses [inputs] physics_runs_root, as gp_physics_table refuses it next to a predictions.csv [PSE GP plan test list 8, PB5; review 2026-12-28]" begin
+    sandbox = gv_sandbox()
+    config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "gp", "evaluate_smoke.toml"))
+    # Precondition: the smoke config has no reference table and its settings are accepted.
+    @test config["inputs"]["physics"] == ""
+    @test gv_call(sandbox, :evaluate_settings, config).inputs["physics"] == ""
+    config["inputs"]["physics_runs_root"] = "results/w19_runs"
+    message = try
+        gv_call(sandbox, :evaluate_settings, config)
+        ""
+    catch error
+        error isa ArgumentError ? error.msg : rethrow()
+    end
+    @test occursin("physics_runs_root", message) && occursin("physics", replace(message, "physics_runs_root" => ""))
 end

@@ -2,7 +2,8 @@
 # the single decisions from known states, experiments/gp_single_decisions.jl with its
 # configs, its report experiments/gp_single_decisions_report.jl and the member-config tool
 # tools/gp_single_decisions_configs.jl; rows SD1, SD3, SD5 (the physics call), SD6-SD14.
-# SD2, SD4 and SD5's evaluator rows are in test/gp_data.jl, test/gp_models.jl. The fixture
+# SD2, SD4 and SD5's evaluator rows are in test/gp_data.jl, test/gp_models.jl. Test list 8
+# (Sec. 11.8): check_fit_physics with a W19 physics batch (PB5, without the fixture). The fixture
 # is that of test/gp_single_decisions_helpers.jl, all under mktempdir(); runs write under
 # temporary results roots; nothing is written in the repository and nothing reads results/.
 # Expected values come from the source runs' own files, the package's verified functions
@@ -396,6 +397,63 @@ end
     ]
     for (purpose, what, table, runs, state_source, needles) in cases
         refused = check(purpose, table; runs, state_source)
+        @testset "$purpose: $what" begin
+            @test refused.error isa ArgumentError
+            @test all(n -> occursin(n, refused.message), needles)
+        end
+    end
+end
+
+@testset "PB5: check_fit_physics with a W19 physics batch checks every member as it checks a single table, and refuses a member dirty or not on origin/main for pilot and kept only [PSE GP plan test list 8, PB5; test list 6 SD1 (e)]" begin
+    script = sd_script()
+    predictions = sandbox_global(script, :PREDICTIONS)
+    numerics = Base.invokelatest(sandbox_global(predictions, :prediction_settings), TOML.parsefile(SD_W19_SMOKE)).numerics
+    parent = mktempdir()
+    ids = ["mpc_training_r8_1ec2d8c", "mpc_training_r9_1ec2d8c"]
+    rows = [[(; run_id = id, cycle = 3, point = p, Pu = 0.9 + 0.01 * p, Re = 0.8, beta = 0.001) for p in 1:2] for id in ids]
+    # A two-member batch whose configs are copies of the smoke physics config (the settings'
+    # numerics); `member` changes the batch's member tables, `second` the second run's
+    # config and `both` both runs' configs.
+    batch_of = function (name::AbstractString; member::Function = (k, m) -> m, second::Function = identity, both::Function = identity, end_time::Bool = true)
+        root = mkpath(joinpath(parent, name, "runs"))
+        names = ["mpc_predictions_A_3504ad6", "mpc_predictions_B_3504ad6"]
+        pb_w19_run(root, names[1], rows[1]; config = SD_W19_SMOKE, change = both)
+        pb_w19_run(root, names[2], rows[2]; config = SD_W19_SMOKE, change = c -> second(both(c)), end_time)
+        return Dict{String, Any}("physics" => pb_w19_batch(joinpath(parent, name, "batch.toml"), names; change = member), "physics_runs_root" => root)
+    end
+    restored = (inputs::AbstractDict) -> Dict(
+        "M1" => Dict("Pu" => (; settings = (; inputs = Dict("physics" => "")))),
+        "M2" => Dict("Pu" => (; settings = (; inputs))),
+    )
+    launch = (; infos = [(; run_id = id) for id in ids])
+    other_launch = (; infos = [(; run_id = ids[1])])
+    check = function (purpose::AbstractString, inputs::AbstractDict; runs::NamedTuple = launch, state_source::AbstractString = "full_state")
+        settings = (; purpose, state_source, physics = (; numerics))
+        return sd_refusal(_ -> call_sandbox(script, :check_fit_physics, settings, restored(inputs), runs, SD_ROOT))
+    end
+    clean = batch_of("clean")
+    dirty = batch_of("dirty"; member = (k, m) -> (k == 2 && (m["dirty"] = true); m))
+    off_main = batch_of("off_main"; member = (k, m) -> (k == 2 && (m["on_origin_main"] = false); m))
+    @test check("pilot", clean).error === nothing
+    @test check("kept", clean).error === nothing
+    @test check("pilot", clean; runs = other_launch).error === nothing
+    @test check("smoke", dirty).error === nothing
+    @test check("smoke", off_main).error === nothing
+    other_numerics = batch_of("numerics"; both = c -> (c["controller"]["numerics"]["ncells"] += 1; c))
+    cases = [
+        ("pilot", "a dirty member", dirty, launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "dirty"]),
+        ("kept", "a dirty member", dirty, launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "dirty"]),
+        ("pilot", "a member not on origin/main", off_main, launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "on_origin_main"]),
+        ("kept", "a member not on origin/main", off_main, launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "on_origin_main"]),
+        ("kept", "a member without end_time", batch_of("unfinished"; end_time = false), launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "end_time"]),
+        ("pilot", "members with other [controller.numerics] than the config's", other_numerics, launch, "full_state", ["[fits.M2] Pu", "w19_member_1", "[controller.numerics]"]),
+        ("kept", "members with other [controller.numerics] than the config's", other_numerics, launch, "full_state", ["[fits.M2] Pu", "w19_member_1", "[controller.numerics]"]),
+        ("kept", "another state_source", clean, launch, "no_correction", ["[fits.M2] Pu", "state_source", "no_correction"]),
+        ("kept", "a member's source runs not of the launch", clean, other_launch, "full_state", ["[fits.M2] Pu", "w19_member_2", "source runs", "launch"]),
+        ("kept", "a batch without physics_runs_root", Dict{String, Any}("physics" => clean["physics"]), launch, "full_state", ["[fits.M2] Pu", "physics_runs_root"]),
+    ]
+    for (purpose, what, inputs, runs, state_source, needles) in cases
+        refused = check(purpose, inputs; runs, state_source)
         @testset "$purpose: $what" begin
             @test refused.error isa ArgumentError
             @test all(n -> occursin(n, refused.message), needles)

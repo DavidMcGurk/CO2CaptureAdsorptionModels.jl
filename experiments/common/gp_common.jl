@@ -2,8 +2,9 @@
 # experiments/gp_selection.jl, experiments/gp_evaluate.jl, experiments/gp_learning_curve.jl,
 # experiments/gp_timing.jl; docs/plans/pse-gaussian-processes.md, Secs. 3-9): the config
 # tables, the runs of the launch with their split, the thinned fitting samples and inducing
-# inputs, the validation scores, the evaluation domain and fits restored from their run
-# directories. Paths in a config are relative to the repository root or absolute.
+# inputs, the validation scores, the evaluation domain, the physics table of a
+# predictions.csv or a W19 batch and fits restored from their run directories. Paths in a
+# config are relative to the repository root or absolute.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -12,19 +13,22 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "execution.jl"))
 
 const GP_TOP = ("seed", "execution", "inputs", "model", "fit", "initial")
 const GP_INPUTS_TABLE = ("batch", "run_list", "runs_root", "split", "physics", "state_source")
+# Optional [inputs] entries: the folder of a physics batch's member run directories.
+const GP_INPUTS_OPTIONAL = ("physics_runs_root",)
 const GP_MODEL = ("kind", "output", "inputs", "inducing", "samples_per_cycle", "optimise_inducing", "fit_runs", "score_runs")
 const GP_FIT = ("g_abstol", "iterations", "jitter", "rho_threshold", "flat_tolerance", "flat_share", "restarts", "start_spread", "coverage_levels")
 const GP_INITIAL = ("variance", "weight", "noise_variance", "rho", "beta_2")
 
 """
-    gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}) -> AbstractDict
+    gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}; optional::Tuple{Vararg{AbstractString}} = ()) -> AbstractDict
 
-The table `name` of a config, refusing a missing table, a missing entry or an unknown one.
+The table `name` of a config, refusing a missing table, a missing entry of `entries` or an
+entry in neither `entries` nor `optional`.
 """
-function gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}})
+function gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}; optional::Tuple{Vararg{AbstractString}} = ())
     haskey(config, name) || throw(ArgumentError("config: no [$name] table"))
     table = config[name]
-    unknown = setdiff(keys(table), entries)
+    unknown = setdiff(keys(table), entries, optional)
     isempty(unknown) || throw(ArgumentError("config [$name]: unknown entries $(sort!(collect(unknown)))"))
     absent = setdiff(entries, keys(table))
     isempty(absent) || throw(ArgumentError("config [$name]: missing entries $(sort!(collect(absent)))"))
@@ -39,13 +43,13 @@ The checked config of a fit: `inputs`, `model`, `fit` (with the initial values a
 unknown model kind or output, `optimise_inducing = true` (plan question 11: the joint
 optimisation is not implemented), `samples_per_cycle` below 1, `fit_runs` other than
 fitting or training and `score_runs` other than validation or test, and a physics table
-missing for M2-M4.
+missing for M2-M4. `[inputs] physics_runs_root` is optional (`gp_physics_table`).
 """
 function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractString}} = ())
     unknown = setdiff(keys(config), (GP_TOP..., extra...))
     isempty(unknown) || throw(ArgumentError("config: unknown entries $(sort!(collect(unknown)))"))
     CO2CaptureAdsorptionModels.config_seed(config)
-    inputs = gp_table(config, "inputs", GP_INPUTS_TABLE)
+    inputs = gp_table(config, "inputs", GP_INPUTS_TABLE; optional = GP_INPUTS_OPTIONAL)
     model = gp_table(config, "model", GP_MODEL)
     fit = gp_table(config, "fit", GP_FIT)
     initial = gp_table(config, "initial", GP_INITIAL)
@@ -118,6 +122,117 @@ The physics prediction of `output` for each sample, `nothing` for M1.
 function gp_physics(samples::AbstractVector{<:GPSample}, table::Union{Nothing, AbstractDict}, kind::Symbol, output::AbstractString)
     kind == :M1 && return nothing
     return physics_vector(samples, table, output)
+end
+
+"""
+    physics_is_batch(physics::AbstractString) -> Bool
+
+Whether an `[inputs] physics` entry names a W19 batch file (a `.toml` file, the
+`batch.toml` of an array check of experiments/mpc_predictions.jl runs) rather than one
+predictions.csv.
+"""
+physics_is_batch(physics::AbstractString) = endswith(lowercase(physics), ".toml")
+
+"""
+    physics_batch_members(path::AbstractString, runs_root::AbstractString; require_clean::Bool = false) -> Vector{NamedTuple}
+
+The members of the W19 array-check batch file at `path` (experiments/array_check.jl:
+`failed`, `problems`, `[[members]]` with `label`, `run_directory`, `dirty`,
+`on_origin_main`), each run directory found under `runs_root` by the basename of its
+`run_directory`. Returns per member, in batch order, `label`, `name` (the run directory's
+name), `directory`, `predictions` (its predictions.csv), `numerics` (the
+`[controller.numerics]` table of its config.toml) and `state_source` (of its
+config.toml). An `ArgumentError` naming the batch file and, where one is at fault, the
+member's label and run directory name, if the batch file is missing, `failed` is not
+false, `problems` is not empty, there are no members, a member's run directory is
+missing or has no predictions.csv, config.toml or provenance.toml, its provenance has no
+`end_time`, or two members' `[controller.numerics]` or `state_source` differ; with
+`require_clean`, also if a member's `dirty` is not false or its `on_origin_main` not true
+(pilot and kept purposes, PSE GP plan test list 8, PB2).
+"""
+function physics_batch_members(path::AbstractString, runs_root::AbstractString; require_clean::Bool = false)
+    isfile(path) || throw(ArgumentError("W19 batch $path: no such file"))
+    record = TOML.parsefile(path)
+    get(record, "failed", nothing) === false ||
+        throw(ArgumentError("W19 batch $path: failed = $(repr(get(record, "failed", nothing))), not false"))
+    problems = get(record, "problems", nothing)
+    (problems isa AbstractVector && isempty(problems)) || throw(ArgumentError("W19 batch $path: problems = $(repr(problems)), not empty"))
+    tables = get(record, "members", nothing)
+    (tables isa AbstractVector && !isempty(tables)) || throw(ArgumentError("W19 batch $path: no [[members]] tables"))
+    members = map(enumerate(tables)) do (k, m)
+        label = String(get(m, "label", "member $k"))
+        get(m, "run_directory", nothing) isa AbstractString || throw(ArgumentError("W19 batch $path: member $label has no run_directory"))
+        name = basename(m["run_directory"])
+        what = "W19 batch $path: member $label ($name)"
+        if require_clean
+            get(m, "dirty", nothing) === false || throw(ArgumentError("$what: dirty = $(repr(get(m, "dirty", nothing))), not false"))
+            get(m, "on_origin_main", nothing) === true ||
+                throw(ArgumentError("$what: on_origin_main = $(repr(get(m, "on_origin_main", nothing))), not true"))
+        end
+        directory = joinpath(runs_root, name)
+        isdir(directory) || throw(ArgumentError("$what: no run directory $directory"))
+        for file in ("predictions.csv", "config.toml", "provenance.toml")
+            isfile(joinpath(directory, file)) || throw(ArgumentError("$what: no $file in $directory"))
+        end
+        haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time") ||
+            throw(ArgumentError("$what: its run did not finish (no end_time in provenance.toml)"))
+        config = TOML.parsefile(joinpath(directory, "config.toml"))
+        numerics = get(get(config, "controller", Dict()), "numerics", nothing)
+        (; label, name, directory, predictions = joinpath(directory, "predictions.csv"), numerics, state_source = get(config, "state_source", nothing))
+    end
+    first_member = first(members)
+    for m in members[2:end], (field, entry) in ((:numerics, "[controller.numerics]"), (:state_source, "state_source"))
+        getfield(m, field) == getfield(first_member, field) || throw(
+            ArgumentError(
+                "W19 batch $path: the $entry of member $(m.label) ($(m.name)), $(repr(getfield(m, field))), differs from that of member " *
+                    "$(first_member.label) ($(first_member.name)), $(repr(getfield(first_member, field)))",
+            ),
+        )
+    end
+    return members
+end
+
+"""
+    read_physics_batch(path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false) -> Dict{Tuple{String, Int, Int}, NamedTuple}
+
+The controller-model predictions of the W19 batch file at `path`: the union of the
+`read_physics` tables (rows of `state_source`) of its members' predictions.csv, the
+members checked and found under `runs_root` by `physics_batch_members` (with
+`require_clean`). Refuses, naming the key and both members, a key in two members.
+"""
+function read_physics_batch(path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false)
+    table = Dict{Tuple{String, Int, Int}, @NamedTuple{Pu::Float64, Re::Float64, beta::Float64}}()
+    owner = Dict{Tuple{String, Int, Int}, String}()
+    for m in physics_batch_members(path, runs_root; require_clean)
+        what = "member $(m.label) ($(m.name))"
+        for (key, value) in read_physics(m.predictions, state_source)
+            haskey(table, key) && throw(ArgumentError("W19 batch $path: $key is listed by $(owner[key]) and by $what"))
+            table[key] = value
+            owner[key] = what
+        end
+    end
+    return table
+end
+
+"""
+    gp_physics_table(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Dict{Tuple{String, Int, Int}, NamedTuple}
+
+The physics table that `inputs["physics"]` names, rows of `inputs["state_source"]`: a
+predictions.csv (`read_physics`) or a W19 batch file (`physics_is_batch`,
+`read_physics_batch`) whose member run directories are under
+`inputs["physics_runs_root"]`, which a batch requires and a predictions.csv refuses.
+Paths are resolved by `gp_path` with `results_root`.
+"""
+function gp_physics_table(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    physics, runs_root = inputs["physics"], get(inputs, "physics_runs_root", nothing)
+    path = gp_path(physics, repository; results_root)
+    if !physics_is_batch(physics)
+        runs_root === nothing || throw(ArgumentError("config [inputs]: physics_runs_root is given, but physics $physics is not a W19 batch file"))
+        return read_physics(path, inputs["state_source"])
+    end
+    (runs_root isa AbstractString && !isempty(runs_root)) ||
+        throw(ArgumentError("config [inputs]: physics $physics is a W19 batch file, which needs physics_runs_root (the folder of its run directories)"))
+    return read_physics_batch(path, gp_path(runs_root, repository; results_root), inputs["state_source"])
 end
 
 """
@@ -224,7 +339,8 @@ The fit of the gp_fit run `directory`, restored with `restore_gp_fit` from its
 `fit.toml`, the samples of `samples.csv` (in their order) and the inducing rows of
 `inducing.csv`. Returns `fit`, the fit's `settings` and `runs` (from its own config) and
 its fitting samples `training`. The paths of the fit's config are resolved by `gp_path`
-with `results_root`.
+with `results_root`, its physics table (a predictions.csv or a W19 batch) by
+`gp_physics_table`.
 """
 function restore_fit_run(directory::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     config = TOML.parsefile(joinpath(directory, "config.toml"))
@@ -250,7 +366,7 @@ function restore_fit_run(directory::AbstractString, repository::AbstractString; 
     kind = Symbol(record["kind"])
     inputs = String.(record["inputs"])
     output = record["output"]
-    table = kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository; results_root), settings.inputs["state_source"])
+    table = kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository; results_root)
     s = GPStandardisation(Float64.(record["x_mean"]), Float64.(record["x_std"]), Float64(record["y_mean"]), Float64(record["y_std"]))
     criterion = nothing
     if haskey(record, "rho_criterion")

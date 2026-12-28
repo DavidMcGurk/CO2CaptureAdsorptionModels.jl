@@ -391,29 +391,50 @@ end
 For purposes pilot and kept (B2 of the PR 2 design): each M2-M4 fit's physics table is the
 predictions.csv of a finished mpc_predictions run whose `[controller.numerics]` and
 state_source are the config's; for kept, also its source runs are runs of the launch
-`runs` (test list 6, SD1: "a W19 table from the launch runs"). An `ArgumentError` naming
-the fit and the table otherwise. Smoke and timing configs are not checked.
+`runs` (test list 6, SD1: "a W19 table from the launch runs"). A fit whose physics is a
+W19 batch file (`physics_is_batch`) has each member run checked so, the members found
+under its `physics_runs_root` (required) by `physics_batch_members` with `require_clean` (each
+member `dirty = false` and `on_origin_main = true`; test list 8, PB2, PB5). An
+`ArgumentError` naming the fit and the table (and the member) otherwise. Smoke and timing
+configs are not checked.
 """
 function check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::NamedTuple, repository::AbstractString)
     settings.purpose in ("pilot", "kept") || return nothing
     launch_ids = Set(i.run_id for i in runs.infos)
     for (m, outputs) in restored, (o, r) in outputs
         m == "M1" && continue
-        table = gp_path(r.settings.inputs["physics"], repository)
-        directory = dirname(table)
-        what = "[fits.$m] $o: physics table $table"
-        basename(table) == "predictions.csv" && isfile(joinpath(directory, "provenance.toml")) ||
-            throw(ArgumentError("$what is not the predictions.csv of an mpc_predictions run"))
-        haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time") ||
-            throw(ArgumentError("$what: its run did not finish (no end_time)"))
-        predictions = PREDICTIONS.prediction_settings(TOML.parsefile(joinpath(directory, "config.toml")))
-        predictions.numerics == settings.physics.numerics ||
-            throw(ArgumentError("$what: made with [controller.numerics] $(predictions.numerics), not the config's $(settings.physics.numerics)"))
-        String(predictions.state_source) == settings.state_source ||
-            throw(ArgumentError("$what: made with state_source $(predictions.state_source), not $(settings.state_source)"))
-        settings.purpose == "kept" || continue
-        sources = [s["run_id"] for s in TOML.parsefile(joinpath(directory, "sources.toml"))["runs"]]
-        all(in(launch_ids), sources) || throw(ArgumentError("$what: its source runs are not all runs of the fits' launch"))
+        inputs = r.settings.inputs
+        fit = "[fits.$m] $o"
+        if physics_is_batch(inputs["physics"])
+            batch = gp_path(inputs["physics"], repository)
+            runs_root = get(inputs, "physics_runs_root", "")
+            (runs_root isa AbstractString && !isempty(runs_root)) ||
+                throw(ArgumentError("$fit: physics $batch is a W19 batch file, which needs physics_runs_root (the folder of its run directories)"))
+            members = try
+                physics_batch_members(batch, gp_path(runs_root, repository); require_clean = true)
+            catch error
+                error isa ArgumentError ? throw(ArgumentError("$fit: $(error.msg)")) : rethrow()
+            end
+            targets = [("$fit: physics batch $batch, member $(x.label) ($(x.name))", x.directory) for x in members]
+        else
+            table = gp_path(inputs["physics"], repository)
+            what = "$fit: physics table $table"
+            basename(table) == "predictions.csv" && isfile(joinpath(dirname(table), "provenance.toml")) ||
+                throw(ArgumentError("$what is not the predictions.csv of an mpc_predictions run"))
+            targets = [(what, dirname(table))]
+        end
+        for (what, directory) in targets
+            haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time") ||
+                throw(ArgumentError("$what: its run did not finish (no end_time)"))
+            predictions = PREDICTIONS.prediction_settings(TOML.parsefile(joinpath(directory, "config.toml")))
+            predictions.numerics == settings.physics.numerics ||
+                throw(ArgumentError("$what: made with [controller.numerics] $(predictions.numerics), not the config's $(settings.physics.numerics)"))
+            String(predictions.state_source) == settings.state_source ||
+                throw(ArgumentError("$what: made with state_source $(predictions.state_source), not $(settings.state_source)"))
+            settings.purpose == "kept" || continue
+            sources = [s["run_id"] for s in TOML.parsefile(joinpath(directory, "sources.toml"))["runs"]]
+            all(in(launch_ids), sources) || throw(ArgumentError("$what: its source runs are not all runs of the fits' launch"))
+        end
     end
     return nothing
 end

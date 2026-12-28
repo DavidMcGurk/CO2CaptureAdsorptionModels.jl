@@ -3,8 +3,9 @@
 # GE3) and the fit experiment's smoke run (GF1), on synthetic data; and the evaluator-level
 # rows of test list 6 (Sec. 11.6): the GP inputs at a state (SD4) and the candidate
 # predictions and evaluator per model and margin (SD5, without the physics call's
-# arguments, which the single-decision experiment's tests check). Nothing in the
-# repository changes; the smoke run writes under mktempdir().
+# arguments, which the single-decision experiment's tests check); test list 8 (Sec. 11.8):
+# an M3 fit with a W19 physics batch (PB3). Nothing in the repository changes; the smoke
+# runs write under mktempdir().
 #
 # Interfaces these tests fix (test list 6, Files):
 # - `gp_fixed(sample) -> AbstractDict{String, <:Real}`: the inputs of a state other than
@@ -241,6 +242,28 @@ end
         @test samples[1] == "run_id,cycle,point" && length(samples) == 1 + 20
         @test length(split(chomp(read(joinpath(dir, "inducing.csv"), String)), '\n')) == 1 + 4
         @test isfinite(TOML.parsefile(joinpath(dir, "summary.toml"))["mean_nlpd"])
+    end
+end
+
+@testset "PB3: an M3 fit with [inputs] physics = a W19 batch writes the same fit.toml (its fit time apart), samples, inducing inputs and scores as with the members' predictions.csv concatenated [PSE GP plan test list 8, PB3]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        physics = pb_physics(parent, launch)
+        fit = function (name::AbstractString, inputs::AbstractDict)
+            change = (c::AbstractDict) -> (c["model"]["kind"] = "M3"; merge!(c["inputs"], inputs); c)
+            return gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, name)); fixture = _ -> launch, change)
+        end
+        batch = fit("batch", Dict("physics" => physics.batch, "physics_runs_root" => physics.runs_root))
+        csv = fit("csv", Dict("physics" => physics.csv))
+        # fit_seconds is the one wall-clock entry of fit.toml; every other line must match.
+        untimed = (dir::AbstractString) -> filter(l -> !startswith(l, "fit_seconds = "), readlines(joinpath(dir, "fit.toml")))
+        @test count(l -> startswith(l, "fit_seconds = "), readlines(joinpath(batch, "fit.toml"))) == 1
+        @test untimed(batch) == untimed(csv)
+        @test TOML.parsefile(joinpath(batch, "fit.toml"))["kind"] == "M3"
+        for file in ("samples.csv", "inducing.csv", "scores.csv", "summary.toml")
+            @test read(joinpath(batch, file)) == read(joinpath(csv, file))
+        end
+        @test length(physics.names) == 3
     end
 end
 

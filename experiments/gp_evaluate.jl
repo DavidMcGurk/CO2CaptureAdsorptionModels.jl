@@ -24,14 +24,18 @@ const GV_REGIONS = ("all", "inside", "below", "above", "band")
     evaluate_settings(config::AbstractDict) -> NamedTuple
 
 The checked config of an evaluation: `inputs` (the fit's run directory, an optional
-physics table for the reference and its state source), `domain`, `band`, `edges`,
-`levels`, `groups`, `execution`. Refuses unknown or missing entries.
+physics table for the reference, a predictions.csv or a W19 batch file with its
+`physics_runs_root` (`gp_physics_table`), and its state source), `domain`, `band`, `edges`,
+`levels`, `groups`, `execution`. Refuses unknown or missing entries, and
+`physics_runs_root` without a physics table.
 """
 function evaluate_settings(config::AbstractDict)
     unknown = setdiff(keys(config), GV_TOP)
     isempty(unknown) || throw(ArgumentError("config: unknown entries $(sort!(collect(unknown)))"))
     CO2CaptureAdsorptionModels.config_seed(config)
-    inputs = gp_table(config, "inputs", GV_INPUTS)
+    inputs = gp_table(config, "inputs", GV_INPUTS; optional = GP_INPUTS_OPTIONAL)
+    isempty(inputs["physics"]) && haskey(inputs, "physics_runs_root") &&
+        throw(ArgumentError("config [inputs]: physics_runs_root is given, but physics is empty (no reference table)"))
     e = gp_table(config, "evaluation", GV_EVALUATION)
     pair = function (name::AbstractString)
         v = e[name]
@@ -57,8 +61,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     apply_execution(config)
     restored = restore_fit_run(gp_path(settings.inputs["fit_run"], repository), repository)
     fit, output = restored.fit, restored.settings.model["output"]
-    reference = isempty(settings.inputs["physics"]) ? nothing :
-        read_physics(gp_path(settings.inputs["physics"], repository), settings.inputs["state_source"])
+    reference = isempty(settings.inputs["physics"]) ? nothing : gp_physics_table(settings.inputs, repository)
     run = start_run("gp_evaluate", config_path; root, repository)
     domain = domain_samples(test_samples(restored.runs), settings.domain)
     samples = domain.kept

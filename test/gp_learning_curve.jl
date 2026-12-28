@@ -3,6 +3,7 @@
 # scored samples (LC5), fit_gp from a given start (LC6), the warm-start switch (LC7), the
 # inducing inputs (LC8), the measures (LC9), the smoke run (LC10) and the config checks
 # (LC11), the extra cold start: which fit is kept (LC13) and the smoke run with it (LC14). The subsets themselves (run_orders, learning_curve_cycles) are tested by GD11.
+# Test list 8 (Sec. 11.8): an M2 smoke run with a W19 physics batch (PB5).
 # Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
@@ -435,4 +436,23 @@ end
     end
     without = TOML.parsefile(joinpath(lc_smoke("warm"), "fits.toml"))["fits"]
     @test all(f -> !any(k -> haskey(f, k), ("warm_bound", "cold_bound", "kept")), without)
+end
+
+@testset "PB5: an M2 learning-curve smoke run with [inputs] physics = a W19 batch writes the same outputs as with the members' predictions.csv concatenated, config, provenance and timing apart [PSE GP plan test list 8, PB5]" begin
+    mktempdir() do parent
+        launch = lc_fixture(parent)
+        physics = pb_physics(parent, launch)
+        run = function (name::AbstractString, inputs::AbstractDict)
+            change = (c::AbstractDict) -> (c["model"]["kind"] = "M2"; merge!(c["inputs"], inputs); lc_threads!(c))
+            return gm_smoke("gp_learning_curve.jl", "learning_smoke.toml", mkpath(joinpath(parent, name)); fixture = _ -> launch, change)
+        end
+        batch = run("batch", Dict("physics" => physics.batch, "physics_runs_root" => physics.runs_root))
+        csv = run("csv", Dict("physics" => physics.csv))
+        @test sort(readdir(batch)) == sort(readdir(csv)) == sort(collect(LC_OUTPUTS))
+        for file in LC_OUTPUTS
+            (file in LC_TIMED_OUTPUTS || file == "config.toml") && continue
+            @test read(joinpath(batch, file)) == read(joinpath(csv, file))
+        end
+        @test TOML.parsefile(joinpath(batch, "nominal.toml"))["kind"] == "M2"
+    end
 end

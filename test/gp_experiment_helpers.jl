@@ -101,3 +101,169 @@ function gm_smoke(script::AbstractString, config_name::AbstractString, parent::A
     main = Base.invokelatest(getglobal, sandbox, :main)
     return Base.invokelatest(main, path; root = mkpath(joinpath(parent, "results")))
 end
+
+# The columns of a W19 predictions.csv (experiments/mpc_predictions.jl); the fixtures fill
+# those that read_physics does not read with placeholders.
+const PB_W19_HEADER = [
+    "run_id", "cycle", "point", "label", "state_source", "feed_information", "tau_s", "step", "elapsed_s",
+    "elapsed_controller_s", "t_ads_s", "P_I_Pa", "y_feed_used", "v_feed_used_m_s", "Pu", "Re", "beta",
+]
+
+"""
+    pb_w19_run(runs_root::AbstractString, name::AbstractString, rows::AbstractVector; config::AbstractString = <W19 pilot member config>, change::Function = identity, state_source::AbstractString = "full_state", end_time::Bool = true, predictions::Bool = true) -> String
+
+A W19 run directory `name` under `runs_root` in the layout experiments/mpc_predictions.jl
+writes: predictions.csv (one line per element of `rows`, each with `run_id`, `cycle`,
+`point`, `Pu`, `Re`, `beta`, written with `string`; left out if `predictions = false`),
+config.toml (the mpc_predictions config at `config`, its `state_source` set and then
+`change(config)`), provenance.toml (dirty = false, on_origin_main = true, state_source,
+an end_time unless `end_time = false`) and sources.toml (one [[runs]] table per run ID of
+`rows`). Returns the directory.
+"""
+function pb_w19_run(
+        runs_root::AbstractString, name::AbstractString, rows::AbstractVector;
+        config::AbstractString = joinpath(
+            pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "mpc_predictions", "pilot",
+            "mpc_predictions_pilot_mpc_train_launch_test_r1-r1.toml",
+        ),
+        change::Function = identity, state_source::AbstractString = "full_state", end_time::Bool = true, predictions::Bool = true,
+    )
+    directory = mkpath(joinpath(runs_root, name))
+    if predictions
+        lines = [join(PB_W19_HEADER, ",")]
+        for r in rows
+            push!(
+                lines, join(
+                    [
+                        r.run_id, r.cycle, r.point, "ads_start", state_source, "held", "0.0", "ads", "0.0", "0.0", "60.0", "50000.0",
+                        "0.15", "0.14", string(r.Pu), string(r.Re), string(r.beta),
+                    ], ",",
+                ),
+            )
+        end
+        write(joinpath(directory, "predictions.csv"), join(lines, "\n") * "\n")
+    end
+    parsed = TOML.parsefile(config)
+    parsed["state_source"] = state_source
+    change(parsed)
+    open(io -> TOML.print(io, parsed), joinpath(directory, "config.toml"), "w")
+    provenance = Dict{String, Any}("dirty" => false, "on_origin_main" => true, "state_source" => state_source, "commit" => "3504ad6")
+    end_time && (provenance["end_time"] = "2026-12-28T12:00:00.000Z")
+    open(io -> TOML.print(io, provenance), joinpath(directory, "provenance.toml"), "w")
+    sources = [Dict{String, Any}("run_id" => id, "directory" => "/cluster/results/$id") for id in unique(r.run_id for r in rows)]
+    open(io -> TOML.print(io, Dict("runs" => sources)), joinpath(directory, "sources.toml"), "w")
+    return directory
+end
+
+"""
+    pb_w19_batch(path::AbstractString, names::AbstractVector{<:AbstractString}; failed::Bool = false, problems::AbstractVector = String[], change::Function = (k, m) -> m) -> String
+
+An array-check batch.toml at `path` (experiments/array_check.jl's fields) with one member
+per run directory name of `names`, labelled `w19_member_<k>`, `run_directory` a cluster
+path ending in the name, dirty = false and on_origin_main = true, each member table then
+replaced by `change(k, member)`. Returns `path`.
+"""
+function pb_w19_batch(
+        path::AbstractString, names::AbstractVector{<:AbstractString}; failed::Bool = false, problems::AbstractVector = String[],
+        change::Function = (k, m) -> m,
+    )
+    members = map(enumerate(names)) do (k, name)
+        member = Dict{String, Any}(
+            "commit" => "3504ad6", "config" => "experiments/configs/mpc_predictions/official/member_$k.toml", "dirty" => false,
+            "end_time" => "2026-12-28T12:00:00.000Z", "index" => k, "label" => "w19_member_$k", "on_origin_main" => true,
+            "replicate" => 1, "run_directory" => "/home/user/ccam-results/$name", "script" => "experiments/mpc_predictions.jl",
+        )
+        change(k, member)
+    end
+    record = Dict{String, Any}(
+        "batch" => "array_mpc_predictions_fixture", "commit" => "3504ad6", "failed" => failed, "other_commit_directories" => String[],
+        "problems" => problems, "resubmit" => String[], "members" => members,
+    )
+    open(io -> TOML.print(io, record), path, "w")
+    return path
+end
+
+"""
+    pb_rows(run_id::AbstractString, cycles::AbstractVector{<:Integer}, offset::Real) -> Vector{NamedTuple}
+
+Physics rows of run `run_id` at points 1 and 2 of each of `cycles`, with values that are
+distinct functions of (cycle, point) shifted by `offset`.
+"""
+function pb_rows(run_id::AbstractString, cycles::AbstractVector{<:Integer}, offset::Real)
+    return [
+        (; run_id = String(run_id), cycle = c, point = p, Pu = offset + 0.9 + 0.001 * c + 1.0e-5 * p, Re = offset + 0.8 + 0.002 * c / 3 + 1.0e-5 * p, beta = offset + 1.0e-3 * c / 7 - 2.0e-4 * p)
+            for c in cycles for p in 1:2
+    ]
+end
+
+"""
+    pb_physics_rows(launch::AbstractDict) -> Vector{Vector{NamedTuple}}
+
+Stub physics rows for every sample of every run of the fixture `launch` (`gm_fixture`,
+`lc_fixture`), one vector per run in batch order: each output 0.9 times the sample's
+target plus 0.01 sin(tau), as `sd_physics_table`.
+"""
+function pb_physics_rows(launch::AbstractDict)
+    entries = read_run_list(launch["run_list"])
+    return map(TOML.parsefile(launch["batch"])["members"]) do member
+        info = gp_run_info(joinpath(launch["runs_root"], basename(member["run_directory"])), entries)
+        map(gp_samples(info)) do s
+            stub = (y::Real) -> 0.9 * y + 0.01 * sin(s.tau_s)
+            (; s.run_id, s.cycle, s.point, Pu = stub(s.Pu), Re = stub(s.Re), beta = stub(s.beta))
+        end
+    end
+end
+
+"""
+    pb_physics(parent::AbstractString, launch::AbstractDict; members::Integer = 3, config::Union{Nothing, AbstractString} = nothing) -> NamedTuple
+
+The stub physics of `launch` (`pb_physics_rows`) in both forms under `parent`: a W19 batch
+of `members` run directories (runs dealt to members in turn, each run's rows kept
+together) under `runs_root`, its batch file `batch`, and `csv`, one predictions.csv with
+the same lines (header once, members in batch order). With `config`, the members'
+config.toml is that mpc_predictions config. Returns `(; batch, runs_root, csv, names)`.
+"""
+function pb_physics(parent::AbstractString, launch::AbstractDict; members::Integer = 3, config::Union{Nothing, AbstractString} = nothing)
+    per_run = pb_physics_rows(launch)
+    runs_root = mkpath(joinpath(parent, "w19_runs"))
+    names = ["mpc_predictions_2026122$(k)T120000.000Z_3504ad6" for k in 1:members]
+    groups = [reduce(vcat, per_run[k:members:end]; init = NamedTuple[]) for k in 1:members]
+    for (name, rows) in zip(names, groups)
+        config === nothing ? pb_w19_run(runs_root, name, rows) : pb_w19_run(runs_root, name, rows; config)
+    end
+    batch = pb_w19_batch(joinpath(mkpath(joinpath(parent, "w19_check")), "batch.toml"), names)
+    lines = [join(PB_W19_HEADER, ",")]
+    for name in names
+        append!(lines, split(chomp(read(joinpath(runs_root, name, "predictions.csv"), String)), '\n')[2:end])
+    end
+    csv = joinpath(parent, "predictions_concatenated.csv")
+    write(csv, join(lines, "\n") * "\n")
+    return (; batch, runs_root, csv, names)
+end
+
+# experiments/common/gp_common.jl included into a module of its own on first use.
+const PB_COMMON = Dict{String, Module}()
+
+"""
+    pb_function(name::Symbol) -> Function
+
+The function `name` of experiments/common/gp_common.jl, included once into a module of
+its own, as the latest world sees it; called with keywords as
+`Base.invokelatest(pb_function(name), args...; kwargs...)`.
+"""
+function pb_function(name::Symbol)
+    common = get!(PB_COMMON, "module") do
+        m = Module(gensym(:gp_common))
+        Base.include(m, joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "common", "gp_common.jl"))
+        m
+    end
+    return Base.invokelatest(getglobal, common, name)
+end
+
+"""
+    pb_call(name::Symbol, args::Any...) -> Any
+
+Call the function `name` of experiments/common/gp_common.jl (`pb_function`) with the
+positional `args`.
+"""
+pb_call(name::Symbol, args::Any...) = Base.invokelatest(pb_function(name), args...)

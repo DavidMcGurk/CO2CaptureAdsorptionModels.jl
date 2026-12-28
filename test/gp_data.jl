@@ -1,7 +1,9 @@
 # Test list 1 of docs/plans/pse-gaussian-processes.md, Sec. 11.1 (GD1-GD12): the
 # Gaussian-process data layer (src/gp/data.jl), the split tool tools/gp_split.jl and the
 # smoke run of experiments/gp_dataset_report.jl, on synthetic run directories written
-# under mktempdir() by test/gp_helpers.jl. Every expected value is fixed by the fixture's
+# under mktempdir() by test/gp_helpers.jl; test list 8 (Sec. 11.8: PB1, PB2 and the
+# results-root part of PB5), physics tables from a W19 batch
+# (experiments/common/gp_common.jl). Every expected value is fixed by the fixture's
 # construction here, not by running the code. Nothing reads results/ and nothing in the
 # repository changes.
 #
@@ -500,6 +502,101 @@ end
     @test gp_path("experiments/configs/x.toml", repository; results_root = other) == joinpath(repository, "experiments", "configs", "x.toml")
     @test gp_path("results_old/a.toml", repository; results_root = other) == joinpath(repository, "results_old", "a.toml")
     @test gp_path(joinpath("/", "abs", "results", "a.toml"), repository; results_root = other) == joinpath("/", "abs", "results", "a.toml")
+end
+
+@testset "PB1: a W19 batch's physics table is the union of its members' read_physics tables, key for key, bit for bit [PSE GP plan test list 8, PB1]" begin
+    mktempdir() do parent
+        runs_root = mkpath(joinpath(parent, "runs"))
+        names = ["mpc_predictions_A_3504ad6", "mpc_predictions_B_3504ad6", "mpc_predictions_C_3504ad6"]
+        rows = [pb_rows("mpc_training_r1_1ec2d8c", 3:5, 0.0), pb_rows("mpc_training_r2_1ec2d8c", 3:4, 0.01), pb_rows("mpc_training_r3_1ec2d8c", 6:8, 0.02)]
+        directories = [pb_w19_run(runs_root, n, r) for (n, r) in zip(names, rows)]
+        batch = pb_w19_batch(joinpath(parent, "batch.toml"), names)
+        merged = pb_call(:read_physics_batch, batch, runs_root, "full_state")
+        tables = [read_physics(joinpath(d, "predictions.csv"), "full_state") for d in directories]
+        # 3 + 2 + 3 cycles at 2 points each, no key shared by two members.
+        @test length(merged) == 6 + 4 + 6 == sum(length, tables)
+        @test sort!(collect(keys(merged))) == sort!(reduce(vcat, [collect(keys(t)) for t in tables]))
+        @test all(t -> all(k -> merged[k] === t[k], keys(t)), tables)
+        # One value against the fixture's construction: the string written, parsed.
+        r = rows[2][3]
+        @test merged[(r.run_id, r.cycle, r.point)] === (; Pu = parse(Float64, string(r.Pu)), Re = parse(Float64, string(r.Re)), beta = parse(Float64, string(r.beta)))
+    end
+end
+
+@testset "PB2: a W19 batch is refused, naming the offending item, if failed, with problems, a member dirty or not on origin/main (pilot and kept only), a member directory missing, without predictions.csv or end time, a key in two members, or members whose [controller.numerics] or state_source differ [PSE GP plan test list 8, PB2]" begin
+    names = ["mpc_predictions_A_3504ad6", "mpc_predictions_B_3504ad6"]
+    # A batch of two members under a new directory; `run` and `batch` change the second
+    # member's run directory and the batch file; returns the batch path and runs root.
+    build = function (; run::NamedTuple = (;), batch::NamedTuple = (;), rows_b::AbstractVector = pb_rows("mpc_training_r2_1ec2d8c", 3:4, 0.01), skip_b::Bool = false)
+        parent = mktempdir()
+        runs_root = mkpath(joinpath(parent, "runs"))
+        pb_w19_run(runs_root, names[1], pb_rows("mpc_training_r1_1ec2d8c", 3:5, 0.0))
+        skip_b || pb_w19_run(runs_root, names[2], rows_b; run...)
+        return (; batch = pb_w19_batch(joinpath(parent, "batch.toml"), names; batch...), runs_root)
+    end
+    dirty_member = (; change = (k::Integer, m::AbstractDict) -> (k == 2 && (m["dirty"] = true); m))
+    off_main_member = (; change = (k::Integer, m::AbstractDict) -> (k == 2 && (m["on_origin_main"] = false); m))
+    cases = [
+        ("a failed batch", build(; batch = (; failed = true)), false, ["failed"]),
+        ("a batch with problems", build(; batch = (; problems = ["member 2: no end_time"])), false, ["problems", "member 2: no end_time"]),
+        ("a dirty member, clean runs required", build(; batch = dirty_member), true, ["w19_member_2", names[2], "dirty"]),
+        ("a member not on origin/main, clean runs required", build(; batch = off_main_member), true, ["w19_member_2", names[2], "on_origin_main"]),
+        ("a member directory missing", build(; skip_b = true), false, ["w19_member_2", names[2], "no run directory"]),
+        ("a member without predictions.csv", build(; run = (; predictions = false)), false, ["w19_member_2", names[2], "predictions.csv"]),
+        ("a member without end_time", build(; run = (; end_time = false)), false, ["w19_member_2", names[2], "end_time"]),
+        (
+            "a key in two members", build(; rows_b = vcat(pb_rows("mpc_training_r2_1ec2d8c", 3:4, 0.01), pb_rows("mpc_training_r1_1ec2d8c", 5:5, 0.5))), false,
+            ["(\"mpc_training_r1_1ec2d8c\", 5, 1)", "w19_member_1", "w19_member_2"],
+        ),
+        (
+            "members whose [controller.numerics] differ", build(; run = (; change = c -> (c["controller"]["numerics"]["ncells"] += 1; c))), false,
+            ["[controller.numerics]", "w19_member_1", "w19_member_2"],
+        ),
+        ("members whose state_source differs", build(; run = (; state_source = "no_correction")), false, ["state_source", "no_correction", "w19_member_1", "w19_member_2"]),
+    ]
+    for (what, b, clean, needles) in cases
+        @testset "$what" begin
+            message = gd_message(() -> Base.invokelatest(pb_function(:read_physics_batch), b.batch, b.runs_root, "full_state"; require_clean = clean))
+            @test all(n -> occursin(n, message), needles)
+            @test occursin(b.batch, message)
+        end
+    end
+    @testset "a dirty member or one not on origin/main is read when clean runs are not required (smoke)" begin
+        for b in (build(; batch = dirty_member), build(; batch = off_main_member))
+            @test length(pb_call(:read_physics_batch, b.batch, b.runs_root, "full_state")) == 6 + 4
+        end
+    end
+    @testset "[inputs] physics_runs_root: required with a batch, refused with a predictions.csv" begin
+        b = build()
+        inputs = Dict{String, Any}("physics" => b.batch, "state_source" => "full_state")
+        @test occursin("physics_runs_root", gd_message(() -> pb_call(:gp_physics_table, inputs, "/")))
+        @test occursin("physics_runs_root", gd_message(() -> pb_call(:gp_physics_table, merge(inputs, Dict("physics_runs_root" => "")), "/")))
+        csv = joinpath(b.runs_root, names[1], "predictions.csv")
+        message = gd_message(() -> pb_call(:gp_physics_table, Dict{String, Any}("physics" => csv, "physics_runs_root" => b.runs_root, "state_source" => "full_state"), "/"))
+        @test occursin("physics_runs_root", message) && occursin("batch", message)
+        @test pb_call(:gp_physics_table, Dict{String, Any}("physics" => csv, "state_source" => "full_state"), "/") == read_physics(csv, "full_state")
+        @test pb_call(:gp_physics_table, merge(inputs, Dict("physics_runs_root" => b.runs_root)), "/") == pb_call(:read_physics_batch, b.batch, b.runs_root, "full_state")
+    end
+end
+
+@testset "PB5: a results root redirects [inputs] physics_runs_root and a batch path under results/ as it does the launch paths [PSE GP plan test list 8, PB5; construction]" begin
+    mktempdir() do parent
+        results = mkpath(joinpath(parent, "results"))
+        runs_root = mkpath(joinpath(results, "w19"))
+        names = ["mpc_predictions_A_3504ad6", "mpc_predictions_B_3504ad6"]
+        pb_w19_run(runs_root, names[1], pb_rows("mpc_training_r1_1ec2d8c", 3:5, 0.0))
+        pb_w19_run(runs_root, names[2], pb_rows("mpc_training_r2_1ec2d8c", 3:4, 0.01))
+        batch = pb_w19_batch(joinpath(mkpath(joinpath(results, "check")), "batch.toml"), names)
+        absolute = pb_call(:read_physics_batch, batch, runs_root, "full_state")
+        repository = joinpath(parent, "checkout")
+        inputs = (b::AbstractString, r::AbstractString) -> Dict{String, Any}("physics" => b, "physics_runs_root" => r, "state_source" => "full_state")
+        @test Base.invokelatest(pb_function(:gp_physics_table), inputs("results/check/batch.toml", "results/w19"), repository; results_root = results) == absolute
+        # The batch file absolute: only physics_runs_root needs the results root.
+        @test Base.invokelatest(pb_function(:gp_physics_table), inputs(batch, "results/w19"), repository; results_root = results) == absolute
+        @test length(absolute) == 10
+        # Without the results root the same entries read the checkout's results/, where the fixture is not.
+        @test_throws ArgumentError pb_call(:gp_physics_table, inputs(batch, "results/w19"), repository)
+    end
 end
 
 @testset "SD2: the states tool reads results/ paths of its config and of the fit runs' configs from --results-root, writing the same files as with absolute paths [construction]" begin
