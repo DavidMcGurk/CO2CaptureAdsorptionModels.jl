@@ -1,0 +1,55 @@
+# M2-M4 headline fits on Myriad, full_state (docs/plans/pse-gaussian-processes.md, Sec. 11.9,
+# test list 9): the nine fits M2-M4 x Pu, Re, beta, one task each. Their results/ inputs
+# (launch batch, launch runs, W19 official batch and runs) are read from RESULTS_ROOT.
+# [job] values are PROVISIONAL until the first fits report their use: 12 GiB (the M1 Pu fit
+# peaked at 5.2 GB) and 72 h (the queue's limit).
+seed = 20261228
+
+[job]
+memory_bytes = 12884901888
+walltime_s = 259200
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"

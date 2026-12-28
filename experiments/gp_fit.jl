@@ -4,7 +4,10 @@
 # validation or test runs. Writes fit.toml (parameters, optimiser, rho criterion),
 # samples.csv and inducing.csv (the keys of the thinned samples and of the inducing
 # inputs, run_id,cycle,point), scores.csv (per scored run: n, NLPD, coverage at each
-# level) and summary.toml (the mean per-run NLPD).
+# level) and summary.toml (the mean per-run NLPD). A relative input path whose first
+# component is `results` is read from the results root in use (RESULTS_ROOT, else
+# results/), as experiments/mpc_predictions.jl reads its source runs; other relative paths
+# from the repository (plan Sec. 11.9).
 #
 #     julia --project experiments/gp_fit.jl experiments/configs/gp/fit_<name>.toml
 using CO2CaptureAdsorptionModels
@@ -20,17 +23,23 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "common", "gp_common.jl"))
 Run the fit of the config at `config_path` and return its run directory. The config's
 seed feeds one `StableRNG`, drawn from in this order: thinning, the inducing inputs, the
 optimiser's restart points.
+
+Input paths of the config's `[inputs]` (`gp_path`): absolute as given; relative with first
+component `results` (batch, runs_root, physics, physics_runs_root) under `root`, the
+results root the run is written to (`RESULTS_ROOT`, else the repository's `results/`), so
+that on the cluster the inputs and the run share `RESULTS_ROOT` (plan Sec. 11.9); other
+relative paths (run_list, split) under `repository`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
     settings = gp_fit_settings(config)
     apply_execution(config)
-    runs = gp_launch_runs(settings.inputs, repository)
+    runs = gp_launch_runs(settings.inputs, repository; results_root = root)
     fit_stems = settings.model["fit_runs"] == "fitting" ? runs.fitting : union(runs.fitting, runs.validation)
     score_stems = settings.model["score_runs"] == "validation" ? runs.validation : runs.test
     fitting = gp_run_samples(runs.infos, fit_stems)
     scored = gp_run_samples(runs.infos, score_stems)
-    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository)
+    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository; results_root = root)
     run = start_run("gp_fit", config_path; root, repository)
     rng = run_rng(config)
     started = time()
