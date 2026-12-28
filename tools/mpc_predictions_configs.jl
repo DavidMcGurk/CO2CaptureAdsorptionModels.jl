@@ -10,10 +10,14 @@
 # results root in use where the job runs. [controller.numerics] is copied from the
 # `[controller.numerics]` of the design file `controller_design` names. The output for the
 # repository is experiments/configs/mpc_predictions/<set>/, committed, and checked byte for
-# byte by test TD19 (test/mpc_predictions_configs.jl).
+# byte by test TD19 (test/mpc_predictions_configs.jl). `members = "all"` takes every member
+# of the batch check in its order; a `[sizing]` table has the tool write `[job] walltime_s`
+# from the pilot's kept runs in the results root and check `[job] memory_bytes` against
+# their peak memory (Sec. 2.15, W19 official set).
 #
 #     julia --project tools/mpc_predictions_configs.jl tools/mpc_predictions_design_pilot.toml experiments/configs/mpc_predictions/pilot
 using CO2CaptureAdsorptionModels: CO2CaptureAdsorptionModels, package_root, results_root
+using Dates: Dates, DateTime
 using TOML: TOML
 
 # The predictions script, whose config check the tool applies, and the array-manifest
@@ -27,6 +31,9 @@ Base.include(ARRAY, joinpath(@__DIR__, "..", "experiments", "common", "array_man
 
 const SCRIPT = "experiments/mpc_predictions.jl"
 const DESIGN_ENTRIES = ("seed", "set", "batch_check", "members", "controller_design", "provisional", "job", "execution")
+# Optional: with it, the tool writes [job] walltime_s from the pilot's kept runs (Sec. 2.15, W19 official set).
+const SIZING = "sizing"
+const SIZING_ENTRIES = ("pilot_check", "walltime_multiple", "memory_safety_factor")
 # The order in which [controller.numerics] is written (the training script's [numerics]).
 const NUMERICS_ENTRIES = TRAINING.NUMERICS_ENTRIES
 # The unit written beside each [controller.numerics] entry that has one (closed_loop.jl controller_numerics).
@@ -78,30 +85,46 @@ end
 """
     design_members(design::AbstractDict, root::AbstractString) -> Vector{NamedTuple{(:label, :run_id)}}
 
-The design's `members` labels in order, each with the run ID of the member of that label
-in the batch check `<root>/<batch_check>/batch.toml`. `ArgumentError` naming the label
-for a label given twice or not in the batch check, and naming the batch check if its
-record is missing or has no members.
+The design's members in order, each with the run ID of the member of that label in the
+batch check `<root>/<batch_check>/batch.toml`: `members` is either a list of labels, in
+the order given, or `"all"`, every member of the batch check in the order of its
+`[[members]]`. `ArgumentError` naming the label for a label given twice in the list or not
+in the batch check, `"all"` inside a list or any other word, a label given twice in the
+batch check (naming it and the batch check), and naming the batch check if its record is
+missing or has no members.
 """
 function design_members(design::AbstractDict, root::AbstractString)
     batch_check = design["batch_check"]
     (batch_check isa AbstractString && CO2CaptureAdsorptionModels.is_plain_file_name(batch_check)) ||
         throw(ArgumentError("batch_check must be the run ID of an array_check run, got $(repr(batch_check))"))
     labels = design["members"]
-    (labels isa AbstractVector && !isempty(labels) && all(l -> l isa AbstractString, labels)) ||
-        throw(ArgumentError("members must be a non-empty list of labels, got $(repr(labels))"))
-    for label in labels
-        count(==(label), labels) > 1 && throw(ArgumentError("members: the label $(repr(label)) is given twice"))
+    if labels isa AbstractString
+        labels == "all" ||
+            throw(ArgumentError("members must be \"all\" or a non-empty list of labels, got $(repr(labels))"))
+    else
+        (labels isa AbstractVector && !isempty(labels) && all(l -> l isa AbstractString, labels)) ||
+            throw(ArgumentError("members must be \"all\" or a non-empty list of labels, got $(repr(labels))"))
+        "all" in labels &&
+            throw(ArgumentError("members: \"all\" stands alone, members = \"all\", not inside a list of labels, got $(repr(labels))"))
+        for label in labels
+            count(==(label), labels) > 1 && throw(ArgumentError("members: the label $(repr(label)) is given twice"))
+        end
     end
     path = joinpath(root, batch_check, "batch.toml")
     isfile(path) || throw(ArgumentError("batch check $batch_check: no record $path"))
     checked = get(TOML.parsefile(path), "members", nothing)
     (checked isa AbstractVector && !isempty(checked)) || throw(ArgumentError("batch check $batch_check: $path has no [[members]]"))
+    checked_labels = [get(m, "label", nothing) for m in checked]
+    all(l -> l isa AbstractString, checked_labels) ||
+        throw(ArgumentError("batch check $batch_check: a member of $path has no label"))
+    for label in checked_labels
+        count(==(label), checked_labels) > 1 &&
+            throw(ArgumentError("members: the label $(repr(label)) is more than once in the batch check $batch_check"))
+    end
+    labels == "all" && (labels = checked_labels)
     return map(labels) do label
         found = filter(m -> get(m, "label", nothing) == label, checked)
-        length(found) == 1 || throw(
-            ArgumentError("members: the label $(repr(label)) is $(isempty(found) ? "not" : "more than once") in the batch check $batch_check"),
-        )
+        isempty(found) && throw(ArgumentError("members: the label $(repr(label)) is not in the batch check $batch_check"))
         named = get(only(found), "run_directory", nothing)
         named isa AbstractString || throw(ArgumentError("batch check $batch_check: member $(repr(label)) has no run_directory"))
         (; label = String(label), run_id = run_id(named))
@@ -126,6 +149,152 @@ function design_numerics(design::AbstractDict, repository::AbstractString)
     numerics isa AbstractDict || throw(ArgumentError("controller_design $path has no [controller.numerics] table"))
     TRAINING.check_known_entries(numerics, NUMERICS_ENTRIES; table_name = "controller.numerics of $path")
     return [name => numerics[name] for name in NUMERICS_ENTRIES if haskey(numerics, name)]
+end
+
+"""
+    pilot_runs(pilot_check::AbstractString, root::AbstractString) -> Vector{NamedTuple}
+
+The pilot runs of the array check `<root>/<pilot_check>/batch.toml`, in the order of its
+`[[members]]`, each named by its run ID (`run_id` of its run_directory) and read from
+`<root>/<run ID>`: `(; id, start_time, end_time, wall_ms, peak)`, with `start_time` and
+`end_time` as `provenance.toml` gives them, `wall_ms` the wall time between them (ms) and
+`peak` the largest `maxrss_bytes` in its `timing.csv` (bytes). `ArgumentError` naming the
+check if it is missing, has `failed = true`, lists problems or has no members, and naming
+the run if its directory, a time in `provenance.toml`, or `timing.csv`, its `maxrss_bytes`
+column or its rows are missing, if a `maxrss_bytes` cell is not a whole number, or if its
+`end_time` is not after its `start_time`.
+"""
+function pilot_runs(pilot_check::AbstractString, root::AbstractString)
+    path = joinpath(root, pilot_check, "batch.toml")
+    isfile(path) || throw(ArgumentError("[sizing] pilot_check: the pilot array check $pilot_check has no record $path"))
+    record = TOML.parsefile(path)
+    get(record, "failed", nothing) === false ||
+        throw(ArgumentError("[sizing] pilot_check: the pilot array check $pilot_check has failed = $(repr(get(record, "failed", nothing))), not false"))
+    problems = get(record, "problems", nothing)
+    (problems isa AbstractVector && isempty(problems)) ||
+        throw(ArgumentError("[sizing] pilot_check: the pilot array check $pilot_check lists problems $(repr(problems))"))
+    members = get(record, "members", nothing)
+    (members isa AbstractVector && !isempty(members)) ||
+        throw(ArgumentError("[sizing] pilot_check: the pilot array check $pilot_check has no [[members]]"))
+    return map(members) do member
+        named = get(member, "run_directory", nothing)
+        named isa AbstractString ||
+            throw(ArgumentError("[sizing] pilot_check: a member of the pilot array check $pilot_check has no run_directory"))
+        id = run_id(named)
+        directory = joinpath(root, id)
+        isdir(directory) || throw(ArgumentError("pilot run $id (of $pilot_check): no run directory $directory in the results root"))
+        provenance_path = joinpath(directory, "provenance.toml")
+        isfile(provenance_path) || throw(ArgumentError("pilot run $id: no provenance.toml"))
+        provenance = TOML.parsefile(provenance_path)
+        times = map(("start_time", "end_time")) do name
+            value = get(provenance, name, nothing)
+            value isa AbstractString || throw(ArgumentError("pilot run $id: provenance.toml has no $name; the run is incomplete"))
+            (; text = String(value), time = DateTime(value, CO2CaptureAdsorptionModels.RECORD_TIME_FORMAT))
+        end
+        timing_path = joinpath(directory, "timing.csv")
+        isfile(timing_path) || throw(ArgumentError("pilot run $id: no timing.csv"))
+        lines = filter(!isempty, readlines(timing_path))
+        isempty(lines) && throw(ArgumentError("pilot run $id: timing.csv is empty"))
+        column = findfirst(==("maxrss_bytes"), split(first(lines), ','))
+        column === nothing && throw(ArgumentError("pilot run $id: timing.csv has no maxrss_bytes column"))
+        length(lines) > 1 || throw(ArgumentError("pilot run $id: timing.csv has no rows"))
+        peak = maximum(lines[2:end]) do line
+            cells = split(line, ',')
+            cell = column <= length(cells) ? cells[column] : ""
+            value = tryparse(Int, cell)
+            value === nothing &&
+                throw(ArgumentError("pilot run $id: timing.csv has maxrss_bytes $(repr(String(cell))), not a whole number of bytes"))
+            value
+        end
+        wall_ms = Dates.value(times[2].time - times[1].time)
+        wall_ms > 0 || throw(
+            ArgumentError("pilot run $id: provenance.toml has end_time $(times[2].text), not after its start_time $(times[1].text)"),
+        )
+        (; id, start_time = times[1].text, end_time = times[2].text, wall_ms, peak)
+    end
+end
+
+"""
+    sized_job(design::AbstractDict, pilots::AbstractVector{<:NamedTuple}) -> Dict{String, Any}
+
+The `[job]` of a design with `[sizing]`, from the pilot runs `pilots` (`pilot_runs`):
+the design's `memory_bytes` (bytes) and `walltime_s` (s), `walltime_multiple` times the
+slowest pilot wall time, rounded up to whole minutes. `ArgumentError` naming
+`memory_bytes`, the peak and the factor if `memory_bytes` is below `memory_safety_factor`
+times the pilot runs' peak `maxrss_bytes`. Exact arithmetic, so that a wall time on a
+whole minute and memory at the factor's bound are not moved by rounding.
+"""
+function sized_job(design::AbstractDict, pilots::AbstractVector{<:NamedTuple})
+    sizing = design[SIZING]
+    memory_bytes = design["job"]["memory_bytes"]
+    slowest_ms = maximum(p.wall_ms for p in pilots)
+    walltime_s = 60 * ceil(Int, Rational{BigInt}(sizing["walltime_multiple"]) * slowest_ms // 60_000)
+    peak = maximum(p.peak for p in pilots)
+    factor = sizing["memory_safety_factor"]
+    Rational{BigInt}(factor) * peak <= memory_bytes || throw(
+        ArgumentError(
+            "[job] memory_bytes = $memory_bytes is below memory_safety_factor $factor x the pilot runs' peak maxrss_bytes $peak " *
+                "(pilot run $(pilots[argmax([p.peak for p in pilots])].id))",
+        ),
+    )
+    return Dict{String, Any}("memory_bytes" => memory_bytes, "walltime_s" => walltime_s)
+end
+
+"""
+    check_sizing(design::AbstractDict) -> Nothing
+
+The `[sizing]` table and `[job]` of a sized design: `pilot_check` a run ID,
+`walltime_multiple` and `memory_safety_factor` positive numbers, no other entry; `[job]`
+only `memory_bytes`, a positive integer (bytes), since the tool writes `walltime_s`.
+`ArgumentError` naming the entry.
+"""
+function check_sizing(design::AbstractDict)
+    sizing = design[SIZING]
+    sizing isa AbstractDict || throw(ArgumentError("sizing must be a table, got $(repr(sizing))"))
+    TRAINING.check_known_entries(sizing, SIZING_ENTRIES; table_name = SIZING)
+    missing_entries = [name for name in SIZING_ENTRIES if !haskey(sizing, name)]
+    isempty(missing_entries) || throw(ArgumentError("[sizing] lacks the entries $(join(missing_entries, ", "))"))
+    pilot_check = sizing["pilot_check"]
+    (pilot_check isa AbstractString && CO2CaptureAdsorptionModels.is_plain_file_name(pilot_check)) ||
+        throw(ArgumentError("[sizing] pilot_check must be the run ID of an array_check run, got $(repr(pilot_check))"))
+    for name in ("walltime_multiple", "memory_safety_factor")
+        value = sizing[name]
+        (value isa Real && !(value isa Bool) && isfinite(value) && value > 0) ||
+            throw(ArgumentError("[sizing] $name must be a positive number, got $(repr(value))"))
+    end
+    job = design["job"]
+    for name in keys(job)
+        name == "memory_bytes" || throw(
+            ArgumentError("[job] $name must not be given beside [sizing]: the tool writes walltime_s from the pilot runs, and memory_bytes is the only [job] entry of a sized design"),
+        )
+    end
+    memory_bytes = get(job, "memory_bytes", nothing)
+    (memory_bytes isa Integer && !(memory_bytes isa Bool) && memory_bytes > 0) ||
+        throw(ArgumentError("[job] memory_bytes must be a positive integer (bytes) beside [sizing], got $(repr(memory_bytes))"))
+    return nothing
+end
+
+"""
+    sizing_header(design::AbstractDict, pilots::AbstractVector{<:NamedTuple}) -> String
+
+The manifest header lines of a sized design: the rule, naming the pilot array check, and
+one line per pilot run of `pilots` (`pilot_runs`), in order, with its start and end
+times, wall time (s, to the ms) and peak `maxrss_bytes`.
+"""
+function sizing_header(design::AbstractDict, pilots::AbstractVector{<:NamedTuple})
+    sizing = design[SIZING]
+    io = IOBuffer()
+    println(
+        io, "# Sized from the pilot array check $(sizing["pilot_check"]) (plan Sec. 2.15): job.walltime_s = ",
+        sizing["walltime_multiple"], " x the slowest pilot wall time (end_time - start_time in provenance.toml), rounded up to whole minutes; ",
+        "job.memory_bytes at least ", sizing["memory_safety_factor"], " x the pilot runs' peak maxrss_bytes ",
+        "(timing.csv: the Julia process's own peak RSS, a lower bound on the task's; Slurm's MaxRSS, page cache included, reads higher).",
+    )
+    for p in pilots
+        wall = string(div(p.wall_ms, 1000), ".", lpad(rem(p.wall_ms, 1000), 3, '0'))
+        println(io, "# Pilot run $(p.id): start_time $(p.start_time), end_time $(p.end_time), wall time $wall s, peak maxrss_bytes $(p.peak).")
+    end
+    return String(take!(io))
 end
 
 """
@@ -185,20 +354,25 @@ function batch_text(design::AbstractDict, source::AbstractString, member::NamedT
 end
 
 """
-    manifest_text(design::AbstractDict, source::AbstractString, members::AbstractVector{<:NamedTuple}) -> String
+    manifest_text(design::AbstractDict, source::AbstractString, members::AbstractVector{<:NamedTuple}; job::AbstractDict = design["job"], sizing::AbstractString = "") -> String
 
 The array manifest of the design: the generated-file note naming `source`, comment
-lines naming the design's `provisional` entries, and `array_manifest_text` of the
-design's seed and `[job]` with one task per config of `members`, in order.
+lines naming the design's `provisional` entries, the header lines `sizing`
+(`sizing_header`, empty for a design without `[sizing]`), and `array_manifest_text` of the
+design's seed and `job` (the design's `[job]`, or `sized_job`'s) with one task per config
+of `members`, in order.
 """
-function manifest_text(design::AbstractDict, source::AbstractString, members::AbstractVector{<:NamedTuple})
+function manifest_text(
+        design::AbstractDict, source::AbstractString, members::AbstractVector{<:NamedTuple};
+        job::AbstractDict = design["job"], sizing::AbstractString = "",
+    )
     set = design["set"]
     tasks = [(SCRIPT, "$(config_dir(set))/mpc_predictions_$(set)_$(m.label).toml", 1) for m in members]
     provisional = design["provisional"]
     header = generated_note(source) * "\n" *
         "# Array manifest of the controller-model predictions of set $set (experiments/cluster/README.md): one task per config.\n" *
-        (isempty(provisional) ? "" : "# PROVISIONAL: $(join(provisional, ", "))\n")
-    return header * ARRAY.array_manifest_text(design["seed"], design["job"], tasks)
+        (isempty(provisional) ? "" : "# PROVISIONAL: $(join(provisional, ", "))\n") * sizing
+    return header * ARRAY.array_manifest_text(design["seed"], job, tasks)
 end
 
 """
@@ -211,8 +385,11 @@ must be empty or absent, and return the paths written: per member
 `cluster/mpc_predictions_<set>.toml` (`manifest_text`, its `[job]` checked by
 `job_resources`). The design file must be inside `repository`, so that every file's
 generated-file note names it by its path there; each `provisional` entry must be
-`job.<name>` with `<name>` an entry of the design's `[job]`. The batch check is read from
-the results root `root`; the numerics file is relative to `repository` or absolute. Every
+`job.<name>` with `<name>` an entry of the design's `[job]`. A design with `[sizing]`
+(`check_sizing`) gives only `[job] memory_bytes`; the manifest's `[job]` is `sized_job`'s,
+from the pilot runs of its `pilot_check` (`pilot_runs`), and its header carries
+`sizing_header`. The batch check and the pilot runs are read from the results root
+`root`; the numerics file is relative to `repository` or absolute. Every
 check runs first, so that nothing is written if the design is refused: an `ArgumentError`
 names the offending entry, label or file.
 """
@@ -221,7 +398,7 @@ function main(
         root::AbstractString = results_root(), repository::AbstractString = package_root(),
     )
     design = TOML.parsefile(design_path)
-    TRAINING.check_known_entries(design, DESIGN_ENTRIES; table_name = "design")
+    TRAINING.check_known_entries(design, (DESIGN_ENTRIES..., SIZING); table_name = "design")
     missing_entries = [name for name in DESIGN_ENTRIES if !haskey(design, name)]
     isempty(missing_entries) || throw(ArgumentError("the design lacks the entries $(join(missing_entries, ", "))"))
     set = design["set"]
@@ -229,6 +406,8 @@ function main(
         throw(ArgumentError("set must be a plain name, got $(repr(set))"))
     job = design["job"]
     job isa AbstractDict || throw(ArgumentError("job must be a table, got $(repr(job))"))
+    sized = haskey(design, SIZING)
+    sized && check_sizing(design)
     provisional = design["provisional"]
     (provisional isa AbstractVector && all(p -> p isa AbstractString, provisional)) ||
         throw(ArgumentError("provisional must be a list of entry names, got $(repr(provisional))"))
@@ -254,7 +433,10 @@ function main(
             throw(ArgumentError("the config of member $(member.label): $(caught.msg)"))
         end
     end
-    manifest = manifest_text(design, source, members)
+    pilots = sized ? pilot_runs(design[SIZING]["pilot_check"], root) : NamedTuple[]
+    manifest = sized ?
+        manifest_text(design, source, members; job = sized_job(design, pilots), sizing = sizing_header(design, pilots)) :
+        manifest_text(design, source, members)
     ARRAY.job_resources(TOML.parse(manifest))
     written = String[]
     mkpath(joinpath(output, "batch"))

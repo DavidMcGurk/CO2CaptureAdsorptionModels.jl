@@ -1,0 +1,42 @@
+# Design file of the W19 official set of experiments/mpc_predictions.jl (docs/plans/mpc-interface-and-training-data.md,
+# Sec. 2.15, "W19 official set", approved 2026-12-27; PSE GP plan Sec. 5): the full_state pass on every
+# source run of launch 651797, on the cluster (experiments/cluster/README.md). tools/mpc_predictions_configs.jl
+# turns it into one config per source run, a one-member batch file for each and the array
+# manifest, reading the batch check and the pilot runs from the results root in use:
+#
+#     RESULTS_ROOT=<root holding the batch check and the pilot runs> julia --project tools/mpc_predictions_configs.jl tools/mpc_predictions_design_official.toml experiments/configs/mpc_predictions/official
+#
+# Memory in bytes.
+
+# Required of every config and manifest; the predictions are deterministic and nothing draws from it. The pilot's.
+seed = 20261227
+set = "official"
+# The array_check run of launch 651797, by its run ID in the results root; its batch.toml
+# lists the members, whose run_directory gives each source run's run ID.
+batch_check = "array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c"
+# Every member of the batch check, in the order of its [[members]].
+members = "all"
+# [controller.numerics] of the configs: that of W21c's design, read by the tool, not repeated here.
+controller_design = "tools/closed_loop_design_w21c.toml"
+provisional = []
+
+# walltime_s is not given: the tool writes it from [sizing].
+[job]
+# As the pilot and the training launch manifest (4 GiB).
+memory_bytes = 4294967296
+
+# Sizing from the pilot's kept runs (rule approved 2026-12-27).
+[sizing]
+# The pilot's array check, by its run ID in the results root; its batch.toml names the pilot runs.
+pilot_check = "array_check_mpc_predictions_pilot_20261227T161918.941Z_62d4fc1"
+# job.walltime_s = walltime_multiple x the slowest pilot wall time, rounded up to whole minutes.
+walltime_multiple = 3
+# A choice, not a measured value: job.memory_bytes must be at least this factor x the pilot
+# runs' peak maxrss_bytes (timing.csv): the Julia process's own peak RSS, a lower bound on the
+# task's peak; Slurm's MaxRSS on Myriad counts page cache too and reads higher (plan Sec. 2.12, 2.15).
+memory_safety_factor = 1.25
+
+# One Julia thread and one BLAS thread per task.
+[execution]
+julia_threads = 1
+blas_threads = 1
