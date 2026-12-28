@@ -26,7 +26,10 @@ const TRAINING_REPORT = Module(:TrainingReportScript)
 Base.include(TRAINING_REPORT, joinpath(@__DIR__, "mpc_training_report.jl"))
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "execution.jl"))
 
-const TOP_ENTRIES = ("seed", "execution", "inputs", "criteria", "runs", "determinism", "machines", "sizing")
+const TOP_ENTRIES = ("seed", "execution", "inputs", "criteria", "runs", "determinism", "machines", "sizing", "gate")
+# The optional [gate] table: the run IDs of the UKF run and of its NoCorrection twin (filter
+# plan question 6; CL55).
+const GATE_ENTRIES = ("ukf", "twin")
 const INPUT_ENTRIES = ("array_manifest", "array_check", "sacct_export", "backup_log", "timed_budget_run")
 const CRITERIA_ENTRIES = (
     "b_fp_mol", "memory_fraction", "cost_cycles", "cost_rungs", "cost_machine", "qos_walltime_s", "qos_fraction", "delta_Pu",
@@ -71,6 +74,9 @@ const CP8_HEADER = [
 const DELTA_BAND_HEADER = ["id", "cycle", "point", "Pu", "Re_omega", "band_candidates", "band_best_Re_omega", "gap_Re_omega"]
 const CP9_HEADER = ["id", "cycles_used", "autocorr_Pu_lag1", "mean_Pu", "mean_Re", "mean_Re_omega"]
 const CRITERIA_HEADER = ["criterion", "status", "value", "limit", "detail"]
+const GATE_HEADER = [
+    "inventory", "ukf_max_mol", "twin_max_mol", "ukf_mean_mol", "twin_mean_mol", "no_worse",
+]
 
 """
     csv_fields(line::AbstractString) -> Vector{String}
@@ -239,7 +245,9 @@ The checked report config:
   to `root`, each refused if it is not a directory there;
 - `determinism` (CP4) and `machines` (CP7, the Mac run first): two run IDs each;
   `sizing` (CP9): run IDs; each optional, and an ID not among the runs leaves its
-  criterion not evaluated.
+  criterion not evaluated;
+- `gate`, the optional `[gate]` table's `ukf` and `twin` run IDs (CL55), `nothing`
+  without it; an ID not among the runs leaves the gate not evaluated.
 Unknown entries are refused everywhere.
 """
 function report_settings(config::AbstractDict, root::AbstractString, repository::AbstractString)
@@ -303,10 +311,20 @@ function report_settings(config::AbstractDict, root::AbstractString, repository:
         (; id = String(id), machine = String(machine), directory = String(directory))
     end
     allunique(run.id for run in runs) || throw(ArgumentError("[[runs]] lists an id twice"))
+    gate = if haskey(config, "gate")
+        table = config_table(config, "gate")
+        check_known_entries(table, GATE_ENTRIES; table_name = "gate")
+        ids = [get(table, name, nothing) for name in GATE_ENTRIES]
+        all(id -> id isa AbstractString, ids) ||
+            throw(ArgumentError("[gate] ukf and twin must be run IDs, got $(repr(ids))"))
+        (; ukf = String(ids[1]), twin = String(ids[2]))
+    else
+        nothing
+    end
     return (;
         job_memory, array_check = given("array_check"; directory = true), sacct_export = given("sacct_export"),
         backup_log = given("backup_log"), timed_budget, limits, runs, determinism = run_list(config, "determinism", 2),
-        machines = run_list(config, "machines", 2), sizing = run_list(config, "sizing", nothing),
+        machines = run_list(config, "machines", 2), sizing = run_list(config, "sizing", nothing), gate,
     )
 end
 
@@ -650,6 +668,50 @@ function determinism_differences(a::AbstractString, b::AbstractString)
 end
 
 """
+    gate_result(gate::NamedTuple, by_id::AbstractDict) -> NamedTuple
+
+The gate criterion (filter plan question 6; gate rule of 27 Dec 2026; CL55) for the
+`[gate]` pair `gate` (`ukf`, `twin` run IDs) among the run summaries `by_id`: per bed
+inventory (`INVENTORY_ENTRIES`) the largest and the mean |estimate - plant| (mol) of
+each run over its estimates.csv rows after the warm-up, both call kinds (decision and
+cycle end, open point 8), and whether the UKF's largest is no larger than the twin's (a
+tie passes). Returns `(; status, value, detail, rows)`, `rows` the gate.csv rows
+(`GATE_HEADER`) and `value` the number of inventories in which the UKF is worse:
+"not evaluated" (never a pass) if either ID is not listed, the estimators are not "ukf"
+and "no_correction", or their configs differ outside `[estimator]` (these checked first,
+so that an invalid pair is never a fail), or there are no estimates after the warm-up;
+"fail" if either run of a valid pair is incomplete (a failed sigma point ends the run
+without an end time) or the UKF is worse in any inventory; "pass" otherwise.
+"""
+function gate_result(gate::NamedTuple, by_id::AbstractDict)
+    absent = [id for id in (gate.ukf, gate.twin) if !haskey(by_id, id)]
+    isempty(absent) || return (; status = "not evaluated", value = missing, detail = "[gate] runs not listed: $(join(absent, ", "))", rows = Vector{Any}[])
+    ukf, twin = by_id[gate.ukf], by_id[gate.twin]
+    (ukf.info.estimator, twin.info.estimator) == ("ukf", "no_correction") || return (;
+        status = "not evaluated", value = missing, rows = Vector{Any}[],
+        detail = "estimators $(ukf.info.estimator) and $(twin.info.estimator), not ukf and no_correction",
+    )
+    outside = (s::NamedTuple) -> filter(pair -> first(pair) != "estimator", TOML.parsefile(joinpath(s.path, "config.toml")))
+    outside(ukf) == outside(twin) ||
+        return (; status = "not evaluated", value = missing, detail = "the configs differ outside [estimator]", rows = Vector{Any}[])
+    incomplete = [s.id for s in (ukf, twin) if !s.complete]
+    isempty(incomplete) || return (; status = "fail", value = missing, detail = "incomplete: $(join(incomplete, ", "))", rows = Vector{Any}[])
+    (isempty(ukf.estimates) || isempty(twin.estimates)) &&
+        return (; status = "not evaluated", value = missing, detail = "no estimates after the warm-up", rows = Vector{Any}[])
+    errors = (s::NamedTuple, name::AbstractString) -> [abs(number(e, "estimate_$(name)_mol") - number(e, "plant_$(name)_mol")) for e in s.estimates]
+    rows = Vector{Any}[]
+    for name in INVENTORY_ENTRIES
+        u, t = errors(ukf, name), errors(twin, name)
+        push!(rows, Any[name, maximum(u), maximum(t), mean_or_missing(u), mean_or_missing(t), maximum(u) <= maximum(t)])
+    end
+    worse = [row[1] for row in rows if !row[end]]
+    return (;
+        status = isempty(worse) ? "pass" : "fail", value = length(worse), rows,
+        detail = isempty(worse) ? "gate.csv" : "gate.csv; worse in $(join(worse, ", "))",
+    )
+end
+
+"""
     reported(name::AbstractString, evaluated::Bool, value::Any, detail::AbstractString, absent::AbstractString) -> Vector{Any}
 
 A criteria.csv row of a reported criterion: "reported" with `value` and `detail` if
@@ -690,7 +752,9 @@ from the run directories in `root` into a new run directory, and return it. Outp
   - CP8 (real time): the most candidates of any decision at most W21b's timed budget;
   - CP8: reported (cp8.csv, delta_band.csv);
   - CP9 (SD Pu), (SD Re), (SD Re_omega): reported, the sample SD (n - 1) over the
-    `[sizing]` runs of their means.
+    `[sizing]` runs of their means;
+  - Gate, only with a `[gate]` table (`gate_result`): pass, fail or not evaluated, the
+    value the number of inventories in which the UKF is worse; with it `gate.csv`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
@@ -799,6 +863,11 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     for (name, column) in (("CP9 (SD Pu)", 4), ("CP9 (SD Re)", 5), ("CP9 (SD Re_omega)", 6))
         value = sizing ? sample_sd([cp9_row(by_id[id])[column] for id in settings.sizing]) : missing
         push!(rows, reported(name, sizing, value, "cp9.csv; runs $(join(settings.sizing, ", "))", absent_runs("sizing", settings.sizing) * " (two or more, with cycles after the warm-up)"))
+    end
+    if settings.gate !== nothing
+        gate = gate_result(settings.gate, by_id)
+        write_output(run, "gate.csv", csv_text(GATE_HEADER, gate.rows))
+        push!(rows, Any["Gate", gate.status, gate.value, 0, gate.detail])
     end
     write_output(run, "criteria.csv", csv_text(CRITERIA_HEADER, rows))
     finish_run(run)

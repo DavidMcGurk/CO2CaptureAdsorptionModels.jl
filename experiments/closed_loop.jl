@@ -756,7 +756,8 @@ end
     main(config_path::AbstractString) -> String
 
 One closed-loop run from the config at `config_path` (`closed_loop_settings`, every check
-before the run directory is made): the plant's start ([initial]); for the controlled rungs,
+before the run directory is made): the plant's start ([initial]), written to
+`plant_start.bin` (filter plan UF46, open point 5 (a)); for the controlled rungs,
 the controller model's Newton start (`controller_start`, written to `controller_start.bin`)
 given to the estimator of [estimator] kind (`FullState`, `NoCorrection` or, with the
 policy's own pool, `UnscentedFilter`, on the controller model), a worker pool of
@@ -794,6 +795,7 @@ function main(config_path::AbstractString)
         else
             initial_plant_state(model)
         end
+        write_states(run, "plant_start.bin", [state])
         for (file, columns) in (
                 ("cycles.csv", CYCLE_COLUMNS), ("decisions.csv", DECISION_COLUMNS), ("candidates.csv", CANDIDATE_COLUMNS),
                 ("estimates.csv", ESTIMATE_COLUMNS), ("decision_timing.csv", DECISION_TIMING_COLUMNS),
