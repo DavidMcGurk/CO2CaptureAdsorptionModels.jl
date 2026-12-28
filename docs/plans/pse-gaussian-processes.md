@@ -390,6 +390,27 @@ Implementation choices that the results do not depend on, recorded without askin
 - **SD14 (a), pilot physics.** The design's `physics` is the W19 pilot config instead of mpc_predictions_smoke.toml: a pilot config must have the closed loop's numerics (B2), and the smoke config's N = 5 differs from W21c's N = 30.
 - **PF17, exact list and manifest scope.** The exact `gp_configs` list names decisions_pilot_1/2.toml, decisions_report_smoke.toml, decisions_smoke.toml and decisions_timing.toml instead of a filter that let any decisions file through (and the hand-written decisions_pilot.toml that B8 replaced); the pilot manifest is in `array_manifests` with its expected list, and the manifest branch applies only to files under experiments/configs/gp/decisions/<set>/cluster/.
 
+### 11.8 Test list 8: physics tables from a W19 batch (approved 2026-12-28)
+
+The W19 official set is 138 run directories, one `predictions.csv` each, listed in an array-check `batch.toml`. `[inputs] physics` names either a `predictions.csv` (as before) or a W19 batch file; with a batch file, `[inputs] physics_runs_root` (required) gives the folder holding the member run directories, found by basename as `runs_root` does for the launch runs. `read_physics_batch` merges the members' tables. `gp_fit`, `gp_evaluate`, `gp_learning_curve`, `restore_fit_run` and the single-decision check of the fits' physics accept both forms; `--results-root` redirects `physics_runs_root` as it does the launch paths.
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| PB1 | Merge | on a fixture batch of 3 small W19-format run directories, the merged table equals the union of the three `read_physics` tables, key for key, bit for bit | construction |
+| PB2 | Refusals, each naming the offending item | batch `failed = true`; non-empty `problems`; a member dirty or not on origin/main (pilot and kept purposes only); a member directory missing; a member without `predictions.csv` or without an end time; a key in two members; members whose `[controller.numerics]` or state source differ | construction |
+| PB3 | Fit end to end | an M3 fit with `physics` = the batch writes the same `fit.toml`, byte for byte, as with one concatenated `predictions.csv` | construction |
+| PB4 | Single-file form unchanged | the existing M2-M4 fit tests (GM, GF) pass unchanged | regression |
+| PB5 | Other readers | one smoke each: `restore_fit_run`, `gp_evaluate`, `gp_learning_curve` and the single-decision `check_fit_physics` with the batch form; `--results-root` redirects `physics_runs_root` | construction |
+
+Each test is run once against deliberately wrong code.
+
+#### Test edits during implementation, with reasons (recorded 2026-12-28)
+
+- **PB3, wall-clock line.** fit.toml is compared line for line without its `fit_seconds` line, the fit's wall-clock time, which differs between any two fits; the test also asserts that the line occurs exactly once (test/gp_models.jl). Every other line matches byte for byte.
+- **PB5, gp_evaluate summary.** summary.toml is compared without its `fit_run` entry, which names the two (different) fit run directories; the test asserts that the entry names each fit's run directory, and every other entry must match (test/gp_evaluate.jl). bins.csv and calibration.csv are compared byte for byte.
+- **physics_runs_root without a batch.** `[inputs] physics_runs_root` is refused next to a predictions.csv (`gp_physics_table`) and, in an evaluation, next to an empty `physics` (no reference table), so a stray entry is never silently ignored. The single-decision check of a batch fit without `physics_runs_root` refuses naming the entry, rather than looking for the members under the repository root.
+- **Dirty members outside the single-decision check.** Fit, evaluation and learning-curve configs read batch members whatever their `dirty` and `on_origin_main`; only the single-decision check refuses them, for pilot and kept configs, as PB2 lists ("pilot and kept purposes only"): the fit, evaluation and learning-curve configs have no purpose entry.
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.
