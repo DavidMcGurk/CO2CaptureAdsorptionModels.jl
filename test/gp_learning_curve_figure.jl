@@ -3,13 +3,15 @@
 # (LF1), the refusals (LF2), the run directory (LF3) and the configs (LF4; the committed
 # configs also pass PF17 in haghpanah2013/experiment_config.jl). Every expected value is
 # fixed by the fixture's construction (gp_learning_curve_figure_helpers.jl), not by running
-# the code. Nothing in the repository changes; runs write under mktempdir().
+# the code. Test list 10 of the plan (Sec. 11.10): the learning runs read from the results
+# root in use (RR8). Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using SHA: sha256
 using Test
 using TOML
 
 @isdefined(lf_fixture) || include("gp_learning_curve_figure_helpers.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 @isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
 
 const LF_HEADER = "output,plant,n,measure,mean,min,max"
@@ -173,4 +175,26 @@ end
     no_seed = deepcopy(smoke)
     delete!(no_seed, "seed")
     @test_throws ArgumentError lf_call(sandbox, :figure_settings, no_seed)
+end
+
+@testset "RR8: with its learning runs relative results/ paths, the figure run reads them from RESULTS_ROOT, writes its run there and a figure_data.csv byte-identical to the absolute-path run's; sources.toml maps each run back to its config entry as given [PSE GP plan test list 10, RR8]" begin
+    mktempdir() do parent
+        results = rr_results_root(parent)
+        runs = lf_fixture(joinpath(results, "runs"))
+        absolute = [runs["Pu"], runs["Re"], runs["beta"]]
+        relative = [rr_relative(d, results) for d in absolute]
+        @test all(rr_absent, relative)
+        with_absolute = lf_run(lf_figure_config(parent, absolute; name = "absolute"), joinpath(parent, "absolute"))
+        path = lf_figure_config(parent, relative; name = "relative")
+        with_relative = rr_run("gp_learning_curve_figure.jl", path, results)
+        @test dirname(with_relative) == results
+        @test read(joinpath(with_relative, "config.toml")) == read(path)
+        @test read(joinpath(with_relative, "figure_data.csv")) == read(joinpath(with_absolute, "figure_data.csv"))
+        sources = TOML.parsefile(joinpath(with_relative, "sources.toml"))["runs"]
+        @test [s["output"] for s in sources] == ["Pu", "Re", "beta"]
+        @test [s["directory"] for s in sources] == relative
+        @test [s["run_id"] for s in sources] == basename.(absolute)
+        @test [s["curve_sha256"] for s in sources] == [bytes2hex(open(sha256, joinpath(d, "curve.csv"))) for d in absolute]
+        @test [s["config_sha256"] for s in sources] == [bytes2hex(open(sha256, joinpath(d, "config.toml"))) for d in absolute]
+    end
 end

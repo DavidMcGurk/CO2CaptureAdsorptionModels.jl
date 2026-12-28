@@ -3,7 +3,8 @@
 # configs, its report experiments/gp_single_decisions_report.jl and the member-config tool
 # tools/gp_single_decisions_configs.jl; rows SD1, SD3, SD5 (the physics call), SD6-SD14.
 # SD2, SD4 and SD5's evaluator rows are in test/gp_data.jl, test/gp_models.jl. Test list 8
-# (Sec. 11.8): check_fit_physics with a W19 physics batch (PB5, without the fixture). The fixture
+# (Sec. 11.8): check_fit_physics with a W19 physics batch (PB5, without the fixture). Test list
+# 10 (Sec. 11.10): the fits and their inputs read from the results root in use (RR5). The fixture
 # is that of test/gp_single_decisions_helpers.jl, all under mktempdir(); runs write under
 # temporary results roots; nothing is written in the repository and nothing reads results/.
 # Expected values come from the source runs' own files, the package's verified functions
@@ -1451,5 +1452,71 @@ end
     for kind in ("rates_full_state.csv", "recovery_full_state.csv")
         @test read(joinpath(reports[one], kind)) == read(joinpath(reports[ab], kind))
         @test read(joinpath(reports[one], kind)) == read(joinpath(reports[ba], kind))
+    end
+end
+
+@testset "RR5: with its fits relative results/ paths the smoke config (stub physics, purpose kept) reads them from RESULTS_ROOT and gives the absolute-path run's decisions, candidates, reproduction and sources; fit runs absolute with launch inputs relative do not trip the different-launches check [PSE GP plan test list 10, RR5]" begin
+    mktempdir() do parent
+        f = sd_rr_fixture(parent)
+        outputs = ("Pu", "Re", "beta")
+        relative_inputs = (m::AbstractString) -> Dict(k => rr_relative(v, f.results) for (k, v) in f.fit_inputs(m))
+        relocate = function (entries::Function)
+            for m in f.models, o in outputs
+                rr_relocate!(joinpath(f.fits[m][o], "config.toml"), entries(m, o))
+            end
+        end
+        config = function (fits::AbstractDict)
+            change = (c::AbstractDict) -> (c["purpose"] = "kept"; c["inputs"]["physics"] = f.physics_config; c["inputs"]["slice"] = [1, 1]; c)
+            return sd_config(; models = f.models, fits, change)
+        end
+        hooks = (; physics = sd_stub_physics(sd_recorder()))
+        main = sandbox_global(sd_script(), :main)
+        # Case 1: every path absolute, then the fits and every path in their configs relative.
+        relocate((m, o) -> f.fit_inputs(m))
+        with_absolute = sd_main(config(f.fits), mktempdir(); hooks = sd_hooks(hooks))
+        relative_fits = Dict(m => Dict(o => rr_relative(f.fits[m][o], f.results) for o in outputs) for m in f.models)
+        @test all(rr_absent, [v for m in f.models for v in values(relative_fits[m])])
+        @test all(rr_absent, [v for m in f.models for v in values(relative_inputs(m))])
+        relocate((m, o) -> relative_inputs(m))
+        relative_config = config(relative_fits)
+        with_relative = withenv("RESULTS_ROOT" => f.results) do
+            Base.invokelatest(main, relative_config; repository = SD_ROOT, hooks = sd_hooks(hooks))
+        end
+        @test dirname(with_relative) == f.results
+        decisions = sd_table(joinpath(with_relative, "decisions.csv"))
+        @test Set(r["model"] for r in decisions) == Set(["M1", "M2", SD_REFERENCE])
+        # decisions.csv, candidates.csv and reproduction.csv have no wall-clock column
+        # (timing.csv holds the wall times): every column must match.
+        for file in ("decisions.csv", "candidates.csv", "reproduction.csv")
+            @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
+        end
+        timing = [readlines(joinpath(d, "timing.csv")) for d in (with_absolute, with_relative)]
+        @test timing[1][1] == timing[2][1] && length(timing[1]) == length(timing[2])
+        sources = [TOML.parsefile(joinpath(d, "sources.toml")) for d in (with_absolute, with_relative)]
+        @test sources[2]["fits"] == sources[1]["fits"] == Dict(m => Dict(o => basename(f.fits[m][o]) for o in outputs) for m in f.models)
+        @test sources[2] == sources[1]
+        # Case 2: fit runs absolute, the Pu fits naming the launch by absolute paths and the
+        # others by results/ paths, the same files. A load_state hook that throws stops main
+        # after every check before the first state.
+        sentinel = "RR5: decision_inputs passed"
+        stopped = function ()
+            try
+                withenv("RESULTS_ROOT" => f.results) do
+                    stop = sd_hooks(merge(hooks, (; load_state = (path, record, ncells) -> error(sentinel))))
+                    Base.invokelatest(main, config(f.fits); repository = SD_ROOT, hooks = stop)
+                end
+            catch caught
+                return sprint(showerror, caught)
+            end
+            return ""
+        end
+        relocate((m, o) -> o == "Pu" ? merge(relative_inputs(m), f.launch) : relative_inputs(m))
+        message = stopped()
+        @test occursin(sentinel, message)
+        @test !occursin("different launches", message)
+        # Control: with the Pu fits naming the fixture's own launch (other files with the same
+        # content), the check fires.
+        relocate((m, o) -> o == "Pu" ? merge(relative_inputs(m), sd_fixture().launch) : relative_inputs(m))
+        @test occursin("the fits name different launches", stopped())
     end
 end

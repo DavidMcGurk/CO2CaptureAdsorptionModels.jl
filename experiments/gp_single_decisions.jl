@@ -19,8 +19,10 @@
 # t_solve, Pu_min, omega, the scales and the NOMAD settings come from the named closed-loop
 # config, the controller numerics from the named mpc_predictions config. With purpose
 # "timing" the run instead times one search per state, model and margin on the first k
-# states, without plant cycles (plan Sec. 9). Paths in the config are relative to the
-# repository root or absolute. Every row is labelled "perfect state information".
+# states, without plant cycles (plan Sec. 9). Paths in the config, and in the fits'
+# configs, are absolute or relative: a relative path whose first component is `results` is
+# read from the results root in use (`gp_path` with `results_root`), any other from the
+# repository root. Every row is labelled "perfect state information".
 #
 #     julia --project experiments/gp_single_decisions.jl experiments/configs/gp/decisions_smoke.toml
 #
@@ -151,23 +153,24 @@ function decisions_table(config::AbstractDict, name::AbstractString, entries::Tu
 end
 
 """
-    config_path(entry::Any, name::AbstractString, repository::AbstractString) -> String
+    config_path(entry::Any, name::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> String
 
-The path `[inputs] name` = `entry` (relative to `repository` or absolute) of an existing
-file; an `ArgumentError` naming the entry and the path otherwise.
+The path `[inputs] name` = `entry` of an existing file, resolved by `gp_path` (absolute, or
+relative to `repository`, or with `results_root` a relative `results/...` path relative to
+`results_root`); an `ArgumentError` naming the entry and the path otherwise.
 """
-function config_path(entry::Any, name::AbstractString, repository::AbstractString)
+function config_path(entry::Any, name::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     (entry isa AbstractString && !isempty(entry)) || throw(ArgumentError("config [inputs]: $name must be a path, got $(repr(entry))"))
-    path = gp_path(entry, repository)
+    path = gp_path(entry, repository; results_root)
     isfile(path) || throw(ArgumentError("config [inputs]: $name = $(repr(entry)): no file $path"))
     return path
 end
 
 """
-    decisions_settings(config::AbstractDict, repository::AbstractString) -> NamedTuple
+    decisions_settings(config::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
-The checked config of a run, reading the named closed-loop and physics configs in
-`repository` and nothing else (no results/, no fit, no states file):
+The checked config of a run, reading the named closed-loop and physics configs and nothing
+else (no fit, no states file); its paths are resolved by `config_path` with `results_root`:
 - `seed`, `purpose` (smoke, pilot, kept or timing) and `state_source` (full_state;
   no_correction is refused until W19's no_correction pass exists);
 - `states` (`entry` as given, `path`) and `slice` ([first, last] rows, 1-based);
@@ -190,7 +193,7 @@ than timing or missing with it, and for timing a cache on or threads or workers 
 numerics (B2 of the PR 2 design; the fits' physics runs are checked by `fit_runs`). Test
 list 6, SD1.
 """
-function decisions_settings(config::AbstractDict, repository::AbstractString)
+function decisions_settings(config::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     purpose_value = get(config, "purpose", nothing)
     known = (TOP_ENTRIES..., (purpose_value == "timing" || haskey(config, "timing") ? ("timing",) : ())...)
     unknown = sort!([String(k) for k in keys(config) if !(k in known)])
@@ -212,13 +215,13 @@ function decisions_settings(config::AbstractDict, repository::AbstractString)
     )
 
     inputs = decisions_table(config, "inputs", INPUT_ENTRIES)
-    states_path = config_path(inputs["states"], "states", repository)
+    states_path = config_path(inputs["states"], "states", repository; results_root)
     slice = inputs["slice"]
     (slice isa AbstractVector && length(slice) == 2 && all(s -> s isa Integer && !(s isa Bool), slice) && 1 <= slice[1] <= slice[2]) ||
         throw(ArgumentError("config [inputs]: slice must be [first, last] rows with 1 <= first <= last, got $(repr(slice))"))
-    closed_loop_path = config_path(inputs["closed_loop"], "closed_loop", repository)
+    closed_loop_path = config_path(inputs["closed_loop"], "closed_loop", repository; results_root)
     cl = CLOSED_LOOP.closed_loop_settings(TOML.parsefile(closed_loop_path))
-    physics_path = config_path(inputs["physics"], "physics", repository)
+    physics_path = config_path(inputs["physics"], "physics", repository; results_root)
     numerics = PREDICTIONS.prediction_settings(TOML.parsefile(physics_path)).numerics
 
     fits = get(config, "fits", nothing)
@@ -326,7 +329,7 @@ function read_states(path::AbstractString)
 end
 
 """
-    fit_runs(settings::NamedTuple, repository::AbstractString) -> NamedTuple
+    fit_runs(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
 The fits of the config, restored and checked: `fits` (model => (; Pu, Re, beta) of
 `GPFit`), `ids` (model => output => fit run ID), `restored` (model => output =>
@@ -337,9 +340,11 @@ for every fit). Before a fit is restored: its fit.toml kind is the model, its ou
 output key, its config's state_source the config's, an M2-M4 fit names a physics table and
 every input is one of the state's or the decision's. After: all fits name one launch and
 have one y_feed range; for purposes pilot and kept, `check_fit_physics` (B2 of the PR 2
-design). `ArgumentError` naming the fit and the value otherwise. Test list 6, SD1.
+design). The fit run directories, the paths in the fits' configs and their launch paths
+(compared after resolution) are resolved by `gp_path` with `results_root`. `ArgumentError`
+naming the fit and the value otherwise. Test list 6, SD1.
 """
-function fit_runs(settings::NamedTuple, repository::AbstractString)
+function fit_runs(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     known_inputs = Set(keys(CO2CaptureAdsorptionModels.GP_INPUTS))
     fits = Dict{String, NamedTuple}()
     ids = Dict{String, Dict{String, String}}()
@@ -348,7 +353,7 @@ function fit_runs(settings::NamedTuple, repository::AbstractString)
     for m in settings.models
         ids[m], restored[m] = Dict{String, String}(), Dict{String, Any}()
         for o in OUTPUTS
-            directory = gp_path(getfield(settings.fit_paths[m], Symbol(o)), repository)
+            directory = gp_path(getfield(settings.fit_paths[m], Symbol(o)), repository; results_root)
             id = basename(normpath(directory))
             what = "fit $id ([fits.$m] $o)"
             isfile(joinpath(directory, "fit.toml")) || throw(ArgumentError("$what: no fit run at $directory"))
@@ -366,10 +371,10 @@ function fit_runs(settings::NamedTuple, repository::AbstractString)
                 input in known_inputs ||
                     throw(ArgumentError("$what: input $input is neither the decision's nor one of the state's (gp_fixed)"))
             end
-            r = restore_fit_run(directory, repository)
+            r = restore_fit_run(directory, repository; results_root)
             ids[m][o], restored[m][o] = id, r
             inputs = r.settings.inputs
-            launches[id] = Tuple(gp_path(inputs[k], repository) for k in ("batch", "run_list", "runs_root", "split"))
+            launches[id] = Tuple(gp_path(inputs[k], repository; results_root) for k in ("batch", "run_list", "runs_root", "split"))
             ranges[id] = extrema(s.y_feed for s in r.training)
             fitting[id] = r.settings.model["fit_runs"] == "fitting" ? Set(r.runs.fitting) : union(r.runs.fitting, r.runs.validation)
         end
@@ -381,12 +386,12 @@ function fit_runs(settings::NamedTuple, repository::AbstractString)
     allequal(values(ranges)) ||
         throw(ArgumentError("the fits' y_feed ranges differ: $(join(("$k: $v" for (k, v) in sort!(collect(ranges))), "; "))"))
     runs = restored[first(settings.models)]["Pu"].runs
-    check_fit_physics(settings, restored, runs, repository)
+    check_fit_physics(settings, restored, runs, repository; results_root)
     return (; fits, ids, restored, runs, fitting, range = first(values(ranges)))
 end
 
 """
-    check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::NamedTuple, repository::AbstractString) -> Nothing
+    check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Nothing
 
 For purposes pilot and kept (B2 of the PR 2 design): each M2-M4 fit's physics table is the
 predictions.csv of a finished mpc_predictions run whose `[controller.numerics]` and
@@ -396,9 +401,10 @@ W19 batch file (`physics_is_batch`) has each member run checked so, the members 
 under its `physics_runs_root` (required) by `physics_batch_members` with `require_clean` (each
 member `dirty = false` and `on_origin_main = true`; test list 8, PB2, PB5). An
 `ArgumentError` naming the fit and the table (and the member) otherwise. Smoke and timing
-configs are not checked.
+configs are not checked. The tables, batch files and runs roots are resolved by `gp_path`
+with `results_root`.
 """
-function check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::NamedTuple, repository::AbstractString)
+function check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     settings.purpose in ("pilot", "kept") || return nothing
     launch_ids = Set(i.run_id for i in runs.infos)
     for (m, outputs) in restored, (o, r) in outputs
@@ -406,18 +412,18 @@ function check_fit_physics(settings::NamedTuple, restored::AbstractDict, runs::N
         inputs = r.settings.inputs
         fit = "[fits.$m] $o"
         if physics_is_batch(inputs["physics"])
-            batch = gp_path(inputs["physics"], repository)
+            batch = gp_path(inputs["physics"], repository; results_root)
             runs_root = get(inputs, "physics_runs_root", "")
             (runs_root isa AbstractString && !isempty(runs_root)) ||
                 throw(ArgumentError("$fit: physics $batch is a W19 batch file, which needs physics_runs_root (the folder of its run directories)"))
             members = try
-                physics_batch_members(batch, gp_path(runs_root, repository); require_clean = true)
+                physics_batch_members(batch, gp_path(runs_root, repository; results_root); require_clean = true)
             catch error
                 error isa ArgumentError ? throw(ArgumentError("$fit: $(error.msg)")) : rethrow()
             end
             targets = [("$fit: physics batch $batch, member $(x.label) ($(x.name))", x.directory) for x in members]
         else
-            table = gp_path(inputs["physics"], repository)
+            table = gp_path(inputs["physics"], repository; results_root)
             what = "$fit: physics table $table"
             basename(table) == "predictions.csv" && isfile(joinpath(dirname(table), "provenance.toml")) ||
                 throw(ArgumentError("$what is not the predictions.csv of an mpc_predictions run"))
@@ -511,7 +517,7 @@ function source_run(info::GPRunInfo, settings::NamedTuple, tables::NamedTuple)
 end
 
 """
-    decision_inputs(settings::NamedTuple, repository::AbstractString) -> NamedTuple
+    decision_inputs(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
 Everything a run reads besides its configs, checked before a run directory is made:
 `fits`, `fit_ids`, `range` and `fitting` (`fit_runs`), `sources` (run ID => `source_run`)
@@ -522,11 +528,11 @@ refused, naming it, unless the slice lies
 inside the states file and the state's run is a test run of the fits' launch (class test,
 stem in the split's test set) and among no fit's fitting runs, and its points.csv row is
 a decision point, not in a warm-up cycle, admissible, with committed t_ads >= tau + t_solve
-(s; the study's t_solve), and for stratum 2 has y_feed (1) inside the fits' range. Test
-list 6, SD1 and SD3.
+(s; the study's t_solve), and for stratum 2 has y_feed (1) inside the fits' range. The
+fits are read by `fit_runs` with `results_root`. Test list 6, SD1 and SD3.
 """
-function decision_inputs(settings::NamedTuple, repository::AbstractString)
-    fitted = fit_runs(settings, repository)
+function decision_inputs(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    fitted = fit_runs(settings, repository; results_root)
     rows = read_states(settings.states.path)
     first_row, last_row = settings.slice
     last_row <= length(rows) || throw(
@@ -1133,16 +1139,17 @@ fails in the plant, ends the run with an error naming it, after its reproduction
 without `finish_run`. With
 purpose timing, `timed_state` on the first `[timing] states` states instead, then
 decision_timing_summary.csv and hardware.toml. `hooks` replace the script's calls
-(`default_hooks`).
+(`default_hooks`). Input paths are resolved with `results_root = root` (`gp_path`): a
+relative path whose first component is `results` is read from the results root in use.
 """
 function main(
         config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root(),
         hooks::NamedTuple = default_hooks(),
     )
     config = TOML.parsefile(config_path)
-    settings = decisions_settings(config, repository)
+    settings = decisions_settings(config, repository; results_root = root)
     apply_execution(config)
-    inputs = decision_inputs(settings, repository)
+    inputs = decision_inputs(settings, repository; results_root = root)
     run = start_run("gp_single_decisions", config_path; root, repository, state_source = settings.state_source)
     write_output(run, "sources.toml", sources_text(settings, inputs))
     if settings.timing !== nothing

@@ -3,8 +3,9 @@
 # evaluation samples and domain (GV2), the bins in y_feed (GV3), the errors per bin (GV4),
 # the plant groups (GV5), the physics reference (GV6), the regions (GV7), the per-run
 # calibration and its spread (GV8) and the smoke run (GV9); test list 8 (Sec. 11.8): a fit
-# and an evaluation with a W19 physics batch (PB5). Nothing in the repository changes; runs
-# write under mktempdir().
+# and an evaluation with a W19 physics batch (PB5); test list 10 (Sec. 11.10): an evaluation
+# reading its results/ inputs from the results root in use (RR4). Nothing in the repository
+# changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using Test
@@ -13,6 +14,7 @@ using TOML
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 @isdefined(gp_settings) || include("gp_sparse_helpers.jl")
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 
 """
     gv_sandbox() -> Module
@@ -357,4 +359,40 @@ end
         error isa ArgumentError ? error.msg : rethrow()
     end
     @test occursin("physics_runs_root", message) && occursin("physics", replace(message, "physics_runs_root" => ""))
+end
+
+@testset "RR4: an M3 evaluation whose fit run and physics batch are relative results/ paths reads them from RESULTS_ROOT, writes its run there, records its [inputs] as given, and writes bins, calibration and summary byte-identical to the absolute-path run, naming the same fit run [PSE GP plan test list 10, RR4]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    mktempdir() do parent
+        results = rr_results_root(parent)
+        launch = gm_fixture(mkpath(joinpath(results, "launch")))
+        physics = pb_physics(mkpath(joinpath(results, "physics")), launch)
+        batch = Dict("physics" => physics.batch, "physics_runs_root" => physics.runs_root)
+        m3 = (c::AbstractDict) -> (c["model"]["kind"] = "M3"; merge!(c["inputs"], batch); c)
+        fit = gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(results, "fits")); fixture = _ -> launch, change = m3)
+        config = TOML.parsefile(joinpath(repository, "experiments", "configs", "gp", "evaluate_smoke.toml"))
+        absolute = merge(batch, Dict("fit_run" => fit))
+        relative = Dict(k => rr_relative(v, results) for (k, v) in absolute)
+        @test all(rr_absent, values(relative))
+        main = rr_main("gp_evaluate.jl")
+        absolute_path = rr_write(joinpath(parent, "absolute", "evaluate_smoke.toml"), merge!(deepcopy(config), Dict("inputs" => merge(config["inputs"], absolute))))
+        with_absolute = Base.invokelatest(main, absolute_path; root = mkpath(joinpath(parent, "absolute", "results")))
+        # The fit's own config then names its launch and physics batch by results/ paths too,
+        # readable only through the results root.
+        fit_inputs = merge(launch, batch)
+        fit_relative = Dict(k => rr_relative(v, results) for (k, v) in fit_inputs)
+        @test all(rr_absent, values(fit_relative))
+        rr_relocate!(joinpath(fit, "config.toml"), fit_relative)
+        relative_path = rr_write(joinpath(parent, "relative", "evaluate_smoke.toml"), merge!(deepcopy(config), Dict("inputs" => merge(config["inputs"], relative))))
+        with_relative = rr_run("gp_evaluate.jl", relative_path, results)
+        @test dirname(with_relative) == results
+        @test TOML.parsefile(joinpath(with_relative, "config.toml"))["inputs"] == TOML.parsefile(relative_path)["inputs"]
+        @test "physics_rmse" in split(readline(joinpath(with_relative, "bins.csv")), ',')
+        # The evaluation records no wall-clock time in these files.
+        for file in ("bins.csv", "calibration.csv", "summary.toml")
+            @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
+        end
+        @test TOML.parsefile(joinpath(with_relative, "summary.toml"))["fit_run"] == basename(fit)
+        @test TOML.parsefile(joinpath(with_relative, "summary.toml"))["kind"] == "M3"
+    end
 end

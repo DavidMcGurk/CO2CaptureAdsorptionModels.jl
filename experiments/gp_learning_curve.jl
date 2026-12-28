@@ -174,17 +174,20 @@ end
 
 Run the learning curves of the config at `config_path` and return the run directory. The
 config's seed feeds one `StableRNG`, drawn from in this order: the nominal fit
-(`gp_fit_once`: thinning, inducing inputs, restart points), then `learning_plans`.
+(`gp_fit_once`: thinning, inducing inputs, restart points), then `learning_plans`. The
+input paths are resolved by `gp_path` with `results_root = root`: a relative path whose
+first component is `results` is read from the results root in use, any other relative
+path from `repository`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
     settings = learning_settings(config)
     apply_execution(config)
-    runs = gp_launch_runs(settings.inputs, repository)
+    runs = gp_launch_runs(settings.inputs, repository; results_root = root)
     base_samples = gp_run_samples(filter(i -> i.plant == LC_BASE_PLANT, runs.infos), union(runs.fitting, runs.validation))
     isempty(base_samples) && throw(ArgumentError("the base plant $LC_BASE_PLANT has no training run"))
     plants = [learning_plant(runs, p) for p in settings.plants]
-    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository)
+    table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository; results_root = root)
     output, inputs, levels = settings.model["output"], settings.model["inputs"], settings.coverage_levels
     run = start_run("gp_learning_curve", config_path; root, repository)
     rng = run_rng(config)

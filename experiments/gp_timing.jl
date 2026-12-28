@@ -103,18 +103,21 @@ fit_kind(directory::AbstractString) = TOML.parsefile(joinpath(directory, "fit.to
 """
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
-Run the timing of the config at `config_path` and return its run directory.
+Run the timing of the config at `config_path` and return its run directory. The fit runs,
+and the paths in their configs, are resolved by `gp_path` with `results_root = root`: a
+relative path whose first component is `results` is read from the results root in use,
+any other relative path from `repository`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
     settings = timing_settings(config)
-    directories = [gp_path(r, repository) for r in settings.fit_runs]
+    directories = [gp_path(r, repository; results_root = root) for r in settings.fit_runs]
     for d in directories
         kind = fit_kind(d)
         kind == "M1" || throw(ArgumentError("$d: a fit of kind $kind; only M1 is timed until the physics prediction's timing is decided (plan Sec. 11.5)"))
     end
     apply_execution(config)
-    restored = [restore_fit_run(d, repository) for d in directories]
+    restored = [restore_fit_run(d, repository; results_root = root) for d in directories]
     run = start_run("gp_timing", config_path; root, repository)
     rng = run_rng(config)
     timing_rows, summary_rows, block_rows = Vector{Any}[], Vector{Any}[], Vector{Any}[]

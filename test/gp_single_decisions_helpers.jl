@@ -36,6 +36,7 @@ using TOML
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
 @isdefined(smoke_session_config) || include("haghpanah2013/smoke_helpers.jl")
 @isdefined(call_sandbox) || include("sandbox.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 
 """
     gm_fits(kind::Symbol, rng::StableRNG) -> NamedTuple
@@ -780,4 +781,39 @@ function sd_busy(seconds::Real)
     while (time_ns() - t0) / 1.0e9 < seconds
     end
     return nothing
+end
+
+"""
+    sd_rr_fixture(parent::AbstractString) -> NamedTuple
+
+The inputs of RR5 (PSE GP plan, test list 10) under a results root nested in `parent`
+(`rr_results_root`): copies of the fixture launch's batch, run list and split with its runs
+root linked (`launch`, absolute paths); a copy of the fixture's W19 run whose
+predictions.csv is the fixture's stub table and whose `[controller.numerics]` are the W21c
+member config's (`w19_table`), so that the M2 fits pass the purpose-kept physics check and
+restore as fitted; copies of the fixture's M1 and M2 fit runs (`fits`, model => output =>
+directory). Also `results`, `models`, `physics_config` (`sd_physics_config` of the W21c
+numerics) and `fit_inputs(model)`, the `[inputs]` entries of a fit's config that name
+files (launch, and the W19 table for M2).
+"""
+function sd_rr_fixture(parent::AbstractString)
+    fixture = sd_fixture()
+    results = rr_results_root(parent)
+    launch_dir = mkpath(joinpath(results, "launch"))
+    launch = Dict(k => joinpath(launch_dir, basename(v)) for (k, v) in fixture.launch)
+    foreach(k -> cp(fixture.launch[k], launch[k]), ("batch", "run_list", "split"))
+    symlink(fixture.launch["runs_root"], launch["runs_root"])
+    w19 = joinpath(mkpath(joinpath(results, "w19")), basename(dirname(fixture.w19)))
+    cp(dirname(fixture.w19), w19)
+    cp(fixture.physics, joinpath(w19, "predictions.csv"); force = true)
+    numerics = TOML.parsefile(SD_W21C)["controller"]["numerics"]
+    w19_config = TOML.parsefile(joinpath(w19, "config.toml"))
+    w19_config["controller"]["numerics"] = deepcopy(numerics)
+    sd_write_toml(joinpath(w19, "config.toml"), w19_config)
+    w19_table = joinpath(w19, "predictions.csv")
+    models = ("M1", "M2")
+    fits_dir = mkpath(joinpath(results, "fits"))
+    fits = Dict(m => Dict(o => cp(fixture.fits[m][o], joinpath(fits_dir, basename(fixture.fits[m][o]))) for o in ("Pu", "Re", "beta")) for m in models)
+    fit_inputs = (m::AbstractString) -> m == "M1" ? copy(launch) : merge(launch, Dict("physics" => w19_table))
+    return (; results, launch, w19_table, models, fits, physics_config = sd_physics_config(numerics), fit_inputs)
 end

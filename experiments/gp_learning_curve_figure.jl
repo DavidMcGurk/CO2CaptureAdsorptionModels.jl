@@ -31,7 +31,9 @@ const FIGURE_SETTINGS = (("model", "kind"), ("learning", "plants"), ("learning",
     figure_settings(config::AbstractDict) -> NamedTuple
 
 The checked config of a figure-data run: `learning_runs`, a non-empty list of distinct
-learning-curve run directories (relative to the repository root or absolute). Refuses
+learning-curve run directories, absolute or relative (`main` resolves them with `gp_path`:
+a relative path whose first component is `results` from the results root in use, any other
+from the repository). Refuses
 unknown or missing entries and a missing seed.
 """
 function figure_settings(config::AbstractDict)
@@ -147,13 +149,16 @@ end
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
 Write the figure data of the learning runs of the config at `config_path` and return the
-run directory. Every run is read and checked before the run directory is made.
+run directory. Every run is read and checked before the run directory is made. The runs
+are resolved by `gp_path` with `results_root = root`: a relative path whose first
+component is `results` is read from the results root in use, any other relative path from
+`repository`; sources.toml lists each as the config gives it.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     settings = figure_settings(TOML.parsefile(config_path))
-    runs = figure_runs([learning_run(gp_path(d, repository)) for d in settings.learning_runs])
+    runs = figure_runs([learning_run(gp_path(d, repository; results_root = root)) for d in settings.learning_runs])
     rows = figure_rows(runs)
-    listed = Dict(gp_path(d, repository) => d for d in settings.learning_runs)
+    listed = Dict(gp_path(d, repository; results_root = root) => d for d in settings.learning_runs)
     sources = [
         Dict{String, Any}(
             "output" => r.output, "directory" => listed[r.directory], "run_id" => basename(normpath(r.directory)),

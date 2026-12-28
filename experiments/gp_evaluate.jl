@@ -53,15 +53,19 @@ end
 """
     main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root()) -> String
 
-Run the evaluation of the config at `config_path` and return its run directory.
+Run the evaluation of the config at `config_path` and return its run directory. The fit
+run and the physics table, and the paths in the fit's config, are resolved by `gp_path`
+with `results_root = root`: a relative path whose first component is `results` is read
+from the results root in use, any other relative path from `repository`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
     settings = evaluate_settings(config)
     apply_execution(config)
-    restored = restore_fit_run(gp_path(settings.inputs["fit_run"], repository), repository)
+    fit_run = gp_path(settings.inputs["fit_run"], repository; results_root = root)
+    restored = restore_fit_run(fit_run, repository; results_root = root)
     fit, output = restored.fit, restored.settings.model["output"]
-    reference = isempty(settings.inputs["physics"]) ? nothing : gp_physics_table(settings.inputs, repository)
+    reference = isempty(settings.inputs["physics"]) ? nothing : gp_physics_table(settings.inputs, repository; results_root = root)
     run = start_run("gp_evaluate", config_path; root, repository)
     domain = domain_samples(test_samples(restored.runs), settings.domain)
     samples = domain.kept
@@ -124,7 +128,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     write_output(run, "calibration.csv", gp_csv(cal_header, cal_rows))
 
     summary = Dict{String, Any}(
-        "fit_run" => basename(normpath(gp_path(settings.inputs["fit_run"], repository))), "kind" => string(fit.kind), "output" => output,
+        "fit_run" => basename(normpath(fit_run)), "kind" => string(fit.kind), "output" => output,
         "domain" => collect(settings.domain), "band" => collect(settings.band), "training_range" => collect(training_range),
         "evaluated" => length(samples), "evaluated_runs" => length(unique(run_ids)),
         "excluded" => Dict("below" => domain.below, "above" => domain.above, "runs_below" => domain.runs_below, "runs_above" => domain.runs_above),
