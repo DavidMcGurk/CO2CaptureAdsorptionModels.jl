@@ -1,0 +1,12 @@
+# Figure data of the M1 learning curves (docs/plans/pse-gaussian-processes.md, Sec. 7,
+# Figure): the kept M1 learning-curve runs of Pu, Re and beta (experiments/gp_learning_curve.jl;
+# runs named by the user, 2026-12-28). No randomness: the seed is recorded, not drawn
+# from. Paths are relative to the repository root.
+seed = 20261228
+
+[inputs]
+learning_runs = [
+    "results/gp_learning_curve_20261226T024424.673Z_95513e2",   # Pu
+    "results/gp_learning_curve_20261226T145705.003Z_95513e2",   # Re
+    "results/gp_learning_curve_20261226T231126.998Z_70eca53",   # beta
+]

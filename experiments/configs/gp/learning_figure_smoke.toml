@@ -1,0 +1,7 @@
+# Smoke config of experiments/gp_learning_curve_figure.jl. The tests
+# (test/gp_learning_curve_figure.jl) replace learning_runs with fixture runs under
+# mktempdir(). No randomness: the seed is recorded, not drawn from.
+seed = 20261228
+
+[inputs]
+learning_runs = ["fixture/learning_Pu", "fixture/learning_Re", "fixture/learning_beta"]
