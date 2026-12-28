@@ -387,16 +387,16 @@ function sd_states_fixture(parent::AbstractString)
 end
 
 """
-    sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states") -> String
+    sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states", results_root::Union{Nothing, AbstractString} = nothing) -> String
 
 Write `config` to `path` and run tools/gp_decision_states.jl's `main` on it in `mode`
-("states" or "report"); returns what `main` returns.
+("states" or "report") with `results_root`; returns what `main` returns.
 """
-function sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states")
+function sd_states_tool(config::AbstractDict, path::AbstractString; mode::AbstractString = "states", results_root::Union{Nothing, AbstractString} = nothing)
     open(io -> TOML.print(io, config), path, "w")
     tool = Module(gensym(:SD2Tool))
     Base.include(tool, joinpath(GD_ROOT, "tools", "gp_decision_states.jl"))
-    return Base.invokelatest(Base.invokelatest(getglobal, tool, :main), path; mode)
+    return Base.invokelatest(Base.invokelatest(getglobal, tool, :main), path; mode, results_root)
 end
 
 @testset "SD2: the states tool writes run_id,cycle,point,stratum from the named closed-loop config's t_solve and the named fits' range [PSE GP plan question 9, :70; test list 6 SD2, questions 2 and 9]" begin
@@ -484,6 +484,81 @@ end
         config["output"]["states"] = joinpath(out, "states_refused.csv")
         @test_throws ArgumentError sd_states_tool(config, joinpath(parent, "states_tool_refused.toml"))
         @test !isfile(joinpath(out, "states_refused.csv"))
+    end
+    @test smoke_repository_files(GD_ROOT) == repository_before
+end
+
+@testset "gp_path: relative paths under results/ read from a given results root; others, and absolute paths, unchanged [construction]" begin
+    common = Module(gensym(:GPCommon))
+    Base.include(common, joinpath(GD_ROOT, "experiments", "common", "gp_common.jl"))
+    gp_path = (args...; kw...) -> Base.invokelatest(getglobal(common, :gp_path), args...; kw...)
+    repository = joinpath("/", "repo")
+    other = joinpath("/", "main", "results")
+    @test gp_path("results/a/b.toml", repository) == joinpath(repository, "results", "a", "b.toml")
+    @test gp_path("results/a/b.toml", repository; results_root = other) == joinpath(other, "a", "b.toml")
+    @test gp_path("results", repository; results_root = other) == other
+    @test gp_path("experiments/configs/x.toml", repository; results_root = other) == joinpath(repository, "experiments", "configs", "x.toml")
+    @test gp_path("results_old/a.toml", repository; results_root = other) == joinpath(repository, "results_old", "a.toml")
+    @test gp_path(joinpath("/", "abs", "results", "a.toml"), repository; results_root = other) == joinpath("/", "abs", "results", "a.toml")
+end
+
+@testset "SD2: the states tool reads results/ paths of its config and of the fit runs' configs from --results-root, writing the same files as with absolute paths [construction]" begin
+    closed_loop = joinpath(GD_ROOT, "experiments", "configs", "closed_loop", "w21c", "w21c_current_b4_w1.toml")
+    repository_before = smoke_repository_files(GD_ROOT)
+    mktempdir() do parent
+        results = mkpath(joinpath(parent, "results"))
+        paths = sd_states_fixture(mkpath(joinpath(results, "launch")))
+        relative = Dict(k => "results/launch/" * basename(v) for (k, v) in paths)
+        fit = function (output::AbstractString)
+            change = function (c::AbstractDict)
+                c["model"]["output"] = output
+                c["model"]["samples_per_cycle"] = 5
+                c["model"]["fit_runs"] = "fitting"
+                c["model"]["score_runs"] = "test"
+                return c
+            end
+            return gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(results, "fit_$output")); fixture = _ -> paths, change)
+        end
+        fits = [fit(o) for o in ("Pu", "Re", "beta")]
+        # Copies of the fit runs whose configs name their launch inputs by results/ paths, as
+        # the kept fits do; only a results root makes them readable from outside the checkout.
+        copies = map(fits) do f
+            copy = joinpath(results, "relative_" * basename(f))
+            cp(f, copy)
+            path = joinpath(copy, "config.toml")
+            c = TOML.parsefile(path)
+            merge!(c["inputs"], relative)
+            open(io -> TOML.print(io, c), path, "w")
+            copy
+        end
+        config = TOML.parsefile(joinpath(GD_ROOT, "tools", "gp_decision_states.toml"))
+        config["inputs"]["closed_loop"] = closed_loop
+        config["states"]["band"] = [0.12, 0.129]
+        config["states"]["n_in"], config["states"]["n_out"], config["states"]["spacing"] = 8, 8, 3
+        out = mkpath(joinpath(parent, "out"))
+        run_tool = function (name::AbstractString, inputs::AbstractDict, fit_dirs::AbstractVector{<:AbstractString}, mode::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+            merge!(config["inputs"], inputs)
+            config["inputs"]["fits"] = fit_dirs
+            config["output"]["states"] = joinpath(out, "$name.csv")
+            config["output"]["report"] = joinpath(out, "$(name)_counts.csv")
+            return sd_states_tool(config, joinpath(parent, "$(name)_$mode.toml"); mode, results_root)
+        end
+        for mode in ("report", "states")
+            run_tool("absolute", paths, fits, mode)
+            run_tool("relative", relative, ["results/" * basename(c) for c in copies], mode; results_root = results)
+        end
+        @test read(joinpath(out, "relative.csv")) == read(joinpath(out, "absolute.csv"))
+        @test read(joinpath(out, "relative_counts.csv")) == read(joinpath(out, "absolute_counts.csv"))
+        @test countlines(joinpath(out, "absolute.csv")) == 17
+        # Without the results root the same config reads the repository's results/, where
+        # the fixture is not, and writes nothing.
+        @test_throws Exception run_tool("unrooted", relative, ["results/" * basename(c) for c in copies], "states")
+        @test !isfile(joinpath(out, "unrooted.csv"))
+        # The tool's config alone relative (fits absolute, configs relative): only the fit
+        # runs' configs need the results root.
+        @test_throws Exception run_tool("fits_unrooted", paths, copies, "states")
+        @test !isfile(joinpath(out, "fits_unrooted.csv"))
+        @test_throws "results_root must be an existing directory" run_tool("missing", relative, copies, "states"; results_root = joinpath(parent, "absent"))
     end
     @test smoke_repository_files(GD_ROOT) == repository_before
 end

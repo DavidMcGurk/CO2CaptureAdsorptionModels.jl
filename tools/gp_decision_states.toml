@@ -27,7 +27,7 @@ fits = [
 band = [0.12, 0.129]   # held-out band, open (training-data plan B4; PSE GP plan :63)
 n_in = 500             # stratum 1 states (plan question 9)
 n_out = 500            # stratum 2 states (plan question 9)
-spacing = 5            # cycles between chosen cycles of one run (test list 6 question 9; confirm from report mode)
+spacing = 1            # cycles between chosen cycles of one run (decided by the user 2026-12-27 after the counts report; test list 6 question 9)
 
 [output]
 states = "experiments/configs/gp/decision_states.csv"

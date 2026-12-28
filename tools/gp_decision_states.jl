@@ -6,9 +6,11 @@
 # `decision_states` and writes them as CSV `run_id,cycle,point,stratum` (stratum 1 first).
 # Report mode writes, per test run, the number of cycles with a decision point drawable in
 # each stratum, to choose the spacing before the states are drawn. Paths in the config are
-# relative to the repository root or absolute.
+# relative to the repository root or absolute. `--results-root=<dir>` reads relative paths
+# under `results/` (in this config and in the fit runs' configs) from `<dir>` instead, for
+# a checkout without the run outputs, such as a worktree; outputs still go to this checkout.
 #
-#     julia --project tools/gp_decision_states.jl tools/gp_decision_states.toml [states|report]
+#     julia --project tools/gp_decision_states.jl tools/gp_decision_states.toml [states|report] [--results-root=<dir>]
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -63,14 +65,15 @@ function study_t_solve(path::AbstractString)
 end
 
 """
-    fits_range(fits::AbstractVector{<:AbstractString}, repository::AbstractString) -> Tuple{Float64, Float64}
+    fits_range(fits::AbstractVector{<:AbstractString}, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Tuple{Float64, Float64}
 
 The closed range (min, max) of y_feed (1) at tau over the fitting samples of each fit run
-in `fits` (`restore_fit_run`); refuses fits whose ranges differ, naming them.
+in `fits` (`restore_fit_run`, paths by `gp_path` with `results_root`); refuses fits whose
+ranges differ, naming them.
 """
-function fits_range(fits::AbstractVector{<:AbstractString}, repository::AbstractString)
+function fits_range(fits::AbstractVector{<:AbstractString}, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     ranges = map(fits) do f
-        extrema(s.y_feed for s in restore_fit_run(gp_path(f, repository), repository).training)
+        extrema(s.y_feed for s in restore_fit_run(gp_path(f, repository; results_root), repository; results_root).training)
     end
     allequal(ranges) || throw(ArgumentError("the fits' y_feed ranges differ: $(join(("$f: $r" for (f, r) in zip(fits, ranges)), "; "))"))
     return first(ranges)
@@ -96,22 +99,26 @@ function stratum_counts(
 end
 
 """
-    main(config_path::AbstractString; mode::AbstractString = "states") -> String
+    main(config_path::AbstractString; mode::AbstractString = "states", results_root::Union{Nothing, AbstractString} = nothing) -> String
 
 In `mode = "states"`, draw the states of the config at `config_path` (`decision_states`
 with the config's seed) and write them to `[output] states` as CSV
 `run_id,cycle,point,stratum`, the `n_in` states of stratum 1 first; in `mode = "report"`,
 write the per-run counts of `stratum_counts` to `[output] report` as CSV
 `run_id,stratum_1_cycles,stratum_2_cycles`, test runs sorted. Every input is read and
-checked before anything is written. Returns the path written.
+checked before anything is written. Returns the path written. With `results_root` (an
+existing directory), input paths under `results/` are read from it (`gp_path`); output
+paths are not redirected.
 """
-function main(config_path::AbstractString; mode::AbstractString = "states")
+function main(config_path::AbstractString; mode::AbstractString = "states", results_root::Union{Nothing, AbstractString} = nothing)
     mode in ("states", "report") || throw(ArgumentError("mode must be \"states\" or \"report\", got $(repr(mode))"))
+    results_root === nothing || isdir(results_root) ||
+        throw(ArgumentError("results_root must be an existing directory, got $(repr(results_root))"))
     settings = states_settings(TOML.parsefile(config_path))
     repository = pkgdir(CO2CaptureAdsorptionModels)
-    t_solve = study_t_solve(gp_path(settings.inputs["closed_loop"], repository))
-    range = fits_range(settings.inputs["fits"], repository)
-    runs = gp_launch_runs(settings.inputs, repository)
+    t_solve = study_t_solve(gp_path(settings.inputs["closed_loop"], repository; results_root))
+    range = fits_range(settings.inputs["fits"], repository; results_root)
+    runs = gp_launch_runs(settings.inputs, repository; results_root)
     samples = gp_run_samples(runs.infos, runs.test)
     if mode == "report"
         test_runs = sort!([i.run_id for i in runs.infos if i.class == "test"])
@@ -133,6 +140,10 @@ function main(config_path::AbstractString; mode::AbstractString = "states")
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
-    1 <= length(ARGS) <= 2 || error("usage: julia --project tools/gp_decision_states.jl <config.toml> [states|report]")
-    main(ARGS[1]; mode = length(ARGS) == 2 ? ARGS[2] : "states")
+    usage = "usage: julia --project tools/gp_decision_states.jl <config.toml> [states|report] [--results-root=<dir>]"
+    flags = filter(startswith("--results-root="), ARGS)
+    positional = filter(!startswith("--"), ARGS)
+    (1 <= length(positional) <= 2 && length(flags) <= 1 && length(positional) + length(flags) == length(ARGS)) || error(usage)
+    results_root = isempty(flags) ? nothing : chopprefix(only(flags), "--results-root=")
+    main(positional[1]; mode = length(positional) == 2 ? positional[2] : "states", results_root)
 end

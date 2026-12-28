@@ -68,25 +68,32 @@ function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractStrin
 end
 
 """
-    gp_path(path::AbstractString, repository::AbstractString) -> String
+    gp_path(path::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> String
 
-`path` if absolute, otherwise relative to `repository`.
+`path` if absolute, otherwise relative to `repository`; with `results_root`, a relative
+path whose first component is `results` is taken relative to `results_root` instead (a
+checkout without the run outputs, such as a worktree, reading those of another).
 """
-gp_path(path::AbstractString, repository::AbstractString) = isabspath(path) ? String(path) : joinpath(repository, path)
+function gp_path(path::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    isabspath(path) && return String(path)
+    parts = splitpath(path)
+    results_root !== nothing && parts[1] == "results" && return joinpath(results_root, parts[2:end]...)
+    return joinpath(repository, path)
+end
 
 """
-    gp_launch_runs(inputs::AbstractDict, repository::AbstractString) -> NamedTuple
+    gp_launch_runs(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
 The runs named by the batch file, matched to the run list (`gp_run_info`), and the split
 file's stems: `infos`, `fitting`, `validation`, `test` (sets of stems). Throws if a run's
-stem is in no split set.
+stem is in no split set. Paths are resolved by `gp_path` with `results_root`.
 """
-function gp_launch_runs(inputs::AbstractDict, repository::AbstractString)
-    entries = read_run_list(gp_path(inputs["run_list"], repository))
-    batch = TOML.parsefile(gp_path(inputs["batch"], repository))
-    root = gp_path(inputs["runs_root"], repository)
+function gp_launch_runs(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    entries = read_run_list(gp_path(inputs["run_list"], repository; results_root))
+    batch = TOML.parsefile(gp_path(inputs["batch"], repository; results_root))
+    root = gp_path(inputs["runs_root"], repository; results_root)
     infos = [gp_run_info(joinpath(root, basename(m["run_directory"])), entries) for m in batch["members"]]
-    split = TOML.parsefile(gp_path(inputs["split"], repository))
+    split = TOML.parsefile(gp_path(inputs["split"], repository; results_root))
     sets = (; fitting = Set(split["fitting"]), validation = Set(split["validation"]), test = Set(split["test"]))
     for i in infos
         any(s -> i.stem in s, sets) || throw(ArgumentError("run $(i.run_id): stem $(i.stem) is in no set of the split"))
@@ -211,18 +218,19 @@ function domain_samples(samples::AbstractVector{<:GPSample}, domain::Tuple{Real,
 end
 
 """
-    restore_fit_run(directory::AbstractString, repository::AbstractString) -> NamedTuple
+    restore_fit_run(directory::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
 The fit of the gp_fit run `directory`, restored with `restore_gp_fit` from its
 `fit.toml`, the samples of `samples.csv` (in their order) and the inducing rows of
 `inducing.csv`. Returns `fit`, the fit's `settings` and `runs` (from its own config) and
-its fitting samples `training`.
+its fitting samples `training`. The paths of the fit's config are resolved by `gp_path`
+with `results_root`.
 """
-function restore_fit_run(directory::AbstractString, repository::AbstractString)
+function restore_fit_run(directory::AbstractString, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     config = TOML.parsefile(joinpath(directory, "config.toml"))
     settings = gp_fit_settings(config)
     record = TOML.parsefile(joinpath(directory, "fit.toml"))
-    runs = gp_launch_runs(settings.inputs, repository)
+    runs = gp_launch_runs(settings.inputs, repository; results_root)
     stems = settings.model["fit_runs"] == "fitting" ? runs.fitting : union(runs.fitting, runs.validation)
     pool = Dict((s.run_id, s.cycle, s.point) => s for s in gp_run_samples(runs.infos, stems))
     keys_of = function (name::AbstractString)
@@ -242,7 +250,7 @@ function restore_fit_run(directory::AbstractString, repository::AbstractString)
     kind = Symbol(record["kind"])
     inputs = String.(record["inputs"])
     output = record["output"]
-    table = kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository), settings.inputs["state_source"])
+    table = kind == :M1 ? nothing : read_physics(gp_path(settings.inputs["physics"], repository; results_root), settings.inputs["state_source"])
     s = GPStandardisation(Float64.(record["x_mean"]), Float64.(record["x_std"]), Float64(record["y_mean"]), Float64(record["y_std"]))
     criterion = nothing
     if haskey(record, "rho_criterion")
