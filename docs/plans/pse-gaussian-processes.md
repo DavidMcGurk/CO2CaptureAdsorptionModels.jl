@@ -427,6 +427,18 @@ Each test is run once against deliberately wrong code.
 - **physics_runs_root without a batch.** `[inputs] physics_runs_root` is refused next to a predictions.csv (`gp_physics_table`) and, in an evaluation, next to an empty `physics` (no reference table), so a stray entry is never silently ignored. The single-decision check of a batch fit without `physics_runs_root` refuses naming the entry, rather than looking for the members under the repository root.
 - **Dirty members outside the single-decision check.** Fit, evaluation and learning-curve configs read batch members whatever their `dirty` and `on_origin_main`; only the single-decision check refuses them, for pilot and kept configs, as PB2 lists ("pilot and kept purposes only"): the fit, evaluation and learning-curve configs have no purpose entry.
 
+### 11.9 Test list 9: headline fits on the cluster (approved 2026-12-28)
+
+The M2-M4 headline fits run on Myriad (decided by the user 2026-12-28: on the Mac, Pu and Re would overrun the Mac booking of Tue 29 Dec 20:00). There the inputs live in the cluster's results root (`~/ccam-results`), not in the clone. `gp_fit` therefore reads a relative input path whose first component is `results` from the results root in use (`RESULTS_ROOT`, else the repository's `results/`), as the W19 scripts read their source runs; other relative paths (run list, split) come from the repository, absolute paths are unchanged. On the Mac the results root is the repository's `results/`, so nothing changes there. The nine fits (M2-M4 x Pu, Re, beta, full_state) run as one array from `experiments/configs/cluster/gp_fit_m234_full_state.toml`: 12 GiB and 72 h per task, provisional until the first fits report their use (the M1 Pu fit peaked at 5.2 GB; 72 h is the queue's limit).
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| RR1 | Inputs from the results root | on a fixture placed under a temporary results root, an M3 fit whose config gives `results/...` paths, run with `RESULTS_ROOT` set to that root, writes the same `fit.toml` (except its wall-clock line) as the same fit with absolute paths; the run list and split are read from the repository | construction |
+| RR2 | Without `RESULTS_ROOT` | unchanged: the existing fit tests pass as they are | regression |
+| RR3 | Cluster manifest | its 9 members are exactly the M2-M4 fit configs; every member has one Julia and one BLAS thread; memory and walltime pass the array-manifest checks; PF17 passes | construction |
+
+Each test is run once against deliberately wrong code.
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.

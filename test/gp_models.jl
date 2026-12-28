@@ -4,8 +4,9 @@
 # rows of test list 6 (Sec. 11.6): the GP inputs at a state (SD4) and the candidate
 # predictions and evaluator per model and margin (SD5, without the physics call's
 # arguments, which the single-decision experiment's tests check); test list 8 (Sec. 11.8):
-# an M3 fit with a W19 physics batch (PB3). Nothing in the repository changes; the smoke
-# runs write under mktempdir().
+# an M3 fit with a W19 physics batch (PB3); test list 9 (Sec. 11.9): an M3 fit reading its
+# results/ inputs from the results root in use (RR1). Nothing in the repository changes;
+# the smoke runs write under mktempdir().
 #
 # Interfaces these tests fix (test list 6, Files):
 # - `gp_fixed(sample) -> AbstractDict{String, <:Real}`: the inputs of a state other than
@@ -264,6 +265,48 @@ end
             @test read(joinpath(batch, file)) == read(joinpath(csv, file))
         end
         @test length(physics.names) == 3
+    end
+end
+
+@testset "RR1: an M3 fit reads its results/ inputs from RESULTS_ROOT and its run list and split from the repository, writing the same fit.toml (its fit time apart), samples, inducing inputs and scores as with absolute paths [PSE GP plan test list 9, RR1]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    mktempdir() do parent
+        # Nested as deep as the repository path, so that the ".." chain of a path relative to
+        # the repository stays inside the fixture from the results root (on a shallow
+        # checkout such as CI's it would otherwise reach the run list and split from there too).
+        results = mkpath(joinpath(parent, fill("deep", length(splitpath(repository)))..., "results_root"))
+        launch = gm_fixture(mkpath(joinpath(results, "launch")))
+        physics = pb_physics(mkpath(joinpath(results, "physics")), launch)
+        # The run list and split moved out of the results root and named relative to the
+        # repository (through ".."), so that only the repository resolves them.
+        outside = mkpath(joinpath(parent, "outside"))
+        absolute = Dict(
+            "batch" => launch["batch"], "runs_root" => launch["runs_root"], "physics" => physics.batch, "physics_runs_root" => physics.runs_root,
+            "run_list" => mv(launch["run_list"], joinpath(outside, "run_list.toml")), "split" => mv(launch["split"], joinpath(outside, "split.toml")),
+        )
+        from_repository = ("run_list", "split")
+        relative = Dict(k => (k in from_repository ? relpath(v, repository) : joinpath("results", relpath(v, results))) for (k, v) in absolute)
+        @test all(k -> splitpath(relative[k])[1] == "results", setdiff(keys(relative), from_repository))
+        @test all(k -> isfile(joinpath(repository, relative[k])) && !isfile(joinpath(results, relative[k])), from_repository)
+        m3 = (c::AbstractDict) -> (c["model"]["kind"] = "M3"; c)
+        with_absolute = gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, "absolute")); fixture = _ -> absolute, change = m3)
+        config = m3(TOML.parsefile(joinpath(repository, "experiments", "configs", "gp", "fit_smoke.toml")))
+        merge!(config["inputs"], relative)
+        path = joinpath(mkpath(joinpath(parent, "relative")), "fit_smoke.toml")
+        open(io -> TOML.print(io, config), path, "w")
+        sandbox = Module(gensym(:rr1))
+        Base.include(sandbox, joinpath(repository, "experiments", "gp_fit.jl"))
+        main = Base.invokelatest(getglobal, sandbox, :main)
+        with_relative = withenv(() -> Base.invokelatest(main, path), "RESULTS_ROOT" => results)
+        @test dirname(with_relative) == results
+        @test TOML.parsefile(joinpath(with_relative, "config.toml"))["inputs"] == TOML.parsefile(path)["inputs"]
+        # fit_seconds is the one wall-clock entry of fit.toml; every other line must match.
+        untimed = (dir::AbstractString) -> filter(l -> !startswith(l, "fit_seconds = "), readlines(joinpath(dir, "fit.toml")))
+        @test untimed(with_relative) == untimed(with_absolute)
+        @test TOML.parsefile(joinpath(with_relative, "fit.toml"))["kind"] == "M3"
+        for file in ("samples.csv", "inducing.csv", "scores.csv", "summary.toml")
+            @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
+        end
     end
 end
 
