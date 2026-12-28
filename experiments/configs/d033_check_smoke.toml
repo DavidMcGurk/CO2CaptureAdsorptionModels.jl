@@ -1,0 +1,18 @@
+# Smoke configuration of experiments/d033_check.jl (test UF45 of docs/plans/mpc-ukf-filter.md):
+# the check on the UKF smoke config ukf_noise/smoke_closed_loop.toml (N = 5 controller,
+# weights (1, 2, 0), update interval update_every 2 × sampling 2 s) from the controller
+# start and start profiles of a closed-loop smoke run of the same run setup that the test
+# makes in a temporary results root under the directory name below. Every value is a smoke
+# input. Not a result.
+seed = 1
+closed_loop_config = "experiments/configs/ukf_noise/smoke_closed_loop.toml"
+source_run = "d033_check_smoke_source"
+tolerances = [1.0e-6, 1.0e-7, 1.0e-8]
+relative_limit = 0.01
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[p0]
+T_w_variance = 1.0

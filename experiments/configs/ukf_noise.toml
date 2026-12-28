@@ -1,0 +1,95 @@
+# The measured noise of the UKF gate (docs/plans/mpc-ukf-filter.md, question 5; decisions of
+# the user, 27 Dec 2026, and the open points answered on 28 Dec 2026), run by
+# experiments/ukf_noise.jl:
+#   - P0: the largest start gap per block between the plant's and the controller's start
+#     profiles of the gate draw's run r11 (`source_run`), mapped by restrict_state, squared
+#     (open point 7), in the transformed variables; T_w not measured, the variance [p0]
+#     T_w_variance (decision 1). Computed here, so one output carries every noise value
+#     (open point 6).
+#   - R_v_rate (Q per s): measured as the plant against the controller model over one
+#     update interval (update_every × sampling_interval of `closed_loop_config`, never
+#     typed here) from mapped training-launch states at the gate's level, the gate's draw
+#     excluded (decision 2); the second moment about zero, mean over cells, per block
+#     (open points 2 and 3); stratified by step in proportion to each step's share of the
+#     cycle (open point 4). The training runs save states outside adsorption only at step
+#     starts, so the pressurisation, blowdown and evacuation samples are each the first
+#     interval after the valve switch (D034; q_by_step.csv). The fallback, (RMS start
+#     gap)^2 per cycle duration, is written beside it for the five measured blocks; its
+#     T_w block is not given (decision 2, fallback; open).
+#   - R_n: the instrument accuracies of Krishnamurthy et al. (2014), Fig. 3, as one
+#     standard deviation (open point 9 (a)), plus the measured grid mismatch: the plant's
+#     measure with its devices against the filter's observation of the mapped state, on
+#     the same samples (open point 10 (a)).
+# The run IDs below are kept runs in results/: r11 (closed_loop_phase_b_r11, plant severe1,
+# the gate draw) and the launch training runs of the severe plants (run_list.toml). The
+# severe1 runs are listed so that the exclusion by departures removes them (decision 2).
+seed = 20261228
+source_run = "closed_loop_20261222T092633.045Z_376298a"
+# The gate's run setup (r11's, filter plan UF28): the W21c UKF member at one worker. Its
+# controller is the one measured and its update interval the interval of Q; the source
+# run must equal it outside [estimator], [run], [timing], [measurements] and [execution].
+closed_loop_config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w1.toml"
+fig3 = "docs/sources/krishnamurthy2014_fig3.toml"
+
+# Julia and BLAS threads (A2b W7); serial (open point 4: parallel only if needed).
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The gate's sensor set (filter plan question 5, answer of 2026-12-25; docs/setup-todo.md:88):
+# four thermocouples at 5, 32, 59 and 87 % of the bed length, the pressure at both ends, no
+# wall sensor. Fractions of the column length L, which the script reads from the column
+# parameters.
+[measurements]
+T_fractions = [0.05, 0.32, 0.59, 0.87]
+P_fractions = [0.0, 1.0]
+wall = false
+
+# Decision 1 (27 Dec): the wall temperature is not measured; its P0 block is 1 K^2.
+[p0]
+T_w_variance = 1.0   # K^2
+
+# Open point 4 (28 Dec): 100 samples per draw.
+[q]
+samples_per_draw = 100
+
+[training]
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+design = "tools/mpc_training_design_launch.toml"
+level = "severe"
+# Runs whose mismatch draw ([departures], operating entries aside) is excluded: the gate's.
+exclude_draws_of = ["closed_loop_20261222T092633.045Z_376298a"]
+runs = [
+    "mpc_training_20261216T195903.298Z_1ec2d8c",  # mpc_train_launch_training_r73, plant severe1
+    "mpc_training_20261216T195903.159Z_1ec2d8c",  # mpc_train_launch_training_r74, plant severe1
+    "mpc_training_20261216T195904.459Z_1ec2d8c",  # mpc_train_launch_training_r75, plant severe1
+    "mpc_training_20261216T195923.041Z_1ec2d8c",  # mpc_train_launch_training_r76, plant severe1
+    "mpc_training_20261216T195914.472Z_1ec2d8c",  # mpc_train_launch_training_r77, plant severe1
+    "mpc_training_20261216T195932.592Z_1ec2d8c",  # mpc_train_launch_training_r78, plant severe1
+    "mpc_training_20261216T195931.417Z_1ec2d8c",  # mpc_train_launch_training_r79, plant severe1
+    "mpc_training_20261216T195932.310Z_1ec2d8c",  # mpc_train_launch_training_r80, plant severe1
+    "mpc_training_20261216T195932.244Z_1ec2d8c",  # mpc_train_launch_training_r81, plant severe2
+    "mpc_training_20261216T195932.037Z_1ec2d8c",  # mpc_train_launch_training_r82, plant severe2
+    "mpc_training_20261216T195931.455Z_1ec2d8c",  # mpc_train_launch_training_r83, plant severe2
+    "mpc_training_20261216T195931.864Z_1ec2d8c",  # mpc_train_launch_training_r84, plant severe2
+    "mpc_training_20261216T195940.064Z_1ec2d8c",  # mpc_train_launch_training_r85, plant severe2
+    "mpc_training_20261216T195937.730Z_1ec2d8c",  # mpc_train_launch_training_r86, plant severe2
+    "mpc_training_20261216T195937.726Z_1ec2d8c",  # mpc_train_launch_training_r87, plant severe2
+    "mpc_training_20261216T195937.732Z_1ec2d8c",  # mpc_train_launch_training_r88, plant severe2
+    "mpc_training_20261216T195935.757Z_1ec2d8c",  # mpc_train_launch_training_r89, plant severe3
+    "mpc_training_20261216T195937.971Z_1ec2d8c",  # mpc_train_launch_training_r90, plant severe3
+    "mpc_training_20261216T195937.955Z_1ec2d8c",  # mpc_train_launch_training_r91, plant severe3
+    "mpc_training_20261216T195937.729Z_1ec2d8c",  # mpc_train_launch_training_r92, plant severe3
+    "mpc_training_20261216T195937.969Z_1ec2d8c",  # mpc_train_launch_training_r93, plant severe3
+    "mpc_training_20261216T195937.723Z_1ec2d8c",  # mpc_train_launch_training_r94, plant severe3
+    "mpc_training_20261216T195937.769Z_1ec2d8c",  # mpc_train_launch_training_r95, plant severe3
+    "mpc_training_20261216T195937.967Z_1ec2d8c",  # mpc_train_launch_training_r96, plant severe3
+    "mpc_training_20261216T195925.892Z_1ec2d8c",  # mpc_train_launch_training_r97, plant severe4
+    "mpc_training_20261216T195925.956Z_1ec2d8c",  # mpc_train_launch_training_r98, plant severe4
+    "mpc_training_20261216T195926.409Z_1ec2d8c",  # mpc_train_launch_training_r99, plant severe4
+    "mpc_training_20261216T195926.399Z_1ec2d8c",  # mpc_train_launch_training_r100, plant severe4
+    "mpc_training_20261216T195926.624Z_1ec2d8c",  # mpc_train_launch_training_r101, plant severe4
+    "mpc_training_20261216T195926.681Z_1ec2d8c",  # mpc_train_launch_training_r102, plant severe4
+    "mpc_training_20261216T195925.806Z_1ec2d8c",  # mpc_train_launch_training_r103, plant severe4
+    "mpc_training_20261216T195915.720Z_1ec2d8c",  # mpc_train_launch_training_r104, plant severe4
+]

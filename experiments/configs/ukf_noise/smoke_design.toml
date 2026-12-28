@@ -1,0 +1,19 @@
+# Smoke fixture of experiments/ukf_noise.jl (test UF41): the level of each plant of
+# smoke_run_list.toml, in the form of a training design's [[plants]] (name and level).
+# Smoke inputs, not a design. Not a result.
+
+[[plants]]
+name = "nominal"
+level = "nominal"
+
+[[plants]]
+name = "mild_a"
+level = "mild"
+
+[[plants]]
+name = "severe_a"
+level = "severe"
+
+[[plants]]
+name = "severe_b"
+level = "severe"

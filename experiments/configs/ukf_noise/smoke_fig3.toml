@@ -1,0 +1,51 @@
+# Smoke fixture of experiments/ukf_noise.jl (test UF41): an instrument file in the form of
+# docs/sources/krishnamurthy2014_fig3.toml with every accuracy a smoke input (round
+# numbers with no source) and every signal mapped, so that the smoke run builds R_n. Not
+# the source's values. Not a result.
+source = "smoke fixture, no source"
+bibkey = "none"
+file = "none"
+accuracy_to_sd = "one standard deviation equals the stated accuracy (open point 9 (a), approved 2026-12-28)"
+checked_by_user = ""
+
+[[instruments]]
+id = "P_smoke"
+brand = "smoke"
+quantity = "pressure"
+range_printed = "0-10 bar"
+error_printed = "±0.1% FS"
+accuracy = 0.1
+accuracy_unit = "percent_full_scale"
+span = [0.0, 10.0]
+span_unit = "bar"
+figure = "smoke input"
+
+[[instruments]]
+id = "T_smoke"
+brand = "smoke"
+quantity = "temperature"
+range_printed = "0-500°C"
+error_printed = "±1°C"
+accuracy = 1.0
+accuracy_unit = "degC"
+span = [0.0, 500.0]
+span_unit = "degC"
+figure = "smoke input"
+
+[[instruments]]
+id = "y_smoke"
+brand = "smoke"
+quantity = "outlet CO2"
+range_printed = "0-100%"
+error_printed = "±1% FS"
+accuracy = 1.0
+accuracy_unit = "percent_full_scale"
+span = [0.0, 100.0]
+span_unit = "percent"
+figure = "smoke input"
+
+[signals]
+P = "P_smoke"
+T = "T_smoke"
+y_out_0 = "y_smoke"
+y_out_L = "y_smoke"
