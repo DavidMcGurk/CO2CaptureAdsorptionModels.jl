@@ -193,6 +193,10 @@ const FAST_GROUPS = [
         "mpc_predictions.jl",
         # The W19 pilot's generated configs, batch files and manifest (TD19, plan Sec. 2.15; no simulation).
         "mpc_predictions_configs.jl",
+        # The boundary effect of January design question 16 (BE1-BE7): the predictions without
+        # and with the soft boundary at tau + t_solve, from TD16's source and prediction runs,
+        # reused when they exist.
+        "boundary_effect.jl",
         # Item 6 of the official runs (derivation of omega): the pulse, held, reference and
         # floor runs on the interface (OM5-OM7, OM9).
         "omega_pulse.jl",
@@ -242,6 +246,7 @@ const FAST_GROUP_ORDER = [
     ("haghpanah2013/smoke.jl", "haghpanah2013/convergence_log.jl", "IR8 reuses SMOKE_RUNS when smoke.jl has run"),
     ("mpc_training.jl", "mpc_training_report.jl", "TD15 reuses mpc_training.jl's runs when they exist"),
     ("mpc_training.jl", "mpc_predictions.jl", "TD16 reuses mpc_training.jl's nominal run when it exists"),
+    ("mpc_predictions.jl", "boundary_effect.jl", "BE2 reuses TD16's prediction run of mpc_predictions.jl when it exists"),
     ("closed_loop.jl", "closed_loop_report.jl", "CL21 reuses closed_loop.jl's smoke run when it exists"),
     ("closed_loop.jl", "closed_loop_delay.jl", "CL50 (a) reuses closed_loop.jl's smoke run when it exists"),
 ]
