@@ -84,6 +84,8 @@ const FAST_GROUPS = [
         # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).
         "gp_evaluate.jl",
         "gp_learning_curve.jl",
+        # The figure data of the learning curves (plan Sec. 7, Figure; LF1-LF4), on fixture runs.
+        "gp_learning_curve_figure.jl",
         # Test list 5 of the PSE GP plan: the prediction timing of M1 (experiments/gp_timing.jl).
         "gp_timing.jl",
         # This file's groups and the helper-only rule.

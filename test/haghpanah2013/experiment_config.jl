@@ -340,6 +340,8 @@ end
     Base.include(gp_states_tool, joinpath(root, "tools", "gp_decision_states.jl"))
     # The states tool's config lives outside experiments/configs (B6 of the PR 2 design).
     @test call_sandbox(gp_states_tool, :states_settings, TOML.parsefile(joinpath(root, "tools", "gp_decision_states.toml"))) isa NamedTuple
+    gp_figure = Module(gensym(:gp_learning_curve_figure))
+    Base.include(gp_figure, joinpath(root, "experiments", "gp_learning_curve_figure.jl"))
     # PR 2 of the official runs: the reports of items 6, 7a and 5, each checked by its own settings.
     # The interpolation check's report (official-runs plan Sec. 3.7; user, 2026-12-23) by its own settings.
     map_interpolation_report = Module(gensym(:map_interpolation_report))
@@ -554,6 +556,9 @@ end
                 @test call_sandbox(gp_selection, :selection_settings, config) isa NamedTuple
             elseif startswith(basename(file), "evaluate_")
                 @test call_sandbox(gp_evaluate, :evaluate_settings, config) isa NamedTuple
+            elseif startswith(basename(file), "learning_figure_")
+                # The figure data of the learning curves (plan Sec. 7, Figure; LF4).
+                @test call_sandbox(gp_figure, :figure_settings, config) isa NamedTuple
             elseif startswith(basename(file), "learning_")
                 @test call_sandbox(gp_learning, :learning_settings, config) isa NamedTuple
             elseif startswith(basename(file), "timing_")
@@ -906,7 +911,8 @@ end
             joinpath("gp", "learning_M1_beta.toml"), joinpath("gp", "learning_check_cold_M1_Pu.toml"),
             joinpath("gp", "learning_check_cold_M1_Re.toml"), joinpath("gp", "learning_check_cold_M1_beta.toml"),
             joinpath("gp", "learning_check_warm_M1_Pu.toml"), joinpath("gp", "learning_check_warm_M1_Re.toml"),
-            joinpath("gp", "learning_check_warm_M1_beta.toml"), joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
+            joinpath("gp", "learning_check_warm_M1_beta.toml"), joinpath("gp", "learning_figure_M1.toml"), joinpath("gp", "learning_figure_smoke.toml"),
+            joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
             joinpath("gp", "learning_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
             joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
             joinpath("gp", "timing_M1.toml"), joinpath("gp", "timing_smoke.toml"),
