@@ -323,6 +323,9 @@ end
     Base.include(gp_learning, joinpath(root, "experiments", "gp_learning_curve.jl"))
     gp_timing = Module(gensym(:gp_timing))
     Base.include(gp_timing, joinpath(root, "experiments", "gp_timing.jl"))
+    # Test list 11 of the PSE GP plan (Sec. 11.12): the one-cycle gain comparison's configs.
+    gp_onecycle = Module(gensym(:gp_onecycle_gains))
+    Base.include(gp_onecycle, joinpath(root, "experiments", "gp_onecycle_gains.jl"))
     # Test list 6 of the PSE GP plan (Sec. 11.6, SD1): the single-decision configs by the
     # script's decisions_settings (which reads the closed-loop and physics configs, never
     # results/), its report configs by report_settings, the states tool's config by
@@ -573,6 +576,8 @@ end
                 @test call_sandbox(gp_learning, :learning_settings, config) isa NamedTuple
             elseif startswith(basename(file), "timing_")
                 @test call_sandbox(gp_timing, :timing_settings, config) isa NamedTuple
+            elseif startswith(basename(file), "onecycle_")
+                @test call_sandbox(gp_onecycle, :onecycle_settings, config) isa NamedTuple
             else
                 @test all(k -> config[k] isa AbstractVector, ("fitting", "test", "validation"))
             end
@@ -957,7 +962,8 @@ end
             joinpath("gp", "learning_check_warm_M1_Pu.toml"), joinpath("gp", "learning_check_warm_M1_Re.toml"),
             joinpath("gp", "learning_check_warm_M1_beta.toml"), joinpath("gp", "learning_figure_M1.toml"), joinpath("gp", "learning_figure_smoke.toml"),
             joinpath("gp", "learning_pilot_cold_Pu.toml"), joinpath("gp", "learning_pilot_warm_Pu.toml"),
-            joinpath("gp", "learning_smoke.toml"), joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
+            joinpath("gp", "learning_smoke.toml"), joinpath("gp", "onecycle_M1.toml"), joinpath("gp", "onecycle_smoke.toml"),
+            joinpath("gp", "selection_Pu.toml"), joinpath("gp", "selection_Re.toml"),
             joinpath("gp", "selection_beta.toml"), joinpath("gp", "selection_smoke.toml"), joinpath("gp", "split.toml"),
             joinpath("gp", "timing_M1.toml"), joinpath("gp", "timing_smoke.toml"),
             "gp_dataset_report.toml", "gp_dataset_report_smoke.toml",

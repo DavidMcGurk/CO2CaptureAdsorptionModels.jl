@@ -214,6 +214,9 @@ const FAST_GROUPS = [
         # Item 5 (E) of the official runs: the one-cycle gains of the plant and of the
         # controller model at each level (OG3-OG19), on its own N = 10 Newton-start source run.
         "onecycle_gains.jl",
+        # Test list 11 of the PSE GP plan (Sec. 11.12): the M1 one-cycle gains against the
+        # plant's, on the one-cycle smoke run made above in the same process.
+        "gp_onecycle_gains.jl",
     ],
     # Test list 6 of the PSE GP plan, in its own process for the Stop hook's time limit
     # (decided 2026-12-28): the single decisions from known states, their report and
