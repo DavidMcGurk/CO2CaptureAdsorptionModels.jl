@@ -1,0 +1,18 @@
+# Smoke config of experiments/gp_onecycle_gains.jl. The tests of test list 11
+# (test/gp_onecycle_gains.jl) replace onecycle_run with the smoke run of
+# experiments/onecycle_gains.jl, the fits with M1 smoke fits under mktempdir(), and
+# julia_threads with the process's. Not a result.
+seed = 20261229   # recorded only; nothing is drawn at random
+purpose = "smoke"
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+onecycle_run = "fixture/onecycle_run"
+
+[fits]
+Pu = "fixture/fit_Pu"
+Re = "fixture/fit_Re"
+beta = "fixture/fit_beta"

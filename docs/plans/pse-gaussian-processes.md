@@ -482,6 +482,35 @@ Test edits during implementation, with reasons (approved 2026-12-29):
 - HF4: at d = 3 the nested-dual route's total allocation stayed under the bound for M3, so the problem is d = 8 (M3 p = 12, one full ForwardDiff chunk) and `rho_determination` itself is bounded by 3p Float64 passes. A larger chunk lowers the total allocation while raising the peak per pass, which `@allocated` does not see; the chunk size is therefore checked directly, on the configuration built by the new `rho_hessian_config`.
 - HF3: compared at the free optimum. Where GS12's flat case has rho fixed, the helper refits with rho free to obtain the parameters at which the criterion decided.
 
+### 11.12 Test list 11: M1 one-cycle gains compared with the plant (approved 2026-12-29, exploratory)
+
+Official Runs made a kept one-cycle run (`experiments/onecycle_gains.jl`) whose `gp_inputs.csv` holds, at each common decision time tau, the inputs of the five one-cycle decisions (nominal, t_ads and P_I each one step down and up) from one cycle-start state, and whose `gains.csv` holds the plant's one-cycle gains. `experiments/gp_onecycle_gains.jl` predicts these rows with the M1 headline fits for Pu, Re and beta (restored, not refitted; each fit predicts all rows in one call), forms M1's one-cycle gains at each tau with the plant's own rule and step sizes (`gain_estimates` of `experiments/controller_model_report.jl`: central, forward and backward differences, their spread and "resolved"), and compares each gain's sign with the plant's (`sign_comparison`, rule (i) of the same file). It writes `predictions.csv`, `gains_gp.csv`, `comparison.csv` and `inputs.toml` in a run directory with provenance.
+
+- Counted tau and outputs: tau as the run's `reading.toml` lists them (`counted_tau_s`; `uncounted_tau_s` reported separately); Pu and Re counted, beta reported only, as the plant run treats it.
+- Training range: each prediction row lists the inputs that lie outside the closed range of the fit's training samples; a gain row is outside if any of its three rows is, so an extrapolated gain is never read as evidence. A box check per input, not a check of joint support.
+- Pu_previous: from the run's `Pu_previous_newton` (the Newton steady state is the cycle before the simulated one); `Pu_previous_interface` is carried alongside in `predictions.csv` and not used for a second set of predictions.
+- The step sizes are the amplitudes of the plant rows of `gains.csv`; the decisions must be built from them exactly as the run built them (nominal minus and plus h).
+- Not a PSE result unless decided otherwise; the result goes to Official Runs.
+
+Tests (experiments group, next to `onecycle_gains.jl`, whose smoke run they reuse as the one-cycle input; fits from the GP experiment fixture with the headline input lists; nothing reads `results/`):
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| GG1 | Difference formulas | On f(x) = a + bx + cx^2 with step h, dyadic values: central = b + 2c x0 exactly, forward - backward = 2ch, spread = abs(c) h; resolved strictly when abs(central) > spread (false at equality) | analytic |
+| GG2 | Same rule as the plant | Applied to each plant row of the one-cycle smoke run's `gains.csv` (copied by the test), the script's gain function gives back that row's central, forward, backward, resolution and resolved bit for bit; every row of `gains_gp.csv` is that function of its predicted triple from `predictions.csv` and the plant's amplitude | construction |
+| GG3 | Input mapping | Each row becomes the fit's input vector in the fit's own input order, Pu_previous from `Pu_previous_newton`; a missing input column, an unknown `decision` label, a tau in neither list of `reading.toml`, or decisions not built from the plant rows' step sizes are refused, naming the row and value, before any run directory | construction |
+| GG4 | Predictions | `predictions.csv` mean and sd equal, bit for bit, `predict_gp` of the fit restored by `restore_fit_run` on the whole input matrix built by the test from `gp_inputs.csv` (same rows, same order) | construction |
+| GG5 | Comparison | Sign comparison per (tau, output, lever) by rule (i); `counted` as `reading.toml` lists tau (followed when the file is edited) and true only for Pu and Re; the training-range flags equal the test's own check against the training extrema, including a copy of the run with one row pushed outside | construction |
+| GG6 | Refusals | A one-cycle run without `end_time` (any purpose), dirty or not on origin/main (kept purpose; passes when clean); a fit that is not M1, or whose output does not match its slot; all before any run directory | construction |
+| GG7 | Smoke run | On the one-cycle smoke run with three smoke fits under `mktempdir()`: the files with their headers; `predictions.csv` has 3 x the rows of `gp_inputs.csv`, `gains_gp.csv` and `comparison.csv` 6 rows per tau; nothing in the repository changes | experiments rule |
+
+The committed configs are `experiments/configs/gp/onecycle_M1.toml` (kept) and `onecycle_smoke.toml`, checked by the script's settings function in the config test. Each test is run once against deliberately wrong code.
+
+Test edits during implementation, with reasons (found by an independent review; each change is a stricter check):
+- GG5: the smoke fits are trained on the GP fixture's data, so every row of the one-cycle smoke run lies outside their training range and the fits extrapolate; the inside branch of the flag and the resolved branches of the sign comparison were never reached. GG5 adds copies of the one-cycle run moved inside the fits' shared training box (every input at its range's midpoint, tau spread inside the tau range, step sizes 1/20 of the t_ads and P_I ranges, the plant rows resolved with all-positive or all-negative central values, one plant value NaN), checks that every row there is inside and that all four outcomes of rule (i) occur, and pushes one row of an inside copy outside, so that its tau turns outside while the others stay inside.
+- GG3: each refusal is matched on its full text naming the item with its row or tau and value (the expected header listed in the message contained every column name), and the copied runs have neutral directory names.
+- GG6: the same, so that a run's directory name cannot supply the expected text (a copy named "dirty" did).
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.

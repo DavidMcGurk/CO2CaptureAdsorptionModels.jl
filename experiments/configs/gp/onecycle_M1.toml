@@ -1,0 +1,18 @@
+# M1 one-cycle gains compared with the plant's (docs/plans/pse-gaussian-processes.md, Sec.
+# 11.12, test list 11; exploratory): the kept one-cycle run of experiments/onecycle_gains.jl
+# made by the official runs, and the M1 headline fits as in evaluate_M1_{Pu,Re,beta}.toml.
+# Pu and Re are counted, beta is reported only. Paths are relative to the repository root.
+seed = 20261229   # recorded only; nothing is drawn at random
+purpose = "kept"
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+onecycle_run = "results/onecycle_gains_20261229T102852.545Z_9dde462"
+
+[fits]
+Pu = "results/gp_fit_20261223T165036.229Z_331051d"
+Re = "results/gp_fit_20261223T165036.161Z_331051d"
+beta = "results/gp_fit_20261223T090305.539Z_24d4cb8"
