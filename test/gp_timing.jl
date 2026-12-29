@@ -1,8 +1,8 @@
 # Test list 5 of docs/plans/pse-gaussian-processes.md, Sec. 11.5: the prediction timing of
 # M1 (plan Sec. 9): the config checks (TM1), the timed call (TM2), the blocks of test
 # samples (TM3), the outputs and their statistics (TM4), the warm-up (TM5) and the
-# provenance and hardware record (TM6). Nothing in the repository changes; runs write
-# under mktempdir().
+# provenance and hardware record (TM6); test list 10 (Sec. 11.10): the fit runs read from the
+# results root in use (RR6). Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using Test
@@ -10,6 +10,7 @@ using TOML
 
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 @isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
 
 const GT_OUTPUTS = ("config.toml", "provenance.toml", "timing.csv", "summary.csv", "blocks.csv", "hardware.toml")
@@ -227,4 +228,41 @@ end
     @test !isempty(h["blas_config"])
     @test h["warmup"] == GT_CONFIG["timing"]["warmup"] && h["repeats"] == GT_CONFIG["timing"]["repeats"]
     @test h["fit_runs"] == [basename(GT_FIT)]
+end
+
+@testset "RR6: the timing smoke run with its fit run a relative results/ path reads it from RESULTS_ROOT, writes its run there and names the same fit run as the absolute-path run, with the same blocks; its times compared in count and columns only [PSE GP plan test list 10, RR6]" begin
+    mktempdir() do parent
+        results = rr_results_root(parent)
+        # The fit and its fixture launch under the results root.
+        fixture_parent = mkpath(joinpath(results, "fits"))
+        launch = gm_fixture(fixture_parent)
+        fit = gm_smoke("gp_fit.jl", "fit_smoke.toml", fixture_parent; fixture = _ -> launch)
+        with_absolute = gt_run(gt_config([fit]), parent, "absolute")
+        # The fit's own config then names its launch by results/ paths too, readable only
+        # through the results root.
+        fit_relative = Dict(k => rr_relative(v, results) for (k, v) in launch)
+        relative = rr_relative(fit, results)
+        @test all(rr_absent, [relative; collect(values(fit_relative))])
+        rr_relocate!(joinpath(fit, "config.toml"), fit_relative)
+        path = rr_write(joinpath(parent, "relative.toml"), gt_config([relative]))
+        with_relative = rr_run("gp_timing.jl", path, results)
+        @test dirname(with_relative) == results
+        @test TOML.parsefile(joinpath(with_relative, "config.toml"))["inputs"] == TOML.parsefile(path)["inputs"]
+        @test sort(readdir(with_relative)) == sort(collect(GT_OUTPUTS))
+        @test TOML.parsefile(joinpath(with_relative, "hardware.toml"))["fit_runs"] == TOML.parsefile(joinpath(with_absolute, "hardware.toml"))["fit_runs"] == [basename(fit)]
+        # The blocks are drawn from the seed and predicted without timing: byte for byte.
+        @test read(joinpath(with_relative, "blocks.csv")) == read(joinpath(with_absolute, "blocks.csv"))
+        # timing.csv and summary.csv: the same header and row count, and every column equal
+        # but the wall-clock ones (timing.csv seconds; summary.csv median_s, min_s, max_s,
+        # p10_s, p90_s, median_per_candidate_s and physics_s).
+        for file in ("timing.csv", "summary.csv")
+            a, b = readlines(joinpath(with_absolute, file)), readlines(joinpath(with_relative, file))
+            @test a[1] == b[1] && length(a) == length(b)
+        end
+        untimed_timing = (dir::AbstractString) -> [(r["fit_run"], r["output"], r["w"], r["repeat"]) for r in gt_rows(joinpath(dir, "timing.csv"))]
+        @test untimed_timing(with_relative) == untimed_timing(with_absolute)
+        untimed = (dir::AbstractString) -> [(r["fit_run"], r["output"], r["kind"], r["w"], r["warmup"], r["repeats"], r["physics"]) for r in gt_rows(joinpath(dir, "summary.csv"))]
+        @test untimed(with_relative) == untimed(with_absolute)
+        @test all(r -> r["fit_run"] == basename(fit), gt_rows(joinpath(with_relative, "timing.csv")))
+    end
 end

@@ -42,13 +42,15 @@ end
 
 Run the selection of the config at `config_path` and return its run directory. Every fit
 draws its thinning and inducing inputs from a fresh `StableRNG` of the config's seed, so
-the input sets are compared on the same samples.
+the input sets are compared on the same samples. The launch inputs are resolved by
+`gp_path` with `results_root = root`: a relative path whose first component is `results`
+is read from the results root in use, any other relative path from `repository`.
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
     s = selection_settings(config)
     apply_execution(config)
-    runs = gp_launch_runs(s.settings.inputs, repository)
+    runs = gp_launch_runs(s.settings.inputs, repository; results_root = root)
     fitting = gp_run_samples(runs.infos, runs.fitting)
     scored = gp_run_samples(runs.infos, runs.validation)
     output = s.settings.model["output"]

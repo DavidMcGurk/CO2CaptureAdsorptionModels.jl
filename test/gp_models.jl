@@ -5,8 +5,10 @@
 # predictions and evaluator per model and margin (SD5, without the physics call's
 # arguments, which the single-decision experiment's tests check); test list 8 (Sec. 11.8):
 # an M3 fit with a W19 physics batch (PB3); test list 9 (Sec. 11.9): an M3 fit reading its
-# results/ inputs from the results root in use (RR1). Nothing in the repository changes;
-# the smoke runs write under mktempdir().
+# results/ inputs from the results root in use (RR1); test list 10 (Sec. 11.10): the
+# selection reading its results/ inputs from the results root (RR9) and the static guard
+# over experiments/ (RR10). Nothing in the repository changes; the smoke runs write under
+# mktempdir().
 #
 # Interfaces these tests fix (test list 6, Files):
 # - `gp_fixed(sample) -> AbstractDict{String, <:Real}`: the inputs of a state other than
@@ -25,6 +27,7 @@ using TOML
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 @isdefined(gp_settings) || include("gp_sparse_helpers.jl")
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 # gm_fits, shared with test list 6.
 @isdefined(gm_fits) || include("gp_single_decisions_helpers.jl")
 
@@ -308,6 +311,74 @@ end
             @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
         end
     end
+end
+
+@testset "RR9: the selection smoke run with its launch inputs relative results/ paths reads them from RESULTS_ROOT, writes its run there and writes selection.csv, chosen.toml and inducing.csv byte-identical to the absolute-path run's [PSE GP plan test list 10, RR9]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    mktempdir() do parent
+        results = rr_results_root(parent)
+        launch = gm_fixture(mkpath(joinpath(results, "launch")))
+        relative = Dict(k => rr_relative(v, results) for (k, v) in launch)
+        @test all(rr_absent, values(relative))
+        with_absolute = gm_smoke("gp_selection.jl", "selection_smoke.toml", mkpath(joinpath(parent, "absolute")); fixture = _ -> launch)
+        config = TOML.parsefile(joinpath(repository, "experiments", "configs", "gp", "selection_smoke.toml"))
+        merge!(config["inputs"], relative)
+        path = rr_write(joinpath(parent, "relative", "selection_smoke.toml"), config)
+        with_relative = rr_run("gp_selection.jl", path, results)
+        @test dirname(with_relative) == results
+        @test TOML.parsefile(joinpath(with_relative, "config.toml"))["inputs"] == TOML.parsefile(path)["inputs"]
+        for file in ("selection.csv", "chosen.toml", "inducing.csv")
+            @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
+        end
+    end
+end
+
+# Calls of RR_RESOLVERS in experiments/ that need not pass results_root: (file relative to
+# the repository, enclosing function, callee).
+const RR10_EXCEPTIONS = [
+    # read_physics_batch is given paths already resolved: its one caller, gp_physics_table,
+    # resolves the batch and its runs root with gp_path(...; results_root).
+    ("experiments/common/gp_common.jl", "read_physics_batch", "physics_batch_members"),
+]
+
+@testset "RR10: every call in experiments/ to gp_path, restore_fit_run, gp_launch_runs, gp_physics_table and physics_batch_members passes results_root, apart from the commented exceptions, each still present [PSE GP plan test list 10, RR10]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    # The scanner on a snippet: a call over several lines without the keyword is found; the
+    # shorthand, the keyword with a value before or after the semicolon, a definition and a
+    # docstring are not; a call nested in a passing call is checked on its own; a broadcast
+    # call is checked like a plain one.
+    snippet = """
+    \"\"\"
+        gp_path(path, repository) -> String
+    \"\"\"
+    gp_path(path::AbstractString, repository::AbstractString; results_root::Any = nothing) = path
+    function g(x::Any)
+        a = gp_path(x, repository; results_root)
+        b = restore_fit_run(x, repository; results_root = root)
+        c = gp_launch_runs(x, repository, results_root = root)
+        d = restore_fit_run(gp_path(x, repository; results_root),
+            repository)  # gp_path(x, repository) in a comment
+        e = physics_batch_members(x, gp_path(y, repository; results_root))
+        f = physics_batch_members(x, y)
+        return M.gp_physics_table(x,
+            repository; other = 1)
+    end
+    h(xs::Any) = (gp_path.(xs, repository; results_root), M.gp_path.(xs, repository))
+    """
+    found = rr_unresolved_calls(snippet, "snippet.jl")
+    @test [(c.line, c.callee, c.enclosing) for c in found] ==
+        [(9, "restore_fit_run", "g"), (12, "physics_batch_members", "g"), (13, "gp_physics_table", "g"), (16, "gp_path", "h")]
+    files = String[]
+    for (dir, _, names) in walkdir(joinpath(repository, "experiments"))
+        append!(files, joinpath.(dir, filter(endswith(".jl"), names)))
+    end
+    @test joinpath(repository, "experiments", "common", "gp_common.jl") in files
+    calls = reduce(vcat, [rr_unresolved_calls(read(f, String), relpath(f, repository)) for f in files]; init = NamedTuple[])
+    excepted = [(c.file, c.enclosing, c.callee) in RR10_EXCEPTIONS for c in calls]
+    unresolved = ["$(c.file):$(c.line) ($(c.enclosing)): $(c.text)" for c in calls[.!excepted]]
+    @test unresolved == String[]
+    # Each exception still names a call, so that the list does not outlive its reason.
+    @test sort!(unique((c.file, c.enclosing, c.callee) for c in calls[excepted])) == sort(RR10_EXCEPTIONS)
 end
 
 @testset "GF3: selection experiment smoke run writes the input sets tried and the choice [experiments rule]" begin

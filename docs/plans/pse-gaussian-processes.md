@@ -439,6 +439,30 @@ The M2-M4 headline fits run on Myriad (decided by the user 2026-12-28: on the Ma
 
 Each test is run once against deliberately wrong code.
 
+### 11.10 Test list 10: the other GP experiments read their inputs from the results root (approved 2026-12-28)
+
+Test list 9 changed only `gp_fit`. The other GP experiments still resolve a relative `results/...` input against the repository, so from a clean worktree, or in a cluster clone, they read the wrong `results/` (or none). They are needed there: the M2-M4 evaluations and single decisions read the fits run on Myriad, and the kept learning-curve figure data must come from a clean commit while the main checkout has untracked files. Each of `gp_evaluate`, `gp_single_decisions`, `gp_timing`, `gp_learning_curve`, `gp_learning_curve_figure` and `gp_selection` therefore resolves its input paths with `results_root = root`, the results root in use, as `gp_fit` does: a relative path whose first component is `results` is read from the results root, other relative paths from the repository, absolute paths unchanged. `gp_single_decisions_report` already reads its batches from the results root; `tools/gp_decision_states.jl` has its own `--results-root` and is unchanged.
+
+Each of RR4-RR9 follows RR1: the fixture's results root is nested as deep as the repository path; a precondition checks that each relative `results/...` path does not exist under the repository (so an experiment that ignores the results root fails rather than passes by accident); the experiment is run once with absolute paths and once with relative `results/...` paths and `RESULTS_ROOT` set to the fixture's root. The expected value is the run with absolute paths (the code is deterministic for fixed inputs); wall-clock entries are excluded from the comparison.
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| RR4 | `gp_evaluate` | an M3 evaluation whose fit run and physics batch are relative `results/...` paths writes its run under `RESULTS_ROOT`, records its `[inputs]` as given, and writes metric, coverage and prediction files byte-identical to the absolute-path run, with the same fit run named in `inputs.toml` | construction |
+| RR5 | `gp_single_decisions` | the smoke config (stub hooks, purpose-kept physics check) with the fits relative gives a `decisions.csv` equal to the absolute-path run's in every column except the wall-clock ones, and a `sources.toml` naming the same fit runs; with the fit runs absolute and the launch inputs relative, the "fits name different launches" check does not fire (the launch paths are compared after resolution) | construction |
+| RR6 | `gp_timing` | the timing smoke config with the fit runs relative writes its run under `RESULTS_ROOT` and names the same fit runs as the absolute-path run; the timings, being wall-clock, are compared in count and columns only | construction |
+| RR7 | `gp_learning_curve` | the M3 smoke with the launch inputs and physics batch relative writes outputs byte-identical to the absolute-path run, wall-clock entries apart | construction |
+| RR8 | `gp_learning_curve_figure` | the smoke with the learning-curve runs relative writes a `figure_data.csv` byte-identical to the absolute-path run's, and the listed runs map back to the config entries as given | construction |
+| RR9 | `gp_selection` | the selection smoke with the launch inputs relative writes `selection.csv`, `chosen.toml` and `inducing.csv` byte-identical to the absolute-path run's | construction |
+| RR10 | Static guard | every call in `experiments/` to `gp_path`, `restore_fit_run`, `gp_launch_runs`, `gp_physics_table` and `physics_batch_members` passes `results_root` (a source scan with an explicit, commented exception list) | construction |
+
+Existing tests are unchanged. Each test is run once against deliberately wrong code (`results_root` removed from one call of the experiment under test).
+
+Test edits during implementation, with reasons:
+- RR4: `gp_evaluate` writes no `inputs.toml`; the fit run is named in `summary.toml` (`fit_run`), which is compared byte for byte (it holds no wall-clock entry). RR4 and RR6 also rewrite the fixture fit's own `config.toml` to `results/...` paths, so that `restore_fit_run` is checked to receive the results root too.
+- RR5: "stub hooks" is the stub physics hook only; the plant runs for real, since a stub plant would fail the reproduction check. The run is purpose kept, models M1 and M2, slice [1, 1]; for the kept physics check the fixture holds a W19 run whose `predictions.csv` is the stub table and whose `[controller.numerics]` are the W21c config's. `decisions.csv`, `candidates.csv`, `reproduction.csv` and `sources.toml` hold no wall-clock column and are compared byte for byte; `timing.csv` by header and row count. A control case shows the different-launches check still fires when the fits name other files of equal content.
+- RR6: `blocks.csv` is compared byte for byte, `timing.csv` on every column but `seconds`, `summary.csv` on every column but its seven `_s` columns.
+- RR10: calls are found with the JuliaSyntax parser (plain and broadcast calls). One listed exception: `read_physics_batch` in `gp_common.jl` calls `physics_batch_members` with paths its only caller, `gp_physics_table`, has already resolved with `results_root`; the test checks the exception still names a real call.
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.

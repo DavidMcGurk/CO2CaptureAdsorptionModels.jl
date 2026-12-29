@@ -3,7 +3,8 @@
 # scored samples (LC5), fit_gp from a given start (LC6), the warm-start switch (LC7), the
 # inducing inputs (LC8), the measures (LC9), the smoke run (LC10) and the config checks
 # (LC11), the extra cold start: which fit is kept (LC13) and the smoke run with it (LC14). The subsets themselves (run_orders, learning_curve_cycles) are tested by GD11.
-# Test list 8 (Sec. 11.8): an M2 smoke run with a W19 physics batch (PB5).
+# Test list 8 (Sec. 11.8): an M2 smoke run with a W19 physics batch (PB5). Test list 10
+# (Sec. 11.10): an M3 smoke run reading its results/ inputs from the results root (RR7).
 # Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
@@ -13,6 +14,7 @@ using TOML
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 @isdefined(gp_settings) || include("gp_sparse_helpers.jl")
 @isdefined(gm_fixture) || include("gp_experiment_helpers.jl")
+@isdefined(rr_results_root) || include("gp_results_root_helpers.jl")
 @isdefined(smoke_repository_files) || include(joinpath("haghpanah2013", "smoke_helpers.jl"))
 
 if !@isdefined(LC_RUNS)
@@ -454,5 +456,33 @@ end
             @test read(joinpath(batch, file)) == read(joinpath(csv, file))
         end
         @test TOML.parsefile(joinpath(batch, "nominal.toml"))["kind"] == "M2"
+    end
+end
+
+@testset "RR7: an M3 learning-curve smoke run whose launch inputs and physics batch are relative results/ paths reads them from RESULTS_ROOT, writes its run there and writes outputs byte-identical to the absolute-path run, wall-clock entries apart [PSE GP plan test list 10, RR7]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    mktempdir() do parent
+        results = rr_results_root(parent)
+        launch = lc_fixture(mkpath(joinpath(results, "launch")))
+        physics = pb_physics(mkpath(joinpath(results, "physics")), launch)
+        absolute = merge(launch, Dict("physics" => physics.batch, "physics_runs_root" => physics.runs_root))
+        relative = Dict(k => rr_relative(v, results) for (k, v) in absolute)
+        @test all(rr_absent, values(relative))
+        m3 = (c::AbstractDict) -> (c["model"]["kind"] = "M3"; lc_threads!(c))
+        with_absolute = gm_smoke("gp_learning_curve.jl", "learning_smoke.toml", mkpath(joinpath(parent, "absolute")); fixture = _ -> absolute, change = m3)
+        config = m3(TOML.parsefile(joinpath(repository, "experiments", "configs", "gp", "learning_smoke.toml")))
+        merge!(config["inputs"], relative)
+        path = rr_write(joinpath(parent, "relative", "learning_smoke.toml"), config)
+        with_relative = rr_run("gp_learning_curve.jl", path, results)
+        @test dirname(with_relative) == results
+        @test TOML.parsefile(joinpath(with_relative, "config.toml"))["inputs"] == TOML.parsefile(path)["inputs"]
+        @test sort(readdir(with_relative)) == sort(readdir(with_absolute)) == sort(collect(LC_OUTPUTS))
+        @test TOML.parsefile(joinpath(with_relative, "nominal.toml"))["kind"] == "M3"
+        # LC_TIMED_OUTPUTS (provenance.toml, timing.csv) hold wall-clock entries; config.toml
+        # holds the paths as given, checked above.
+        for file in LC_OUTPUTS
+            (file in LC_TIMED_OUTPUTS || file == "config.toml") && continue
+            @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
+        end
     end
 end
