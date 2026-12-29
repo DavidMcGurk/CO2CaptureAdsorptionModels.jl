@@ -1,0 +1,32 @@
+# Design of the UKF gate's sets (docs/plans/mpc-ukf-filter.md, question 6; filter plan
+# UF27-UF32), written by tools/closed_loop_configs.jl into experiments/configs/closed_loop/:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_ukf_gate.toml experiments/configs/closed_loop
+#
+# The gate (user, 27 Dec 2026, decision 4): the W21c UKF member (`base`, r11's run setup)
+# with a NoCorrection twin, two one-core Myriad jobs of 24 h and 8 GiB; 5 warm-up + 30
+# cycles, cut to 5 + 10 if not started by Tue 29 Dec 14:00 (both sets generated, open point
+# 12 of 28 Dec). The noise values and the sensor set come from the kept noise run through
+# its snapshot `noise` (tools/ukf_gate_noise_snapshot.jl); none is typed here.
+kind = "ukf_gate"
+base = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w1.toml"
+# r11 (closed_loop_20261222T092633.045Z_376298a), whose start profiles gave P0: the gate
+# must equal it outside [estimator], [run], [timing] and [measurements] (UF28).
+reference = "experiments/configs/closed_loop/phase_b/closed_loop_phase_b_r11.toml"
+noise = "tools/ukf_gate_noise.toml"
+provisional = ["run.warmup_cycles", "run.cycles", "cluster.memory_bytes", "cluster.walltime_s"]
+
+[[sets]]
+set = "ukf_gate"
+cycles = 35
+warmup_cycles = 5
+
+[[sets]]
+set = "ukf_gate_short"
+cycles = 15
+warmup_cycles = 5
+
+# Decision 4: 8 GiB (8 * 2^30 bytes) and 24 h per job.
+[cluster]
+memory_bytes = 8589934592
+walltime_s = 86400

@@ -34,6 +34,7 @@
 #     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c.toml experiments/configs/closed_loop
 #     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c_smoke.toml experiments/configs/closed_loop
 using CO2CaptureAdsorptionModels: CO2CaptureAdsorptionModels, accepted_feed_trajectory
+using SHA: sha256
 using TOML: TOML
 
 # The closed-loop script, whose reader checks every config, and the array-manifest writer,
@@ -447,6 +448,7 @@ cluster runs, the design's `[cluster]` job). Nothing is written if the design is
 function main(design_path::AbstractString, output::AbstractString; repository::AbstractString = CO2CaptureAdsorptionModels.package_root())
     design = TOML.parsefile(design_path)
     get(design, "kind", nothing) == "w21c" && return w21c_main(design_path, output; repository)
+    get(design, "kind", nothing) == "ukf_gate" && return ukf_gate_main(design_path, output; repository)
     (isdir(output) && !isempty(readdir(output))) &&
         throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
     source = "tools/" * basename(design_path)
@@ -1008,6 +1010,163 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
             source,
         )
         write(path, text)
+        push!(written, path)
+    end
+    return written
+end
+
+# The UKF gate's sets (docs/plans/mpc-ukf-filter.md, question 6; UF27-UF32): a design
+# with `kind = "ukf_gate"`, written by `ukf_gate_main`, checked by test/ukf_gate_configs.jl:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_ukf_gate.toml experiments/configs/closed_loop
+const UKF_GATE_DESIGN_ENTRIES = ("kind", "base", "reference", "noise", "provisional", "sets", "cluster")
+const UKF_GATE_SET_ENTRIES = ("set", "cycles", "warmup_cycles")
+# The tables in which the gate's configs may differ from the reference run's (r11's) config
+# (UF28): the estimator, the run length, the timing and the sensor set; every other table
+# (plant, departures, feed, seed, [css], [controller*]) is the reference's, so its start
+# profiles are the gate's starts (user decisions 1 and 4, 27 Dec 2026).
+const UKF_GATE_ASIDE = ("estimator", "run", "timing", "measurements")
+
+"""
+    ukf_gate_noise(snapshot_path::AbstractString, base_path::AbstractString, repository::AbstractString) -> Dict{String, Any}
+
+The parsed noise snapshot at `snapshot_path` (tools/ukf_gate_noise_snapshot.jl), checked
+against the repository: measured on the closed-loop config `base_path` (a repository path,
+the design's `base`), and current, the SHA-256 of that config and of its Fig. 3 file equal
+to those of the tracked files. `ArgumentError` naming the paths or both hashes otherwise.
+"""
+function ukf_gate_noise(snapshot_path::AbstractString, base_path::AbstractString, repository::AbstractString)
+    isfile(snapshot_path) || throw(ArgumentError("the noise snapshot $(repr(snapshot_path)) is not a file"))
+    snapshot = TOML.parsefile(snapshot_path)
+    snapshot["closed_loop_config"] == base_path || throw(
+        ArgumentError(
+            "the noise snapshot $(repr(snapshot_path)) was measured on the closed-loop config $(snapshot["closed_loop_config"]), " *
+                "not the design's base $base_path; its controller is not the gate's",
+        ),
+    )
+    for (key, path) in (("closed_loop_config_sha256", snapshot["closed_loop_config"]), ("fig3_sha256", snapshot["fig3"]))
+        current = bytes2hex(open(sha256, joinpath(repository, path)))
+        snapshot[key] == current || throw(
+            ArgumentError("the noise snapshot $(repr(snapshot_path)) is stale: its $key $(snapshot[key]) is not $current, the hash of $path"),
+        )
+    end
+    return snapshot
+end
+
+"""
+    ukf_gate_configs(base::AbstractDict, snapshot::AbstractDict, cycles::Integer, warmup_cycles::Integer) -> NamedTuple
+
+The gate's two configs `(; ukf, no_correction)` from the W21c UKF member `base` (user
+decision 4): `[run]` cycles and warm-up cycles (one states file, as `w21c_ukf_member_config`
+sets it, open point 13); `[measurements]` the noise run's sensor set, its fractions of the
+column length L (read from the controller's column) as positions in m, its `wall`, and the
+base's sampling interval; `[estimator.ukf.noise]` P0, R_v_rate and R_n of `snapshot`, the
+base's alpha, beta, kappa and update_every unchanged; the twin the same with `[estimator]
+kind = "no_correction"`. Both checked by `closed_loop_settings`; `ArgumentError` if the
+filter signals of the sensor set are not the snapshot's `R_n_signals`, naming both.
+"""
+function ukf_gate_configs(base::AbstractDict, snapshot::AbstractDict, cycles::Integer, warmup_cycles::Integer)
+    config = deepcopy(Dict{String, Any}(base))
+    config["run"] = Dict{String, Any}("cycles" => cycles, "warmup_cycles" => warmup_cycles, "states_cycles_per_file" => cycles)
+    L = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, base).p_controller.column.L
+    fractions = snapshot["measurements"]
+    config["measurements"] = Dict{String, Any}(
+        "T_positions" => fractions["T_fractions"] .* L, "P_positions" => fractions["P_fractions"] .* L, "wall" => fractions["wall"],
+        "sampling_interval" => base["measurements"]["sampling_interval"],
+    )
+    noise = snapshot["noise"]
+    config["estimator"]["ukf"]["noise"] = Dict{String, Any}("P0" => noise["P0"], "R_v_rate" => noise["R_v_rate"], "R_n" => noise["R_n"])
+    settings = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+    signals = CO2CaptureAdsorptionModels.filter_signals(settings.training.measurements)
+    signals == noise["R_n_signals"] || throw(
+        ArgumentError("the gate's filter signals $(join(signals, ", ")) are not the noise snapshot's R_n_signals $(join(noise["R_n_signals"], ", "))"),
+    )
+    twin = deepcopy(config)
+    twin["estimator"] = Dict{String, Any}("kind" => "no_correction")
+    Base.invokelatest(CLOSED_LOOP.closed_loop_settings, twin)
+    return (; ukf = config, no_correction = twin)
+end
+
+"""
+    ukf_gate_main(design_path::AbstractString, output::AbstractString; repository::AbstractString) -> Vector{String}
+
+Write the UKF gate's sets of the design at `design_path` (`kind = "ukf_gate"`) into
+`<output>/<set>/`, each empty or absent: per set `closed_loop_<set>_ukf.toml` and
+`closed_loop_<set>_no_correction.toml` (`ukf_gate_configs` of the design's `base` with the
+noise snapshot `noise`, `ukf_gate_noise`), `run_list.toml` and the cluster array manifest
+`cluster/closed_loop_<set>.toml` (both runs, one replicate each, the design's `[cluster]`
+job). Refused, with nothing written: unknown or missing design entries; a base that is not
+a UKF config; a `reference` config that differs from the base outside `UKF_GATE_ASIDE`,
+naming the tables; a snapshot `ukf_gate_noise` or `ukf_gate_configs` refuses; an output
+set directory that is not empty. Returns the paths written.
+"""
+function ukf_gate_main(design_path::AbstractString, output::AbstractString; repository::AbstractString)
+    design = TOML.parsefile(design_path)
+    CLOSED_LOOP.TRAINING.check_known_entries(design, UKF_GATE_DESIGN_ENTRIES; table_name = "design")
+    for entry in UKF_GATE_DESIGN_ENTRIES
+        haskey(design, entry) || throw(ArgumentError("the design $(repr(design_path)) has no $entry"))
+    end
+    source = "tools/" * basename(design_path)
+    base = TOML.parsefile(joinpath(repository, design["base"]))
+    get(base["estimator"], "kind", nothing) == "ukf" || throw(ArgumentError("the base $(design["base"]) is not a UKF config ([estimator] kind)"))
+    reference = TOML.parsefile(joinpath(repository, design["reference"]))
+    differences = sort!([String(k) for k in setdiff(union(keys(base), keys(reference)), UKF_GATE_ASIDE) if get(base, k, nothing) != get(reference, k, nothing)])
+    isempty(differences) || throw(
+        ArgumentError("the base $(design["base"]) differs from the reference $(design["reference"]) in $(join(differences, ", ")); the reference's starts are not the gate's"),
+    )
+    snapshot = ukf_gate_noise(joinpath(repository, design["noise"]), design["base"], repository)
+    cluster = design_table(design, "cluster", CLUSTER_ENTRIES)
+    provisional = String.(design["provisional"])
+    header = [
+        "UKF gate (docs/plans/mpc-ukf-filter.md, question 6; user decisions of 27 Dec 2026), set SET; script $SCRIPT.",
+        "The W21c UKF member $(design["base"]) with the run length, sensor set and noise below; every other table",
+        "equals the reference $(design["reference"]) (r11's run setup), whose start profiles gave P0.",
+        "Noise from the kept run $(snapshot["run_id"]) (experiments/ukf_noise.jl) through tools/ukf_gate_noise.toml;",
+        "R_n from the instrument accuracies of Krishnamurthy et al. (2014), Fig. 3 ($(snapshot["fig3"]), checked by the user",
+        "$(snapshot["fig3_checked_by_user"])) plus the measured grid mismatch. Sensor set: the noise run's fractions of L.",
+        "  - estimator.ukf.noise.P0: PROVISIONAL; the largest start gap per block of $(snapshot["source_run"]), T_w from the noise config",
+        "  - estimator.ukf.noise.R_v_rate: PROVISIONAL; measured, plant against controller over $(snapshot["interval_s"]) s, $(snapshot["samples"]) samples",
+        "  - estimator.ukf.noise.R_n: PROVISIONAL; Fig. 3 accuracy as one standard deviation plus the grid mismatch, per signal",
+        "  - estimator.ukf.alpha, beta, kappa, update_every: the base's (D033)",
+        "PROVISIONAL (filter plan question 6):",
+        ("  - " * item for item in provisional)...,
+    ]
+    generated = NamedTuple[]
+    for spec in design["sets"]
+        CLOSED_LOOP.TRAINING.check_known_entries(spec, UKF_GATE_SET_ENTRIES; table_name = "sets")
+        set = String(spec["set"])
+        directory = joinpath(output, set)
+        (isdir(directory) && !isempty(readdir(directory))) &&
+            throw(ArgumentError("the output directory $(repr(directory)) is not empty; remove it first, so that no stale config is kept"))
+        configs = ukf_gate_configs(base, snapshot, spec["cycles"], spec["warmup_cycles"])
+        set_header = replace.(header, "set SET" => "set $set")
+        push!(generated, (; set, directory, configs, header = set_header))
+    end
+    written = String[]
+    for g in generated
+        mkpath(g.directory)
+        config_path = (estimator::AbstractString) -> "experiments/configs/closed_loop/$(g.set)/closed_loop_$(g.set)_$estimator.toml"
+        runs = Dict{String, Any}[]
+        for (estimator, config) in (("ukf", g.configs.ukf), ("no_correction", g.configs.no_correction))
+            path = joinpath(g.directory, "closed_loop_$(g.set)_$estimator.toml")
+            write(path, config_text(config, g.header, source))
+            push!(written, path)
+            push!(
+                runs, Dict{String, Any}(
+                    "stem" => "closed_loop_$(g.set)_$estimator", "name" => estimator, "rung" => config["rung"]["kind"],
+                    "estimator" => estimator, "machine" => "cluster", "config" => config_path(estimator),
+                ),
+            )
+        end
+        seed = CO2CaptureAdsorptionModels.config_seed(g.configs.ukf)
+        run_list = Dict{String, Any}("set" => g.set, "seed" => seed, "t_solve_s" => g.configs.ukf["timing"]["t_solve"], "runs" => runs)
+        path = joinpath(g.directory, "run_list.toml")
+        write(path, generated_note(source) * "\n" * sprint(io -> TOML.print(io, run_list; sorted = true)))
+        push!(written, path)
+        manifest = ARRAY.array_manifest_text(seed, cluster, [(SCRIPT, config_path(e), 1) for e in ("ukf", "no_correction")])
+        Base.invokelatest(ARRAY.job_resources, TOML.parse(manifest))
+        path = joinpath(mkpath(joinpath(g.directory, "cluster")), "closed_loop_$(g.set).toml")
+        write(path, generated_note(source) * "\n" * "# Array manifest of the UKF gate's runs, set $(g.set) (experiments/cluster/README.md).\n" * manifest)
         push!(written, path)
     end
     return written
