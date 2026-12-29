@@ -236,7 +236,7 @@ function sparse_predict(
 end
 
 """
-    kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}) -> Vector{Matrix{Float64}}
+    kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}) -> Vector{<:Matrix}
 
 dK/dq for the unconstrained kernel parameters q = (log sigma_2_sq, log omega_1, ...,
 log omega_d), K = k(X1, X2): K itself for log sigma_2_sq, and -omega_j (x_j - x'_j)^2 K
@@ -244,7 +244,7 @@ for log omega_j (derivatives of kennedy2001 Eq. (12); docs/derivations/gp-bound-
 """
 function kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real})
     K = kernel_matrix(k, X1, X2)
-    dK = [Matrix{Float64}(K)]
+    dK = [K]
     for j in eachindex(k.omega)
         push!(dK, -k.omega[j] .* (view(X1, :, j) .- permutedims(view(X2, :, j))) .^ 2 .* K)
     end
@@ -252,7 +252,7 @@ function kernel_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X
 end
 
 """
-    kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}) -> Vector{Matrix{Float64}}
+    kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}) -> Vector{<:Matrix}
 
 dK/dq for q = (log sigma_prod_sq, log w_rho, log w_f, log sigma_delta_sq, log w_delta),
 the layout of `gp_unpack`: with T1 the product term and T2 the delta term of Eq. (2.12),
@@ -267,7 +267,7 @@ function kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}
     S_delta = sum(k.w_delta[i] .* sq(i) for i in 1:d)
     T1 = k.sigma_prod_sq .* exp.(-S_rho ./ 2) .* exp.(-k.w_f .* sq(d + 1) ./ 2)
     T2 = k.sigma_delta_sq .* exp.(-S_delta ./ 2)
-    dK = Matrix{Float64}[T1]
+    dK = [T1]
     append!(dK, [-k.w_rho[i] .* sq(i) ./ 2 .* T1 for i in 1:d])
     push!(dK, -k.w_f .* sq(d + 1) ./ 2 .* T1)
     push!(dK, T2)
@@ -276,17 +276,20 @@ function kernel_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}
 end
 
 """
-    weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{Float64}
+    weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{<:Real}
 
 sum_ij (dK/dq)_ij W_ij for each unconstrained kernel parameter q (the contractions of
-`kernel_parameter_derivatives` with `W`), in one pass without forming dK/dq.
+`kernel_parameter_derivatives` with `W`), in one pass without forming dK/dq. The element
+type is that of the kernel's fields, `W` and the inputs promoted, so dual numbers pass
+through (`rho_determination`).
 """
 function weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real}, X2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real})
     d = length(k.omega)
-    g = zeros(d + 1)
-    acc = zeros(d)
+    T = promote_type(eltype(k.omega), typeof(k.sigma_2_sq), eltype(W), eltype(X1), eltype(X2))
+    g = zeros(T, d + 1)
+    acc = zeros(T, d)
     for j in axes(X2, 1), i in axes(X1, 1)
-        s = 0.0
+        s = zero(T)
         for l in 1:d
             s += k.omega[l] * (X1[i, l] - X2[j, l])^2
         end
@@ -301,18 +304,22 @@ function weighted_parameter_derivatives(k::SEKernel, X1::AbstractMatrix{<:Real},
 end
 
 """
-    weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{Float64}
+    weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real}) -> Vector{<:Real}
 
 As the method above for the kernel of Eqs. (2.12), (2.13), parameters in the layout of
 `gp_unpack`.
 """
 function weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Real}, Z2::AbstractMatrix{<:Real}, W::AbstractMatrix{<:Real})
     d = size(Z1, 2) - 1
-    g = zeros(2d + 3)
-    acc_rho, acc_delta = zeros(d), zeros(d)
-    acc_f = 0.0
+    T = promote_type(
+        typeof(k.sigma_prod_sq), eltype(k.w_rho), typeof(k.w_f), typeof(k.sigma_delta_sq), eltype(k.w_delta),
+        eltype(W), eltype(Z1), eltype(Z2),
+    )
+    g = zeros(T, 2d + 3)
+    acc_rho, acc_delta = zeros(T, d), zeros(T, d)
+    acc_f = zero(T)
     for j in axes(Z2, 1), i in axes(Z1, 1)
-        s_rho, s_delta = 0.0, 0.0
+        s_rho, s_delta = zero(T), zero(T)
         for l in 1:d
             dx2 = (Z1[i, l] - Z2[j, l])^2
             s_rho += k.w_rho[l] * dx2
@@ -337,19 +344,20 @@ function weighted_parameter_derivatives(k::NARGPKernel, Z1::AbstractMatrix{<:Rea
 end
 
 """
-    variance_parameter_derivatives(k::Union{SEKernel, NARGPKernel}) -> Vector{Float64}
+    variance_parameter_derivatives(k::Union{SEKernel, NARGPKernel}) -> Vector{<:Real}
 
 d k(x, x) / dq for the unconstrained kernel parameters (the derivative of the diagonal of
 K_nn and of the jitter's scale): the variance for its own log, 0 for the weights.
 """
-variance_parameter_derivatives(k::SEKernel) = vcat(k.sigma_2_sq, zeros(length(k.omega)))
+variance_parameter_derivatives(k::SEKernel) = vcat(k.sigma_2_sq, zeros(eltype(k.omega), length(k.omega)))
 variance_parameter_derivatives(k::NARGPKernel) =
-    vcat(k.sigma_prod_sq, zeros(length(k.w_rho) + 1), k.sigma_delta_sq, zeros(length(k.w_delta)))
+    vcat(k.sigma_prod_sq, zeros(eltype(k.w_rho), length(k.w_rho) + 1), k.sigma_delta_sq, zeros(eltype(k.w_delta), length(k.w_delta)))
 
 """
     collapsed_bound_gradient(k::Union{SEKernel, NARGPKernel}, sigma2::Real, X::AbstractMatrix{<:Real}, y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0) -> NamedTuple
 
-F_V of `collapsed_bound` and its derivatives in Float64 linear algebra: `kernel` (dF_V/dq
+F_V of `collapsed_bound` and its derivatives, in the number type of the kernel, `sigma2`
+and `y` (dual numbers pass through, for `rho_determination`): `kernel` (dF_V/dq
 for the unconstrained kernel parameters, as `kernel_parameter_derivatives`), `log_sigma2`
 (dF_V/d log sigma2) and `y` (dF_V/dy = -C^-1 y, C = sigma2 I + Q_nn), with K_mm carrying
 the relative `jitter` (D025). The derivation, from Eq. (9) by matrix calculus, is in

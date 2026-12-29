@@ -1,6 +1,7 @@
 # Test list 2 of docs/plans/pse-gaussian-processes.md, Sec. 11.2: the sparse GP
 # (src/gp/sparse.jl), the models (src/gp/models.jl), the metrics (src/gp/metrics.jl) and
-# the choice of m (src/gp/inputs.jl): GS1-GS10, GS12, GSel2, GM1-GM3, GE1. Expected values
+# the choice of m (src/gp/inputs.jl): GS1-GS10, GS12, GSel2, GM1-GM3, GE1; test list 12
+# (Sec. 11.11), the rho criterion's Hessian: HF1-HF4. Expected values
 # are closed forms evaluated here from the specs' equations on inputs small enough to write
 # out, or invariants. Nothing is written anywhere.
 using CO2CaptureAdsorptionModels
@@ -208,6 +209,79 @@ end
     @test !loose.not_maximum && loose.rho_in_flat == 0 && loose.se_rho > 0.1 && loose.poorly_determined
     sharp = decide(Diagonal([1.0e4, 1.0e4, 0.0]))
     @test sharp.rho_in_flat == 0 && sharp.se_rho == 0.01 && !sharp.poorly_determined
+end
+@testset "HF1: the analytical gradient takes dual-number parameters, both kernels [PSE GP plan test list 12, HF1]" begin
+    rng = StableRNG(121)
+    for pr in hf_problems()[1:2]
+        (; kind, params, X, f, y, Zm) = pr
+        v = randn(rng, length(params))
+        plain = gp_objective_gradient(kind, params, X, f, y, Zm; jitter = 1.0e-8)
+        dual = gp_objective_gradient(kind, ForwardDiff.Dual.(params, v), X, f, y, Zm; jitter = 1.0e-8)
+        H = ForwardDiff.hessian(t -> gp_objective(kind, t, X, f, y, Zm; jitter = 1.0e-8), params)
+        # BLAS (Float64) and generic (dual) summation orders differ by rounding: about 1e3 eps relative, tolerance 1e-12.
+        @test abs(ForwardDiff.value(dual.value) - plain.value) <= 1.0e-12 * abs(plain.value)
+        # The same rounding difference carried into the gradient, scaled by its curvature: 1e-12 max|H|.
+        @test maximum(abs, ForwardDiff.value.(dual.gradient) .- plain.gradient) <= 1.0e-12 * maximum(abs, H)
+        # Two exact derivatives of the same Float64 bound, as HF2: 1e-9 max|H| per unit of sum|v|.
+        @test maximum(abs, ForwardDiff.partials.(dual.gradient, 1) .- H * v) <= 1.0e-9 * maximum(abs, H) * sum(abs, v)
+    end
+end
+
+@testset "HF2: the Hessian as the Jacobian of the gradient equals ForwardDiff's Hessian [PSE GP plan test list 12, HF2]" begin
+    for pr in hf_problems()[1:2]
+        (; kind, params, X, f, y, Zm) = pr
+        H = CO2CaptureAdsorptionModels.gp_objective_hessian(kind, params, X, f, y, Zm; jitter = 1.0e-8)
+        reference = ForwardDiff.hessian(t -> gp_objective(kind, t, X, f, y, Zm; jitter = 1.0e-8), params)
+        # Two exact derivatives of the same Float64 bound; they differ by the rounding of the sums.
+        @test maximum(abs, H .- reference) <= 1.0e-9 * maximum(abs, reference)
+    end
+end
+
+@testset "HF3: the rho criterion decides the same on both routes [PSE GP plan test list 12, HF3]" begin
+    settings = gp_settings()
+    for pr in hf_problems()
+        (; kind, params, X, f, y, Zm, criterion) = pr
+        new = rho_determination(kind, params, X, f, y, Zm, settings)
+        # params are those at which the fit's criterion decided (GS12's decision point).
+        @test isequal(new, Base.structdiff(criterion, (; fixed = true)))
+        H_new = CO2CaptureAdsorptionModels.gp_objective_hessian(kind, params, X, f, y, Zm; settings.jitter)
+        H_old = ForwardDiff.hessian(t -> gp_objective(kind, t, X, f, y, Zm; settings.jitter), params)
+        old = CO2CaptureAdsorptionModels.rho_decision(-H_old, length(params) - 1, settings)
+        flat_set = negH -> (lambda = eigvals(Symmetric(negH)); abs.(lambda) .<= settings.flat_tolerance * maximum(abs, lambda))
+        @test flat_set(-H_new) == flat_set(-H_old)
+        @test new.not_maximum == old.not_maximum && new.poorly_determined == old.poorly_determined
+        # Same Hessian within 1e-9 max|H| (HF2), so se_rho within 1e-9 relative.
+        @test (isnan(new.se_rho) && isnan(old.se_rho)) || isapprox(new.se_rho, old.se_rho; rtol = 1.0e-9)
+    end
+end
+
+@testset "HF4: a dual-number gradient pass allocates at most 3 times a Float64 pass [PSE GP plan test list 12, HF4]" begin
+    rng = StableRNG(124)
+    # d = 8 gives M3 p = 12 parameters, one full ForwardDiff chunk: there the nested-dual
+    # route allocates about 3.8 Float64 passes per parameter in total, above the bound below;
+    # at d = 3 (p = 7) its total stays under it, the objective being cheap next to the gradient.
+    n, m, d = 2000, 100, 8
+    X = randn(rng, n, d)
+    f, y = sin.(X[:, 1]) .+ 0.3 .* X[:, 2], randn(rng, n)
+    for kind in (:M3, :M4)
+        Zm = kind == :M4 ? hcat(X[1:m, :], f[1:m]) : X[1:m, :]
+        params = 0.3 .* randn(rng, gp_parameter_count(kind, d))
+        dual = ForwardDiff.Dual.(params, Float64.(eachindex(params) .== 1))
+        plain_pass = () -> gp_objective_gradient(kind, params, X, f, y, Zm; jitter = 1.0e-8)
+        dual_pass = () -> gp_objective_gradient(kind, dual, X, f, y, Zm; jitter = 1.0e-8)
+        criterion = () -> rho_determination(kind, params, X, f, y, Zm, gp_settings())
+        plain_pass()
+        dual_pass()
+        criterion()
+        plain_bytes = @allocated plain_pass()
+        # A chunk-1 dual carries two numbers per entry, plus margin.
+        @test (@allocated dual_pass()) <= 3 * plain_bytes
+        # The rho criterion makes one chunk-1 pass per parameter, the same bound per pass.
+        @test (@allocated criterion()) <= 3 * length(params) * plain_bytes
+        # A larger chunk lowers the total above but raises the peak per pass, which @allocated cannot see: check the chunk.
+        gradient = t -> gp_objective_gradient(kind, t, X, f, y, Zm; jitter = 1.0e-8).gradient
+        @test ForwardDiff.chunksize(CO2CaptureAdsorptionModels.rho_hessian_config(gradient, params)) == 1
+    end
 end
 
 @testset "GS13: the jitter changes a well-conditioned problem negligibly [D025]" begin

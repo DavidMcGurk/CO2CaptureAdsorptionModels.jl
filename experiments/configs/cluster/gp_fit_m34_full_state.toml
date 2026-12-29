@@ -1,0 +1,43 @@
+# M3 and M4 headline fits on Myriad, full_state, rerun (docs/plans/pse-gaussian-processes.md,
+# Sec. 11.11, test list 12, HF5): the six fits M3, M4 x Pu, Re, beta, one task each. Their
+# first runs in array 789672 (gp_fit_m234_full_state.toml, kept unchanged as its record) were
+# killed for memory in the rho criterion (task 6) or cancelled before it (tasks 4, 5, 7-9);
+# the criterion's Hessian is now the Jacobian of the analytical gradient. M2 has no rho and
+# is not rerun. Their results/ inputs are read from RESULTS_ROOT, as in the first array.
+# [job]: 12 GiB (the plan's Sec. 11.11 estimate for the new Hessian at the headline size is
+# well below it) and 72 h (the queue's limit).
+seed = 20261229
+
+[job]
+memory_bytes = 12884901888
+walltime_s = 259200
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
