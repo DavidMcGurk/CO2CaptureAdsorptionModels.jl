@@ -783,7 +783,8 @@ first): `seed`; `loop`, the closed-loop settings of `closed_loop_config` (relati
 `repository`, estimator kind "ukf"), whose controller is the one measured; `interval`, its
 update interval update_every × sampling_interval (s), never typed; `source`, the source
 run's directory in the results `root` (`check_source_run`: complete and of the gate's run
-setup); `fig3`, the instrument file (`read_fig3`, its path relative to `repository`);
+setup); `fig3`, the instrument file (`read_fig3`, its path relative to `repository`), refused while its
+`checked_by_user` is empty or blank (the user's decision of 28 Dec 2026);
 `set`, the gate's `MeasurementSet` (the fractions times the controller column's L, m,
 with the closed-loop config's sampling interval), checked against the controller grid
 (`check_controller_positions`); `T_w_variance` (K²); `samples_per_draw`; and the
@@ -822,7 +823,11 @@ function noise_settings(config::AbstractDict, root::AbstractString, repository::
         value isa AbstractString && isfile(joinpath(repository, value)) || throw(ArgumentError("$name = $(repr(value)) is not a file"))
         joinpath(repository, value)
     end
-    fig3 = read_fig3(file("fig3", get(config, "fig3", nothing)))
+    fig3_file = file("fig3", get(config, "fig3", nothing))
+    fig3 = read_fig3(fig3_file)
+    isempty(strip(fig3.checked_by_user)) && throw(
+        ArgumentError("the instrument file $(repr(fig3_file)) has an empty checked_by_user: the noise run needs the user's check of its transcription (UF47)"),
+    )
     run_list, design = file("[training] run_list", training["run_list"]), file("[training] design", training["design"])
     exclude, runs = ids("exclude_draws_of"), ids("runs")
     gate_path = text("closed_loop_config")

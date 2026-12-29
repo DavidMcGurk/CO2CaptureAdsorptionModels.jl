@@ -6,7 +6,9 @@ source = "smoke fixture, no source"
 bibkey = "none"
 file = "none"
 accuracy_to_sd = "one standard deviation equals the stated accuracy (open point 9 (a), approved 2026-12-28)"
-checked_by_user = ""
+# A fixture, not a transcription: its check line is filled so that the smoke run passes the
+# noise script's refusal of an unchecked file (UF47).
+checked_by_user = "smoke fixture: invented accuracies, not a transcription"
 
 [[instruments]]
 id = "P_smoke"

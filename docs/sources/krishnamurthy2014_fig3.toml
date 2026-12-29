@@ -38,7 +38,7 @@ bibkey = "krishnamurthy2014"
 file = "docs/papers/Krishnamurthy et al. - 2014 - CO2 capture from dry flue gas by vacuum swing adsorption (Paper).pdf"
 accuracy_to_sd = "one standard deviation equals the stated accuracy (open point 9 (a), approved 2026-12-28)"
 # Filled by the user after checking this transcription against the figure; left empty here.
-checked_by_user = ""
+checked_by_user = "28/12/26"
 
 [[instruments]]
 id = "PT1-PT4"
