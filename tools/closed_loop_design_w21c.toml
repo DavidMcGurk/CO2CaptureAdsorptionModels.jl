@@ -140,9 +140,11 @@ cycles = 1
 feed = "constant"
 
 # Sec. 2.1, Run: concurrency 1, member_timeout 2 h (PROVISIONAL). Order: the profile; the
-# variant (1, 10, 8, 4, 2); the current search at block 4 at 1 and 10 workers; the UKF
-# members (1, 10, 8, 4, 2: the 1-worker member first, the CL12 reference; Sec. 3, Row 11a);
-# block 4 at 8, 4 and 2; block 8 (1, 10, 8, 4, 2).
+# variant (1, 10, 8, 4, 2); the current search at block 4 at 1 and 10 workers; block 4 at
+# 8, 4 and 2; block 8 (1, 10, 8, 4, 2). The UKF members are generated but skipped: the UKF
+# gate failed on 29 Dec (a sigma point failed in cycle 1), so January runs without the UKF
+# (user, 2026-12-29); their configs stay as the record of the UKF settings timed and are
+# read by the noise run's and the D033 check's configs.
 [batch]
 concurrency = 1
 member_timeout = 7200.0
@@ -151,10 +153,10 @@ order = [
     "w21c_profile",
     "w21c_variant_b10_w1", "w21c_variant_b10_w10", "w21c_variant_b10_w8", "w21c_variant_b10_w4", "w21c_variant_b10_w2",
     "w21c_current_b4_w1", "w21c_current_b4_w10",
-    "w21c_ukf_b4_w1", "w21c_ukf_b4_w10", "w21c_ukf_b4_w8", "w21c_ukf_b4_w4", "w21c_ukf_b4_w2",
     "w21c_current_b4_w8", "w21c_current_b4_w4", "w21c_current_b4_w2",
     "w21c_current_b8_w1", "w21c_current_b8_w10", "w21c_current_b8_w8", "w21c_current_b8_w4", "w21c_current_b8_w2",
 ]
+skip = ["w21c_ukf_b4_w1", "w21c_ukf_b4_w10", "w21c_ukf_b4_w8", "w21c_ukf_b4_w4", "w21c_ukf_b4_w2"]
 
 # Question 15 (d): the confirmation batch of the 10 s fallback target, the January search
 # (the current search at block 4) at every worker count, each batch with the 1-worker run

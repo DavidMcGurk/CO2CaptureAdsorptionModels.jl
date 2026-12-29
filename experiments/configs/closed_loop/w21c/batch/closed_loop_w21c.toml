@@ -41,26 +41,6 @@ concurrency = 1
     replicates = 1
     script = "experiments/closed_loop.jl"
     [[phases.members]]
-    config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w1.toml"
-    replicates = 1
-    script = "experiments/closed_loop.jl"
-    [[phases.members]]
-    config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w10.toml"
-    replicates = 1
-    script = "experiments/closed_loop.jl"
-    [[phases.members]]
-    config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w8.toml"
-    replicates = 1
-    script = "experiments/closed_loop.jl"
-    [[phases.members]]
-    config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w4.toml"
-    replicates = 1
-    script = "experiments/closed_loop.jl"
-    [[phases.members]]
-    config = "experiments/configs/closed_loop/w21c/w21c_ukf_b4_w2.toml"
-    replicates = 1
-    script = "experiments/closed_loop.jl"
-    [[phases.members]]
     config = "experiments/configs/closed_loop/w21c/w21c_current_b4_w8.toml"
     replicates = 1
     script = "experiments/closed_loop.jl"

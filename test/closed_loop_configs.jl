@@ -542,6 +542,9 @@ end
         @test sort!([s["name"] for s in design["searches"]]) == sort!(String.(collect(keys(CC_W21C_SEARCHES))))
         # Set by the follow-up commit of Sec. 6, row 11a, once the UKF's estimate is on origin/main.
         @test design["ukf_members"] == true
+        # The UKF gate failed (29 Dec): January runs without the UKF, and the batch skips the
+        # UKF members, whose configs are still written (user, 2026-12-29).
+        @test design["batch"]["skip"] == [cc_w21c_stem(set, "ukf_b4", w) for w in CC_W21C_UKF_ORDER]
         @test design["estimator"] == "no_correction"
         @test design["batch"]["concurrency"] == 1
         # Precondition of the off-grid refusals: the controller's max_dt is 1 s, so 4.9 s and 9.9 s are off its grid.
@@ -636,8 +639,7 @@ end
             "$(set)_profile";
             [cc_w21c_stem(set, "variant_b10", w) for w in CC_W21C_RUN_ORDER];
             [cc_w21c_stem(set, "current_b4", w) for w in (1, 10)];
-            # The UKF members, in the set since row 11a.
-            [cc_w21c_stem(set, "ukf_b4", w) for w in CC_W21C_UKF_ORDER];
+            # The UKF members, in the set since row 11a, are skipped since the gate failed (user, 2026-12-29).
             [cc_w21c_stem(set, "current_b4", w) for w in (8, 4, 2)];
             [cc_w21c_stem(set, "current_b8", w) for w in CC_W21C_RUN_ORDER]
         ]
@@ -651,7 +653,9 @@ end
 
         run_list = TOML.parsefile(joinpath(output, set, "run_list.toml"))
         @test run_list["set"] == set && run_list["seed"] == base_seed && run_list["t_solve_s"] == design["timing"]["target_s"]
-        @test sort!([m["config"] for m in run_list["members"]]) == sort!(cc_w21c_path.(set, order))
+        # The run list lists every config written, the skipped UKF members after the batch's.
+        @test [m["config"] for m in run_list["members"]] ==
+            cc_w21c_path.(set, [order; [cc_w21c_stem(set, "ukf_b4", w) for w in CC_W21C_UKF_ORDER]])
         for entry in run_list["members"]
             if entry["config"] == cc_w21c_path(set, "$(set)_profile")
                 @test entry["kind"] == "predict_timing"
@@ -751,6 +755,41 @@ end
         @test all(c -> c["timing"]["t_solve"] == c["timing"]["fine"] == c["timing"]["coarse"] == smoke["timing"]["target_s"], configs)
         @test all(cc_check_both_numerics, configs)
         @test [m[2] for m in cc_batch_members(joinpath(committed_smoke, "batch", "closed_loop_$smoke_set.toml"))] == cc_w21c_path.(smoke_set, stems)
+    end
+
+    @testset "CL51 (o): [batch] skip: a skipped member written and listed but not in the batch; without skip every member must be in order; refused, writing nothing: skip naming a non-member, repeating a member, a member in both order and skip, a member in neither, skip not a list of names [user, 2026-12-29; as W38's order]" begin
+        without_skip = deepcopy(design)
+        delete!(without_skip["batch"], "skip")
+        append!(without_skip["batch"]["order"], ukf_stems)
+        all_run = mktempdir()
+        @test cc_refusal(() -> Base.invokelatest(main, cc_write_design(without_skip), all_run)) == ""
+        all_batch = [m[2] for m in cc_batch_members(joinpath(all_run, set, "batch", "closed_loop_$set.toml"))]
+        @test cc_w21c_path.(set, ukf_stems) ⊆ all_batch
+        # The skipped members' configs are byte-identical to those of the design that runs them,
+        # but for the design file named in the header (`cc_write_design`'s temporary name).
+        for stem in ukf_stems
+            text = replace(read(joinpath(all_run, set, "$stem.toml"), String), "closed_loop_design_test.toml" => basename(CC_DESIGN_W21C))
+            @test text == read(joinpath(output, set, "$stem.toml"), String)
+        end
+        skipped_batch = [m[2] for m in cc_batch_members(joinpath(output, set, "batch", "closed_loop_$set.toml"))]
+        @test isempty(intersect(skipped_batch, cc_w21c_path.(set, ukf_stems)))
+        @test setdiff(all_batch, cc_w21c_path.(set, ukf_stems)) == skipped_batch
+        edits = Pair{String, Function}[
+            "w21c_ukf_b4_w3" => (b::AbstractDict) -> push!(b["skip"], "w21c_ukf_b4_w3"),
+            "repeats the member \"w21c_ukf_b4_w1\"" => (b::AbstractDict) -> push!(b["skip"], "w21c_ukf_b4_w1"),
+            "both name the member \"w21c_profile\"" => (b::AbstractDict) -> push!(b["skip"], "w21c_profile"),
+            "leave out the members w21c_ukf_b4_w2" => (b::AbstractDict) -> pop!(b["skip"]),
+            "[batch] skip must be a list" => (b::AbstractDict) -> (b["skip"] = "w21c_ukf_b4_w1"),
+            "order and skip leave out the members" => (b::AbstractDict) -> delete!(b, "skip"),
+        ]
+        for (named, edit) in edits
+            changed = deepcopy(design)
+            edit(changed["batch"])
+            refused = mktempdir()
+            message = cc_refusal(() -> Base.invokelatest(main, cc_write_design(changed), refused))
+            @test occursin(named, message)
+            @test isempty(readdir(refused))
+        end
     end
 
     # Row 11a (Sec. 3, Row 11a): the UKF members of the set. A member file that was not

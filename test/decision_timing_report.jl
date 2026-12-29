@@ -1926,12 +1926,19 @@ end
     end
 end
 
-@testset "CL52 (t), the kept template and a batch with UKF members: the template's [ukf] update_every = 5, accepted by report_settings; the smoke config without [ukf]; a report config without [ukf] on a batch with UKF members refused naming the batch [Sec. 3, Row 11a, gap fix G2]" begin
+@testset "CL52 (t), the kept template and a batch with UKF members: the template without [ukf], as its batch skips the UKF members, accepted by report_settings; the smoke config without [ukf]; a report config without [ukf] on a batch with UKF members refused naming the batch [Sec. 3, Row 11a, gap fix G2; UKF gate failed, user 2026-12-29]" begin
     report_settings = sandbox_global(shared_sandbox(DTR_SCRIPT), :report_settings)
     template = TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "decision_timing_report.toml"))
-    # k = 5, the UKF members' k (user, 2026-12-27; filter plan question 4, PROVISIONAL),
-    # counted as January's k (Sec. 3, Row 11a).
-    @test get(get(template, "ukf", Dict()), "update_every", nothing) == 5
+    # The W21c batch skips its UKF members (user, 2026-12-29), so the template has no [ukf]:
+    # the report refuses [ukf] on a batch without UKF members.
+    @test !haskey(template, "ukf")
+    batch = TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "closed_loop", "w21c", "batch", "closed_loop_w21c.toml"))
+    batch_configs = [member["config"] for phase in batch["phases"] for member in phase["members"]]
+    run_list = TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "closed_loop", "w21c", "run_list.toml"))
+    ukf_configs = [entry["config"] for entry in run_list["members"] if entry["kind"] == "ukf"]
+    # Precondition: the run list still lists the UKF members, so the check below can fail.
+    @test length(ukf_configs) == 5
+    @test isempty(intersect(batch_configs, ukf_configs))
     @test dtr_refusal(() -> Base.invokelatest(report_settings, template)) == ""
     # The smoke batch has no UKF members (Sec. 3, Row 11a), so its config has no [ukf].
     @test !haskey(TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "decision_timing_report_smoke.toml")), "ukf")
