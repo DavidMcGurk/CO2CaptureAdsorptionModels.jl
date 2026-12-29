@@ -1,5 +1,6 @@
-# Run outputs and source PDFs stay out of git
+# Run outputs, drawn figures and source PDFs stay out of git
 results/
+figures/
 docs/papers/
 
 # Claude Code local state
