@@ -171,7 +171,7 @@ end
 `gp_parameter_count`), from `collapsed_bound_gradient`: the kernel parameters, then
 log sigma2, then for M3, M4 dF_V/drho = alpha^T f and dF_V/dbeta_2 = sum(alpha), alpha =
 C^-1 r for the residual r = y - (rho f + beta_2) (docs/derivations/gp-bound-gradient.md,
-Eq. (9)). Ref: [titsias2009, Eq. (9)]
+Eq. (10)). Ref: [titsias2009, Eq. (9)]
 """
 function gp_objective_gradient(
         kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}},
@@ -229,7 +229,8 @@ end
     rho_determination(kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::AbstractVector{<:Real}, y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}, settings::NamedTuple) -> NamedTuple
 
 The rho criterion of plan question 13 (amended 2026-12-21, the eigenvector rule) at the
-fitted `params`: H is the Hessian of F_V over all parameters (ForwardDiff), with -H =
+fitted `params`: H is the Hessian of F_V over all parameters, from `gp_objective_hessian`
+(the Jacobian of the analytical gradient, symmetrised; plan Sec. 11.11), with -H =
 sum_i lambda_i v_i v_i^T. A direction is flat if |lambda_i| <= `settings.flat_tolerance`
 max |lambda|. Returns `rho_in_flat` (the largest |v_rho| over flat directions),
 `not_maximum` (some lambda_i < -flat_tolerance max |lambda|), `se_rho` =
@@ -241,8 +242,37 @@ function rho_determination(
         kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::AbstractVector{<:Real},
         y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}, settings::NamedTuple,
     )
-    H = ForwardDiff.hessian(t -> gp_objective(kind, t, X, f, y, Xm; settings.jitter), params)
+    H = gp_objective_hessian(kind, params, X, f, y, Xm; settings.jitter)
     return rho_decision(-H, length(params) - 1, settings)
+end
+
+"""
+    gp_objective_hessian(kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0) -> Matrix
+
+The Hessian H of F_V (`gp_objective`) with respect to `params`: the ForwardDiff Jacobian,
+chunk 1 (one dual-number pass per parameter), of the analytical gradient of
+`gp_objective_gradient`, symmetrised as (H + H^T) / 2 (the two triangles differ by
+rounding). Ref: [titsias2009, Eq. (9)]
+"""
+function gp_objective_hessian(
+        kind::Symbol, params::AbstractVector{<:Real}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}},
+        y::AbstractVector{<:Real}, Xm::AbstractMatrix{<:Real}; jitter::Real = 0,
+    )
+    # The Jacobian of the gradient, not ForwardDiff.hessian of F_V: nested duals there grow
+    # every n x m intermediate about 80-fold, too much memory at the headline size (plan Sec. 11.11).
+    gradient = t -> gp_objective_gradient(kind, t, X, f, y, Xm; jitter).gradient
+    H = ForwardDiff.jacobian(gradient, params, rho_hessian_config(gradient, params))
+    return (H .+ permutedims(H)) ./ 2
+end
+
+"""
+    rho_hessian_config(gradient::Any, params::AbstractVector{<:Real}) -> ForwardDiff.JacobianConfig
+
+The ForwardDiff Jacobian configuration of `gp_objective_hessian`: chunk 1, one dual-number
+pass per parameter, so that each pass holds only one derivative direction (plan Sec. 11.11).
+"""
+function rho_hessian_config(gradient::Any, params::AbstractVector{<:Real})
+    return ForwardDiff.JacobianConfig(gradient, params, ForwardDiff.Chunk{1}())
 end
 
 """

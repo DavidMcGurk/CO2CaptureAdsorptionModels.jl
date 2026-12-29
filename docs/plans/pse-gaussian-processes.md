@@ -463,6 +463,25 @@ Test edits during implementation, with reasons:
 - RR6: `blocks.csv` is compared byte for byte, `timing.csv` on every column but `seconds`, `summary.csv` on every column but its seven `_s` columns.
 - RR10: calls are found with the JuliaSyntax parser (plain and broadcast calls). One listed exception: `read_physics_batch` in `gp_common.jl` calls `physics_batch_members` with paths its only caller, `gp_physics_table`, has already resolved with `results_root`; the test checks the exception still names a real call.
 
+### 11.11 Test list 12: a rho-criterion Hessian that fits in memory (approved 2026-12-29)
+
+The M3 beta headline fit on Myriad (array 789672, task 6) was killed for memory (12.7 GB of 12 GiB) after 14 h, in the rho criterion of question 13 that follows the optimisation: `ForwardDiff.hessian` of F_V nests dual numbers, so every n x m intermediate grows about 80-fold. Measured on synthetic data of the headline shape (d = 11, m = 1000, one thread): at n = 1300 and 2600 the Hessian took 5.67 and 6.41 GB (M3; M4 at n = 1300: 10.18 GB), against 1.25 GB for the bound; about 20 GB for M3 at the headline n = 26000. The other M3 and M4 fits (tasks 4, 5, 7-9) were cancelled on the user's yes before reaching it; M2 has no rho and is unaffected. H is now the Jacobian (ForwardDiff, chunk 1) of the analytical gradient `gp_objective_gradient`: the same Hessian (agreement 2e-13 of max|H| in the same measurement), 1.69 and 1.80 GB at n = 1300 and 2600 (M3; M4 1.66 GB), about 4 GB and 25 min (M3) at the headline n. H is symmetrised before the eigen-decomposition. The kernels' derivative routines get buffers generic in the number type (they were Float64, against the code rules). No method changes; no deviation. The six M3 and M4 fits rerun from `experiments/configs/cluster/gp_fit_m34_full_state.toml` (12 GiB, 72 h).
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| HF1 | Generic gradient | `gp_objective_gradient` with dual-number parameters runs for M3 and M4 (both kernels); its value part equals the Float64 call to rounding (value within 1e-12 relative, gradient within 1e-12 max abs H), its derivative part equals `ForwardDiff.hessian` times the direction | construction |
+| HF2 | Same Hessian | on M3 and M4 problems (n = 200, m = 20, d = 3, seeded), H by the new route equals `ForwardDiff.hessian(gp_objective)` within max abs difference 1e-9 max abs H (two exact derivatives of the same Float64 bound; they differ by the rounding of the sums) | independent route |
+| HF3 | Same decision | on the GS12 cases and the HF2 problems, `rho_decision` gives the same flat set, `not_maximum` and `poorly_determined` on both routes, se_rho within 1e-9 relative; GS12 unchanged | construction |
+| HF4 | Memory per pass | one dual-number gradient pass allocates at most 3 times one Float64 gradient pass (n = 2000, m = 100); a chunk-1 dual carries two numbers per entry, plus margin; the rho criterion allocates at most 3p Float64 passes (d = 8); the Jacobian configuration of the rho Hessian has chunk size 1. Guards against nested duals returning | construction |
+| HF5 | Manifest | 6 members, exactly the M3 and M4 fit configs; one Julia and one BLAS thread; the array-manifest checks and PF17 pass | construction |
+
+Existing tests are unchanged. Each test is run once against deliberately wrong code (HF2, HF3 a perturbed Hessian; HF4 the nested-dual call).
+
+Test edits during implementation, with reasons (approved 2026-12-29):
+- HF1: the value part cannot equal the Float64 call bit for bit: the Float64 call sums through BLAS, the dual-number call through generic Julia code, and the two orders differ by rounding. The value is compared within 1e-12 relative and the gradient within 1e-12 max abs H, the rounding difference scaled by the curvature.
+- HF4: at d = 3 the nested-dual route's total allocation stayed under the bound for M3, so the problem is d = 8 (M3 p = 12, one full ForwardDiff chunk) and `rho_determination` itself is bounded by 3p Float64 passes. A larger chunk lowers the total allocation while raising the peak per pass, which `@allocated` does not see; the chunk size is therefore checked directly, on the configuration built by the new `rho_hessian_config`.
+- HF3: compared at the free optimum. Where GS12's flat case has rho fixed, the helper refits with rho free to obtain the parameters at which the criterion decided.
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.
