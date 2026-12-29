@@ -72,6 +72,9 @@ const FAST_GROUPS = [
         "omega_option_d_report.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
+        # The UKF gate, PR 2 (filter plan UF27-UF32): the gate sets of
+        # tools/closed_loop_design_ukf_gate.toml and the noise snapshot tool (no simulation).
+        "ukf_gate_configs.jl",
         # PSE Gaussian processes, test list 1: the data layer, the split tool and the
         # dataset report's smoke run (GD1-GD12), on synthetic run directories; test list 6:
         # the single-decision states and their tool (SD2).

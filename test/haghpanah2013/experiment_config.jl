@@ -988,11 +988,15 @@ end
     w21c_set = joinpath("experiments", "configs", "closed_loop", "w21c")
     fallback_set = joinpath("experiments", "configs", "closed_loop", "w21c_fallback")
     smoke_set = joinpath("experiments", "configs", "closed_loop", "w21c_smoke")
+    # The UKF gate's sets (filter plan question 6, UF27-UF32): 5 + 30 and 5 + 10 cycles, each
+    # a UKF run and its NoCorrection twin, cluster only.
+    gate_sets = [joinpath("experiments", "configs", "closed_loop", set) for set in ("ukf_gate", "ukf_gate_short")]
     workers = (1, 2, 4, 8, 10)
     @test closed_loop_generated["configs"] == [
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
         joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
+        [joinpath(set, "closed_loop_$(basename(set))_$e.toml") for set in gate_sets for e in ("no_correction", "ukf")];
         joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "ukf_b4", "variant_b10") for w in workers]));
         joinpath.(fallback_set, sort(["w21c_fallback_current_b4_w$w.toml" for w in workers]));
         joinpath.(smoke_set, ["w21c_smoke_current_b2_w1.toml", "w21c_smoke_current_b2_w2.toml"])
@@ -1006,11 +1010,13 @@ end
         joinpath(smoke_set, "batch", "closed_loop_w21c_smoke.toml")
     ]
     @test closed_loop_generated["manifests"] == [
-        joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml"), joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml"),
-        joinpath(pilot_set, "cluster", "closed_loop_pilot.toml"),
+        joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml");
+        joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml");
+        joinpath(pilot_set, "cluster", "closed_loop_pilot.toml");
+        [joinpath(set, "cluster", "closed_loop_$(basename(set)).toml") for set in gate_sets]
     ]
     @test closed_loop_generated["run_lists"] == joinpath.(
-        [phase_b_set, check_set, pilot_set, w21c_set, fallback_set, smoke_set], "run_list.toml",
+        [phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, fallback_set, smoke_set], "run_list.toml",
     )
     @test sort(map_interpolation_report_configs) ==
         joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])
