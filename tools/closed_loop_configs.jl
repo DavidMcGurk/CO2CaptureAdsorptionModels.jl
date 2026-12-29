@@ -797,7 +797,9 @@ true`, one UKF member per `[ukf] workers` count, `<set>_ukf_b<block>_w<w>.toml`
 (`w21c_ukf_member_config`, run-list kind "ukf"; Sec. 3, Row 11a); with `[profile]`,
 `<set>_profile.toml` (`w21c_profile_config`); `run_list.toml` (`set`, `seed`, `t_solve_s`
 and one `[[members]]` per member: `name`, `kind`, `search`, `block_size`, `workers`,
-`config`); and `batch/closed_loop_<set>.toml`, the members in the design's `[batch] order`.
+`config`; the `[batch] order` members, then the `skip` members); and
+`batch/closed_loop_<set>.toml`, the members in the design's `[batch] order`. A member in the
+optional `[batch] skip` list is written and listed but left out of the batch.
 In `<set>_fallback/`: the fallback search's members at its worker counts at fine = coarse =
 t_solve = `[fallback] target_s` (s), otherwise the 5 s members,
 `<set>_fallback_<search>_w<w>.toml`; `run_list.toml`; and per worker count
@@ -809,7 +811,8 @@ Every member is checked by `check_timing` on both models' numerics and by closed
 anything is written. `ArgumentError`, writing nothing, naming the value in s for: a target
 below t_solve_launch (the `[timing] t_solve` of the launch design `[timing] design`); a
 target or fallback target that `check_timing` refuses; a fallback target not above the
-target; and for an `order` that leaves out, repeats or adds a member, unknown or missing
+target; and for an `order` or `skip` that repeats or adds a member, a member in both or in
+neither, unknown or missing
 design entries, a repeated search name, a fallback search or worker count not in the
 design, a fallback without 1 worker, a `[ukf]` table that `w21c_ukf_table` refuses or none
 with `ukf_members = true`, and a non-empty output directory.
@@ -921,17 +924,24 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
         )
     end
 
-    batch = design_table(design, "batch", W21C_BATCH_ENTRIES)
-    order = batch["order"]
-    (order isa AbstractVector && all(o -> o isa AbstractString, order)) ||
-        throw(ArgumentError("[batch] order must be a list of member names, got $(repr(order))"))
-    stems = [member.stem for member in members]
-    for stem in order
-        stem in stems || throw(ArgumentError("[batch] order names $(repr(stem)), which is not a member of set $set"))
-        count(==(stem), order) == 1 || throw(ArgumentError("[batch] order repeats the member $(repr(stem))"))
+    given = get(design, "batch", nothing)
+    with_skip = given isa AbstractDict && haskey(given, "skip")
+    batch = design_table(design, "batch", with_skip ? (W21C_BATCH_ENTRIES..., "skip") : W21C_BATCH_ENTRIES)
+    names_of = (entry::AbstractString) -> begin
+        value = get(batch, entry, String[])
+        (value isa AbstractVector && all(o -> o isa AbstractString, value)) ||
+            throw(ArgumentError("[batch] $entry must be a list of member names, got $(repr(value))"))
+        value
     end
-    left_out = [stem for stem in stems if !(stem in order)]
-    isempty(left_out) || throw(ArgumentError("[batch] order leaves out the members $(join(left_out, ", "))"))
+    order, skip = names_of("order"), names_of("skip")
+    stems = [member.stem for member in members]
+    for (entry, listed) in (("order", order), ("skip", skip)), stem in listed
+        stem in stems || throw(ArgumentError("[batch] $entry names $(repr(stem)), which is not a member of set $set"))
+        count(==(stem), listed) == 1 || throw(ArgumentError("[batch] $entry repeats the member $(repr(stem))"))
+        entry == "skip" && stem in order && throw(ArgumentError("[batch] order and skip both name the member $(repr(stem))"))
+    end
+    left_out = [stem for stem in stems if !(stem in order) && !(stem in skip)]
+    isempty(left_out) || throw(ArgumentError("[batch] order and skip leave out the members $(join(left_out, ", "))"))
     by_stem = Dict(member.stem => member for member in members)
 
     fallback_set = "$(set)_fallback"
@@ -992,7 +1002,7 @@ function w21c_main(design_path::AbstractString, output::AbstractString; reposito
         write(path, generated_note(source) * "\n" * sprint(io -> TOML.print(io, run_list; sorted = true)))
         push!(written, path)
     end
-    write_set(directory, set, [by_stem[stem] for stem in order], target)
+    write_set(directory, set, [by_stem[stem] for stem in [order; skip]], target)
     batch_members = [(by_stem[stem].script, config_path(set, stem)) for stem in order]
     path = joinpath(mkpath(joinpath(directory, "batch")), "closed_loop_$set.toml")
     write(path, w21c_batch_text(seed, batch, batch_members, "Launcher batch of W21c's timing runs, set $set (PROVISIONAL member_timeout).", source))
