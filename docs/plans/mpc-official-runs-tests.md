@@ -428,6 +428,8 @@ None. Item 2 compares the model with itself (sensitivities and paired difference
 - The C2.3 amendment, or the stated outcome, per decision 4. If decision 2 (b) is taken, the C2.1 amendment that removes the ratio clause, approved as an amendment in its own right (Sec. 7 q. 6 covers only the sizes, $`s^*`$ and $`f^*`$). If decision 1 (a) is taken, the Sec. 2.3 exception.
 - C2.2 and C2.4 are "not evaluated (deferred)". The D011 impact column is revised in the same PR. The D023 entry is revised for the molar basis.
 
+*Applied 2026-12-30 (item 2 PR):* the items above are in `docs/plans/mpc-official-runs.md` Sec. 6.2 (amendments of 2026-12-23 and 2026-12-30) and Sec. 7 q. 6, and D011 and D023 are revised in `docs/deviations.md`.
+
 ### Mutation checks
 
 - IA1 (a): compose as F + s instead of F × (1 + s) → fails. Use the snapshot's `t_ads_s` as the nominal → fails.
