@@ -7,7 +7,7 @@ Status: approved by the user on 2026-12-16, with all eight questions of Sec. 7 d
 The setup-todo ("Provisional choices and their official justification", rule of 2026-12-05) makes every design choice provisional until an official run on the frozen model, with criteria written before it, or a cited source justifies it. If an official result contradicts a provisional choice, the official result wins and the design changes (setup-todo). The retune (`nominal_retune_20261215T124404.925Z_12936ce`, D021, F22) and the plant grid convergence (`docs/plans/mpc-plant-grid-convergence.md`) are covered elsewhere. This plan covers the other seven runs of "Official runs: schedule update (user, 2026-12-15)".
 
 **Decided by the user, 2026-12-15:**
-1. Scope (a). 19–23 Dec: on the cluster, only item 6 (derivation of ω) and item 7a (the $`u_{ss}(d)`$ map from the N = 30 controller model); item 5 (controller model against the plant at the nominal point) on the Mac in the same window. Item 3 (closed-loop objective comparison) moves to 28–30 Dec after the MPC session's harness pilot phase B, or to January. Items 1, 2 and 4 run on the Mac 27–30 Dec or on the cluster in early January; this plan keeps them as later items with method and criteria, and no 18 Dec code.
+1. Scope (a). 19–23 Dec: on the cluster, only item 6 (derivation of ω) and item 7a (the $`u_{ss}(d)`$ map from the N = 30 controller model); item 5 (controller model against the plant at the nominal point) on the Mac in the same window. Item 3 (closed-loop objective comparison) moves to 28–30 Dec after the MPC session's harness pilot phase B, or to January (superseded 2026-12-30: January, Sec. 6.3). Items 1, 2 and 4 run on the Mac 27–30 Dec or on the cluster in early January; this plan keeps them as later items with method and criteria, and no 18 Dec code.
 2. Item 1 reports the model–paper gap only at rows already seen: 0.02 bar and the 0.07 bar row X1 used. The rows not yet seen (0.01, 0.05, 0.1 bar and the others of `docs/plans/haghpanah2013-reproduction.md`'s partition) stay for after X3.
 3. Parent question 22 (energy conserved by the state mapping) goes to the user now through the MPC session; derivation part 2 of `docs/derivations/plant-interface.md` is the MPC session's. ω's derivation therefore goes in its own file (Sec. 3.6).
 4. The code merged by Fri 18 Dec is only what items 5, 6 and 7a need, plus the steady state at a changed feed (Sec. 2.2).
@@ -20,7 +20,7 @@ The setup-todo ("Provisional choices and their official justification", rule of 
 | 7b | Evaluation reference on the plant | the Monte Carlo yardstick; "no recovery constraint" | ESCAPE | later |
 | 1 | Table 6 reproduction at the seen rows | the nominal row | thesis, ESCAPE, PSE case study | later |
 | 2 | Input authority at the nominal point | MVs $`t_{ads}`$, $`P_I`$; fixed $`P_L`$, $`P_H`$; D011's impact | ESCAPE | later |
-| 3 | Closed-loop objective comparison | maximising $`Re_\omega`$ | ESCAPE methods | 28–30 Dec or January |
+| 3 | Closed-loop objective comparison | maximising $`Re_\omega`$ | ESCAPE methods | 28–30 Dec or January (amended 2026-12-30: January, Sec. 6.3) |
 | 4 | Energy range at fixed purity | no energy term in the objective | ESCAPE | later, with 7b |
 
 No scratch benchmark (`docs/investigations/mpc-bench*/`) is cited. No number in this plan is copied from program output; values are cited by run ID and file, and config values are read from their files by the config tools.
@@ -245,9 +245,9 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
 5. **Tue 22.** PR 2 (`omega_report.jl`, `iso_purity_report.jl`, `map_lookup`, `controller_model_report.jl`, tests OM1–OM4, IP5–IP6, CM2) after an independent review, put to the user as a merge yes or no. The runs do not need it.
 6. **Wed 23.** Reports, one combined summary.
 7. **Sat 26 evening or Mon 28.** The user confirms ω, the 6b outcome and the map with yes or no.
-8. **27–30 Dec.** Later items on the Mac (Sec. 6); item 3 after phase B.
+8. **27–30 Dec.** Later items on the Mac (Sec. 6); item 3 after phase B (superseded 2026-12-30: item 3 runs with the January runs, Sec. 6.3).
 9. **31 Dec.** January configs read `omega.toml` and `map.csv` by run ID.
-10. **From 4 Jan.** Monte Carlo.
+10. **From 4 Jan.** Monte Carlo, including item 3 (Sec. 6.3, amended 2026-12-30).
 
 **If time runs short.** C1 (item 6 on the plant) first, C2a next, C2b (6c at N = 30) last; within C1, the 6c members on `mild1` and `severe1` are ordered last. Item 5 runs on the Mac either way. If item 5 (A) was late and the 4 (b) target was written "pending", the 4 (b) column of `map.csv` needs a C2a rerun for that target.
 
@@ -310,7 +310,7 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
 - Definitions ID1–ID7, new files and tests IA1–IA5, IA7–IA17 (IA6 retired) are as in the test list.
 
 
-### 6.3 Item 3: closed-loop objective comparison (28–30 Dec or January)
+### 6.3 Item 3: closed-loop objective comparison (28–30 Dec or January; amended 2026-12-30: January)
 
 **Method.** Physics-only MPC (harness PR A/B) on the frozen plant.
 - Candidates: $`c_1`$ = $`Re_\omega`$ at the official ω read from `omega.toml` (final by 28 Dec, so no ω grid is needed), and the rival objective forms Re (ω = 0) and fixed nominal operation. Other ω values are run only as K4 sensitivity and can never be adopted (ω is derived, not tuned).
@@ -329,6 +329,35 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
 - K4 (reported only): sensitivity to ω.
 
 **Needed later.** Design file and config tool (extending W28), `objective_comparison_report.jl`, tests OC1–OC5. OC5's source is parent question 27 (β from stream totals).
+
+*Amended 2026-12-30 (user: item 3 folded into the January runs, 2026-12-27; `docs/plans/mpc-january-monte-carlo.md` at 921787f, here "the January plan", questions 1 (c), 2–7, 9 and 22; decisions of 2026-12-30 below):*
+- Timing, amended: "28–30 Dec or January" becomes January. Item 3's members run with the January Monte Carlo on Myriad. The arrays start Mon 4 Jan, and the item 3 report is a kept run on Wed 6–Fri 8 Jan (January plan Sec. 5, :370 and :373). This supersedes the item 3 part of decision 1 of 2026-12-15 (Sec. 1), the timing in the Sec. 1 table and "item 3 after phase B" in Sec. 5 step 8.
+- Method, amended: "Physics-only MPC (harness PR A/B)" becomes three rungs of the January plan (Sec. 3.2, :92, :95 and :96). The first is physics-only MPC maximising $`Re_\omega`$ with re-planning (R4), which is $`c_1`$. The second is the same controller at ω = 0 (R5). The third is fixed nominal operation (R1). One repeat of the $`c_1`$ member on the nominal plant at the first seed is added (January plan Sec. 2, :61).
+  - The ω = 0 rung differs from $`c_1`$ only in ω. A test of the January config tool checks this (C5; January plan Sec. 6, :405).
+  - The controller is January's: t_solve = 12 s as the deadline (harness plan Sec. 2.1, amendment 1 of 2026-12-30, :110, kept by amendment 2). Each plan takes effect after a drawn delay, and an overrun keeps the plan in force (harness plan, amendment 2 of 2026-12-30, :590–604).
+  - There is no UKF. It missed its gate, and the failure was accepted on 2026-12-29 (January plan Sec. 3.2, :107).
+  - Estimators, by January question 22 (answered 2026-12-30; January plan Sec. 8, :612–614, and Sec. 3.2, :108): $`c_1`$ and the ω = 0 rung each run twice, with `FullState` and with `NoCorrection`, and fixed nominal runs once with no estimator. Every comparison pairs members of the same estimator and seed, and "better than" claims, K3's among them, use the `NoCorrection` members only. The end hold is on $`c_1`$ and the ω = 0 rung under both estimators, on fixed nominal and on the repeat (January plan Sec. 2, :63). The repeat uses `NoCorrection` (:61).
+- Candidates, amended (January question 9 (a)): ω is read by run ID from `results/omega_report_20261221T164918.024Z_0cea9f0/omega.toml` (January plan Sec. 2, :48). "Other ω values are run only as K4 sensitivity" is superseded by January question 9 (a) (Sec. 8, :509–515): no other ω value is run, and the report states this. The rivals are unchanged.
+- Scenarios, amended (January question 7, answered 2026-12-30; Sec. 8, :498): "a constant hold of L = the largest $`k_{stop}`$ of item 6 (read by run ID)" becomes "a constant hold of L = 100 cycles".
+  - The reason is that `docs/derivations/omega.md` Sec. 17 dropped $`k_{stop}`$, as in the Sec. 6.2 amendment of Method B.
+  - L was fixed before any output of the January runs was seen.
+  - The hold's start, level and construction are those of January plan Sec. 3.3 (:127–132; January question 6 (a), :487).
+  - Seeds: 4 per plant, shared across plants (January questions 3 and 4, :463 and :471), from the block of January plan Sec. 2 ("Seed rule", :62). "Disjoint from the launch, the pilots and item 6" is unchanged.
+  - "Plants and timing: question 7" now points to question 7 as amended on 2026-12-30 (Sec. 7). `severe1` is kept (January question 1 (c), :447).
+- S1 unchanged; S2, amended (January questions 2 (b) and 5 (a), :455 and :479): "S2: whole-run capture with the bed change at ω" becomes capture over item 3's window of W = 250 nominal cycles, a common run-time window per scenario that ends at $`T_1`$, with the bed change at ω (January plan Sec. 3.3, :128 and :133). The warm-up and the hold are outside it; the hold counts only for S1 (Sec. 3.5, :156 and :167). Raw whole-run capture is still never ranked.
+- Sizing, amended: "Sized from phase A's measured cost per cycle (CP6) … then τ = 0" is superseded by January plan Sec. 4.
+  - The cost comes from the January config tool's own projection (C1; January plan Sec. 4, :304).
+  - Item 3's cuts are those of the January cut list (Sec. 4, :346–352), applied in order and only before configs are generated or an array is submitted. Cut 5 (decided 2026-12-30, user; :351) removes only item 3's extra cost on `severe1`: the ω = 0 rung on `severe1` goes, and fixed nominal and $`c_1`$ on `severe1` stay as ESCAPE's scored members at W = 150 without the hold. The fallback to τ = 0 of the old sizing text is withdrawn, because no item 3 rung runs at τ = 0. Cut 6 takes L from 100 to 50 (:352).
+  - If the list reaches cut 5, item 3 has no S1 and no ω = 0 rung on `severe1`: there `severe1` enters only S2 and the violation fraction, over W = 150, against fixed nominal, and K3's S1 test is on the nominal plant alone.
+  - Cost (scratch, not results): about 26 h per item 3 member at L = 100 (January plan Sec. 4, paragraph "Revised 2026-12-30", :304; question 7, :498). This is set against CP6's half-QOS rule (January plan Sec. 4, :340); the 72 h QOS limit is to be re-checked on Myriad (Sec. 2, :64).
+- K0, amended (decision of 2026-12-30): the repeat identity check is byte-identical `decisions.csv` and `cycles.csv` between the repeat and the `NoCorrection` $`c_1`$ member on the nominal plant at the first seed (January plan Sec. 3.4, :151). Failed and truncated members follow January plan Sec. 5.1 (:388–395). **Decided 2026-12-30 (user):** K0 applies per member. Read with "else no ranking", a member that fails K0 is not ranked: its pairs are left out and listed, as under K1 below.
+- K1, amended (decision of 2026-12-30): the tolerance is read from the January configs' `[controller.search]`, not typed (January plan Sec. 3.3, :137). The hold lasts exactly L cycles, so "the last L cycles" is the whole hold. **Decided 2026-12-30 (user):** a member that is not settled over the hold, or stops during it, has its S1 reported as "not settled" or "failed" and is counted; its pair is left out of K3's S1 comparison for that rival, so a missing nominal-plant pair rules out "changed" for that rival.
+- K2: unchanged.
+- $`\delta_{res}`$ (question 7 (a)), amended (decision of 2026-12-30): it is computed from the 4 seeds per plant and the repeat (January plan Sec. 3.4, :151). When K0 holds the repeat pair is identical, so $`\delta_{res}`$ reduces to 2 × the standard deviation of paired differences across seeds. **Decided 2026-12-30 (user):** the paired differences are taken per plant (n = 4), per metric (S1, S2, violation fraction) and per rival pair.
+- K3, amended (K1's decision of 2026-12-30): the three outcomes stand, with "changed" ruled out for a rival that has a missing nominal-plant pair. "(then a yes or no to the user by 30 Dec, before the 31 Dec configs)" can no longer happen. The route after a "changed" outcome is January question 28 (Sec. 8, :656–661), still open in the January plan and not asked here. Its answer is recorded here when given.
+- K4, amended (January question 9 (a)): "sensitivity to ω" becomes "the ω = 0 rung against $`c_1`$ (R5 against R4), reported only; other ω values are not run". These are the same members as K3's rival Re (ω = 0).
+- Needed later, amended: "Design file and config tool (extending W28)" becomes three code items of January plan Sec. 6 (:403–405): the January path of the config tool, with item 3's table feeds and one config per member (C1); the driver's stop in run time and the end hold (C4); and the ω = 0 rung and the repeat (C5). The January plan's Sec. 6 table dates these Thu 31 Dec, and its Sec. 5 schedule has them merged on Fri 1 Jan (:367); the harness plan's amendment 2 gives the January configs "Fri 1 Jan at the latest" (:627). "`objective_comparison_report.jl`, tests OC1–OC5" is listed in January plan Sec. 6 (C7c, :412), needed by Wed 6 Jan. OC5's source is unchanged. No OC test list exists yet; the MPC session builds C7c and its test list.
+- Paper (decided 2026-12-30, user): item 3 stays in ESCAPE's methods, as in the Sec. 1 table.
 
 ### 6.4 Items 7b and 4: plant reference and energy range at fixed purity
 
@@ -404,6 +433,8 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
    - (b) Nominal plant only, τ = 0.
 
    *Recommendation:* (a). **Decided 2026-12-16: (a).**
+
+   *Amended 2026-12-30:* "falling back to τ = 0 by the sizing rule of Sec. 6.3" is withdrawn: item 3's sizing is the January plan's cut list, and no item 3 rung runs at τ = 0. The paired differences behind $`\delta_{res}`$ are taken per plant (n = 4), per metric and per rival pair (both Sec. 6.3, amendment of 2026-12-30). (a) is otherwise unchanged.
 8. **Item 4 comparator.**
    - (a) The variation of $`E_T`$ along the same iso-purity curve under Pai, Prasad and Rajendran 2021's pressure-dependent pump efficiency. A short-form spec is drafted now and verified when the user can; until then the outcome is "range reported, no verdict".
    - (b) A stated relative threshold, chosen now.
@@ -431,7 +462,7 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
 - Every contradiction follows the setup-todo rule (official result wins), put to the user as yes or no with its cost; no "whatever the result".
 - Item 1: 0.07 bar reused on the frozen-path evidence, 0.02 bar rerun on the Mac; the ⅟₆₄ s rule; F18's band beside atol/3; Ward and Pini beside each row.
 - Item 2: one-cycle effects for $`t_{ads}`$ and $`P_I`$ only; $`P_H`$ molar basis through the override (A) and `FeedInput` (B); D011's anchored measurement deferred.
-- Item 3: rivals are the objective forms only; $`c_1`$ at the official ω; an "inconclusive" outcome; L from item 6; settledness from NOMAD's minimum mesh.
+- Item 3: rivals are the objective forms only; $`c_1`$ at the official ω; an "inconclusive" outcome; L from item 6 (amended 2026-12-30: L = 100 cycles, January question 7); settledness from NOMAD's minimum mesh.
 - Monte Carlo scoring feed: the cycle-mean true feed, with settled plateaus as a check.
 - Memory and walltime rules of Sec. 4; no css-route plant solve on the cluster 19–23 Dec.
 - Three PRs: PR 0 (item 5 (A) level file and configs) Thu 17, PR 1 (run code) Fri 18, PR 2 (reports) Tue 22 as a merge yes or no.
@@ -451,7 +482,7 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
     - Formats: sent with PR 1 on Fri 18.
 - 7a's M4 needs W30 (PR A) and the harness's statement of which model the NOMAD steady-state optimum uses.
 - Item 5 (D) is W19's nominal subset.
-- Item 3 needs PR A, PR B, W21b's kept run, and phase B's CP1–CP4 and CP6.
+- Item 3 needs PR A, PR B, W21b's kept run, and phase B's CP1–CP4 and CP6 (amended 2026-12-30: superseded; it now needs the January plan's config, driver and ω = 0 rung items (C1, C4, C5), the January snapshot with t_solve = 12 s and the drawn delay (harness plan, amendments 1 and 2 of 2026-12-30), and the January report and the item 3 report (C7b, C7c) by Wed 6 Jan; the estimators are those of January question 22, answered 2026-12-30).
 - The January config tool reads `omega.toml` (constant or coefficients) and `map.csv` (with `map_lookup`). The January Monte Carlo design plan does not set ω.
 - B1 (Sec. 6.4, amended 2026-12-28): the `mild5` and `severe5` B1 configs need C1's `[[plants]]` append (Thu 31). The January report (C7b) does the projection and the interpolation in load itself (January plan, C7b row and question 13). It takes each draw's 7b `reference.csv` by the 7b report's run ID and the file's SHA-256, as Sec. 10 has the January tools snapshot this plan's outputs.
 
