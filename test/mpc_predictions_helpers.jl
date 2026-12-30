@@ -23,7 +23,15 @@ if !@isdefined(MP_RUNS)
     const MP_COLUMNS = [
         "run_id", "cycle", "point", "label", "state_source", "feed_information", "tau_s", "step", "elapsed_s",
         "elapsed_controller_s", "t_ads_s", "P_I_Pa", "y_feed_used", "v_feed_used_m_s", "Pu", "Re", "beta",
+        "N_bed_CO2_gas_mol", "N_bed_CO2_adsorbed_mol", "T_mean_K", "T_w_mean_K",
     ]
+    # The bed-state columns (plan Sec. 4, W19 no-correction pass rows): CO2 in the gas and
+    # adsorbed (mol), mean bed and wall temperatures (K), as points.csv names them.
+    const MP_BED_COLUMNS = ["N_bed_CO2_gas_mol", "N_bed_CO2_adsorbed_mol", "T_mean_K", "T_w_mean_K"]
+    # An adsorption recording time off the controller's step grid (max_dt 1 s, first_dt
+    # 0.05 s: the grid is 1.55 s, 2 s, 3 s, ... after its ramp) and on a plant grid of
+    # max_dt 0.5 s, for TD16 (n), as the launch's 31.5 s on its plant's 0.125 s.
+    const MP_OFF_GRID_TIME = 7.5
     # The source run and the prediction run, built on first use.
     const MP_RUNS = Dict{String, Any}()
 end
@@ -197,4 +205,139 @@ function mp_copy_run(source::AbstractString, change::Function)
     cp(source, copy)
     change(copy)
     return copy
+end
+
+"""
+    mp_open_loop_config(source::AbstractString, change::Function = identity) -> String
+
+`mp_config(source)` with `state_source = "no_correction"`, then `change(parsed)`.
+"""
+mp_open_loop_config(source::AbstractString, change::Function = identity) =
+    mp_config(source, c -> (c["state_source"] = "no_correction"; change(c)))
+
+"""
+    mp_open_loop_run() -> NamedTuple
+
+The smoke run of the no_correction pass on the source run, as `mp_prediction_run`:
+`(; directory, root, source, config, before, after)`. Run on the first call.
+"""
+function mp_open_loop_run()
+    haskey(MP_RUNS, "open_loop") && return MP_RUNS["open_loop"]
+    source = mp_source_run()
+    config = mp_open_loop_config(source)
+    root = mktempdir()
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    before = smoke_repository_files(repository)
+    directory = mp_main(config, root)
+    return MP_RUNS["open_loop"] = (; directory, root, source, config, before, after = smoke_repository_files(repository))
+end
+
+"""
+    mp_off_grid_source_run() -> String
+
+The directory of a run of experiments/mpc_training.jl, made here under mktempdir() on
+first use, from a session copy of the training smoke config with the adsorption
+recording time `MP_OFF_GRID_TIME`, on the grid of the plant's report step, halved to
+0.5 s (first step 0.025 s, 0.05 of it), and off the controller's grid at 1 s.
+"""
+function mp_off_grid_source_run()
+    haskey(MP_RUNS, "off_grid_source") && return MP_RUNS["off_grid_source"]
+    parsed = TOML.parsefile(smoke_session_config(MP_TRAINING_SMOKE))
+    parsed["recording"]["adsorption_times"] = [MP_OFF_GRID_TIME]
+    parsed["numerics"]["max_dt"] = 0.5
+    parsed["numerics"]["first_dt"] = 0.025
+    config = joinpath(mktempdir(), basename(MP_TRAINING_SMOKE))
+    open(io -> TOML.print(io, parsed), config, "w")
+    directory = withenv("RESULTS_ROOT" => mktempdir()) do
+        Base.invokelatest(sandbox_global(shared_sandbox(MP_TRAINING_SCRIPT), :main), config)
+    end
+    return MP_RUNS["off_grid_source"] = directory
+end
+
+"""
+    mp_controller_model(config::AbstractString, source::AbstractString) -> CycleModel
+
+A new controller model as the predictions config `config` builds it for the source run
+`source`, built here: the case's parameters with the run's operating departures only, on
+the config's `[controller.numerics]`, with the run's decision bounds.
+"""
+function mp_controller_model(config::AbstractString, source::AbstractString)
+    source_config = TOML.parsefile(joinpath(source, "config.toml"))
+    training = shared_sandbox(MP_TRAINING_SCRIPT)
+    settings = call_sandbox(training, :mpc_training_settings, source_config)
+    operating = filter(change -> first(first(change)) === :operating, call_sandbox(training, :config_departures, source_config))
+    p, _ = apply_departures(call_sandbox(training, :case_parameters, source_config), operating)
+    numerics = TOML.parsefile(config)["controller"]["numerics"]
+    return cycle_model(
+        p; ncells = numerics["ncells"], max_dt = numerics["max_dt"], first_dt = numerics["first_dt"],
+        min_dt = numerics["min_dt"], nonlinear_tolerance = numerics["nonlinear_tolerance"],
+        simulator = Symbol(numerics["simulator"]), bounds = settings.bounds,
+    )
+end
+
+"""
+    mp_replay(config::AbstractString; segment_hook::Any = nothing) -> NamedTuple
+
+The script's open-loop replay of the only source run of the no_correction config
+`config`, on a model of its own, collecting at each sample its points.csv row and
+controller state: `(; source, model, start, visits)`, with `visits` a vector of
+`(; point, controller, records)`, `records` the segment records of the sample's cycle so
+far (through `segment_hook`, which is also called if given).
+"""
+function mp_replay(config::AbstractString; segment_hook::Any = nothing)
+    sandbox = shared_sandbox(MP_SCRIPT)
+    settings = call_sandbox(sandbox, :prediction_settings, TOML.parsefile(config))
+    source = only(call_sandbox(sandbox, :prediction_sources, settings, pkgdir(CO2CaptureAdsorptionModels)))
+    model = call_sandbox(sandbox, :prediction_model, source, settings.numerics)
+    run = start_run("mp_replay", config; root = mktempdir())
+    start = call_sandbox(sandbox, :open_loop_start, run, source, model, settings.numerics)
+    records = Any[]
+    hook = function (record::Any)
+        record.step === :press && iszero(record.t_start) && empty!(records)
+        push!(records, record)
+        segment_hook === nothing || segment_hook(record)
+        return nothing
+    end
+    visits = NamedTuple[]
+    visit = function (point::AbstractDict, controller::ControllerState)
+        # At a cycle's start the cycle so far has no segments.
+        start_of_cycle = controller.position.step === :press && iszero(controller.position.elapsed)
+        push!(visits, (; point, controller, records = start_of_cycle ? Any[] : copy(records)))
+        return nothing
+    end
+    Base.invokelatest(sandbox_global(sandbox, :open_loop_replay), visit, model, start, source; segment_hook = hook)
+    return (; source, model, start, visits)
+end
+
+"""
+    mp_identical(a::PlantState, b::PlantState) -> Bool
+
+Whether two plant states hold the same values bit for bit, devices included.
+"""
+function mp_identical(a::PlantState, b::PlantState)
+    bits = (x::AbstractArray, y::AbstractArray) -> size(x) == size(y) && all(k -> x[k] === y[k], eachindex(x, y))
+    bed = all(name -> bits(getfield(a.bed, name), getfield(b.bed, name)), fieldnames(BedState))
+    (a.devices === nothing || b.devices === nothing) && return bed && a.devices === b.devices
+    devices = all(zip(a.devices, b.devices)) do (x, y)
+        all(name -> getfield(x, name) === getfield(y, name), fieldnames(DeviceState))
+    end
+    return bed && devices
+end
+
+"""
+    mp_edit_csv(path::AbstractString, change::Function) -> Nothing
+
+Rewrite the CSV file at `path` with each row passed through `change(row)`, a Dict of its
+cells by column; a row for which `change` returns `nothing` is dropped.
+"""
+function mp_edit_csv(path::AbstractString, change::Function)
+    lines = filter(!isempty, readlines(path))
+    header = split(first(lines), ',')
+    kept = String[first(lines)]
+    for line in lines[2:end]
+        row = change(Dict{String, String}(zip(header, split(line, ','))))
+        row === nothing || push!(kept, join((row[name] for name in header), ','))
+    end
+    write(path, join(kept, '\n') * '\n')
+    return nothing
 end
