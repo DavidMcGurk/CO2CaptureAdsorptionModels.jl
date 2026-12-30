@@ -25,15 +25,16 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "common", "execution.jl"))
 
 The entries of a report config (Sec. 3, W39): `seed`, `mode` ("main" or "confirmation"),
 `batch` (the batch run ID in the results root), `main_report` (the main report's run ID,
-confirmation mode only), `january_search` (a search name of the batch's run list),
-`[criterion]` (`target_s`, `margin_s`, `fallback_target_s`, `fallback_margin_s` in s, and
+confirmation mode only), `january_search` (a search name of the batch's run list), the
+optional `workers` (main mode only: the choice is restricted to that worker count of the
+January search; user, 2026-12-30), `[criterion]` (`target_s`, `margin_s`, `fallback_target_s`, `fallback_margin_s` in s, and
 `load_excess`, the 1-minute load above the worker count that flags a cycle), `[fit]`
 (`form`, "rounds" or "candidates" of question 13; `fitted_cycles` and `held_out_cycles`,
 numbered over the timed cycles), the optional `[gp] timing_run` (a gp_timing run ID), the
 optional `[ukf] update_every` (k, the samples per update at which n_U is counted: January's
 k; Sec. 3, Row 11a) and `[execution]`.
 """
-const TOP_ENTRIES = ("seed", "mode", "batch", "main_report", "january_search", "criterion", "fit", "gp", "ukf", "execution")
+const TOP_ENTRIES = ("seed", "mode", "batch", "main_report", "january_search", "workers", "criterion", "fit", "gp", "ukf", "execution")
 const REQUIRED_ENTRIES = ("seed", "mode", "batch", "january_search", "criterion", "fit", "execution")
 const CRITERION_ENTRIES = ("target_s", "margin_s", "fallback_target_s", "fallback_margin_s", "load_excess")
 const FIT_ENTRIES = ("form", "fitted_cycles", "held_out_cycles")
@@ -149,11 +150,12 @@ end
 
 The settings of a report config (Sec. 3, W39; entries `TOP_ENTRIES`): `seed`, `mode`
 (Symbol), `batch`, `main_report` (`nothing` in main mode), `january_search`, `target`,
-`margin`, `fallback_target`, `fallback_margin` (s), `load_excess`, `form` (Symbol),
+`workers` (`nothing` without the entry), `margin`, `fallback_target`, `fallback_margin` (s), `load_excess`, `form` (Symbol),
 `fitted`, `held_out` (timed-cycle numbers), `gp_run` (a gp_timing run ID or `nothing`),
 `ukf_every` (`[ukf] update_every`, k, or `nothing` without `[ukf]`) and `execution`.
 `ArgumentError` naming the entry and value, before any run directory, for an unknown or
-missing entry, a `main_report` in main mode or none in confirmation mode, a margin not
+missing entry, a `main_report` in main mode or none in confirmation mode, a `workers`
+that is not a positive integer or is given in confirmation mode, a margin not
 below its target, a fallback target not above the target, overlapping fitted and held-out
 cycles, and an `update_every` that is not a positive integer.
 """
@@ -175,6 +177,12 @@ function report_settings(config::AbstractDict)
     january_search = config["january_search"]
     (january_search isa AbstractString && !isempty(january_search)) ||
         throw(ArgumentError("january_search must be a search name, got $(repr(january_search))"))
+    workers = nothing
+    if haskey(config, "workers")
+        mode == "main" ||
+            throw(ArgumentError("workers is given, but mode is $(repr(mode)); a confirmation confirms the main report's chosen workers"))
+        workers = positive_integer(config, "workers"; table_name = "config")
+    end
     criterion = exact_table(config, "criterion", CRITERION_ENTRIES)
     target = positive_real(criterion, "target_s", "s"; table_name = "criterion")
     margin = nonnegative_real(criterion, "margin_s"; table_name = "criterion")
@@ -205,7 +213,7 @@ function report_settings(config::AbstractDict)
     end
     execution = execution_settings(config)
     return (;
-        seed, mode = Symbol(mode), batch, main_report, january_search = String(january_search), target, margin, fallback_target,
+        seed, mode = Symbol(mode), batch, main_report, january_search = String(january_search), workers, target, margin, fallback_target,
         fallback_margin, load_excess, form = Symbol(form), fitted, held_out, gp_run, ukf_every, execution,
     )
 end
@@ -1153,13 +1161,21 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     spacing_target = confirmation ? settings.fallback_target : settings.target
     margin = confirmation ? settings.fallback_margin : settings.margin
     january = sort([m for m in finished if m.search == settings.january_search]; by = m -> m.workers)
+    # The user's worker count (2026-12-30), if given: only it can be chosen.
+    settings.workers === nothing || any(m -> m.workers == settings.workers, january) || throw(
+        ArgumentError(
+            "workers = $(settings.workers): batch $(settings.batch) has no finished member of the January search " *
+                "$(settings.january_search) at $(settings.workers) workers",
+        ),
+    )
+    choosable = (m::NamedTuple) -> settings.workers === nothing || m.workers == settings.workers
     target_admissible = admissible_spacing(spacing_target, reference_config) && spacing_target >= t_solve_launch
     fallback_admissible = admissible_spacing(settings.fallback_target, reference_config) && settings.fallback_target >= t_solve_launch
 
     times = Dict{String, Any}(m.stem => decision_times(m, terms(m)) for m in finished)
     summaries = Dict{String, Any}(m.stem => summarise(m, times[m.stem], start, settings; spacing = nothing, ukf = ukf_of(m)) for m in finished)
     qualifies = (m::NamedTuple) -> cl12.holds && summaries[m.stem].max_D <= spacing_target - margin && summaries[m.stem].T
-    qualifying = [m for m in january if qualifies(m)]
+    qualifying = [m for m in january if qualifies(m) && choosable(m)]
     fallback_evaluated = confirmation || (isempty(qualifying) && fallback_admissible)
     if fallback_evaluated && !confirmation
         for m in finished
@@ -1169,7 +1185,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         end
     end
     qualifies10 = (m::NamedTuple) -> cl12.holds && summaries[m.stem].max_D10 <= settings.fallback_target - settings.fallback_margin && summaries[m.stem].T10
-    qualifying10 = (fallback_evaluated && !confirmation) ? [m for m in january if qualifies10(m)] : NamedTuple[]
+    qualifying10 = (fallback_evaluated && !confirmation) ? [m for m in january if qualifies10(m) && choosable(m)] : NamedTuple[]
 
     labels = String[]
     cl12.holds || push!(labels, "CL12 failed")
@@ -1187,6 +1203,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         "target_admissible" => target_admissible, "fallback_target_admissible" => fallback_admissible,
     )
     settings.gp_run === nothing || (result["gp_timing_run"] = settings.gp_run)
+    settings.workers === nothing || (result["workers"] = settings.workers)
     settings.ukf_every === nothing || (result["ukf_update_every"] = settings.ukf_every)
     isempty(ukf_finished) || (result["ukf_members_update_every"] = first(ukf_timing).member.config["estimator"]["ukf"]["update_every"])
     best = minimum(summaries[m.stem].max_D for m in january)

@@ -1,0 +1,66 @@
+# Design file of W21c's 12 s confirmation batch (docs/plans/mpc-closed-loop-harness.md,
+# Sec. 2.1 "W21c", amendment of 2026-12-30): the January search (the current search at
+# block 4) at t_solve = 12 s and 4 workers, the user's choice of 2026-12-30 after the W21c
+# report decision_timing_report_20261230T111338.418Z_06f2883, with the 1-worker member as
+# the CL12 reference. tools/closed_loop_configs.jl turns it into the two member configs,
+# the run list and the launcher batch config in experiments/configs/closed_loop/w21c_12s/:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_w21c_12s.toml experiments/configs/closed_loop
+#
+# Every entry but `set`, `workers`, [timing] target_s, [[searches]] and [batch] is the W21c
+# design's (tools/closed_loop_design_w21c.toml), so each member equals the 5 s member of
+# the same worker count except in [timing]. Times in s, pressures in Pa, fractions
+# dimensionless.
+kind = "w21c"
+set = "w21c_12s"
+base = "experiments/configs/closed_loop/phase_b/closed_loop_phase_b_r3.toml"
+estimator = "no_correction"
+provisional = [
+    "run.warmup_cycles", "run.cycles", "controller.omega", "controller.t_ads_scale", "controller.P_I_scale",
+    "controller.numerics", "searches", "batch.member_timeout",
+]
+# The chosen 4 workers and the 1-worker CL12 reference.
+workers = [1, 4]
+ukf_members = false
+
+# As W21c: 2 warm-up cycles and 6 timed.
+[run]
+cycles = 8
+warmup_cycles = 2
+states_cycles_per_file = 8
+
+# t_solve = 12 s (user, 2026-12-30): the 4-worker member's largest decision time at 5 s
+# spacing, 11.1 s, lies below 12 s less the 0.5 s margin.
+[timing]
+target_s = 12.0
+design = "tools/mpc_training_design_launch.toml"
+
+[controller]
+Pu_min = 0.9
+omega = 0.7
+t_ads_scale = 20.0
+P_I_scale = 20000.0
+
+[controller.numerics]
+ncells = 30
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+# The January search: W21c's current search at block 4.
+[[searches]]
+name = "current_b4"
+block_size = 4
+max_evaluations = 20
+direction_type = "ORTHO N+1 QUAD"
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+
+# The 1-worker reference first (CL12), then the chosen 4 workers.
+[batch]
+concurrency = 1
+member_timeout = 7200.0
+prepare = true
+order = ["w21c_12s_current_b4_w1", "w21c_12s_current_b4_w4"]

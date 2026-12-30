@@ -853,10 +853,11 @@ end
     @test boundary_effect_checked["batches"] == [joinpath("experiments", "configs", "boundary_effect", "sources.toml")]
     # The smoke config only: the kept run's config waits for the user's criterion (W21).
     @test predict_timing_configs == [joinpath("experiments", "configs", "predict_timing_smoke.toml")]
-    # W39: the main and confirmation templates and the smoke config (CL53).
+    # W39: the main and confirmation templates, the 12 s batch's config (user, 2026-12-30)
+    # and the smoke config (CL53).
     @test decision_timing_report_configs == joinpath.(
         "experiments", "configs",
-        ["decision_timing_report.toml", "decision_timing_report_confirmation.toml", "decision_timing_report_smoke.toml"],
+        ["decision_timing_report.toml", "decision_timing_report_12s.toml", "decision_timing_report_confirmation.toml", "decision_timing_report_smoke.toml"],
     )
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
@@ -994,6 +995,8 @@ end
     w21c_set = joinpath("experiments", "configs", "closed_loop", "w21c")
     fallback_set = joinpath("experiments", "configs", "closed_loop", "w21c_fallback")
     smoke_set = joinpath("experiments", "configs", "closed_loop", "w21c_smoke")
+    # The 12 s confirmation batch of the January search at 4 workers (user, 2026-12-30).
+    set_12s = joinpath("experiments", "configs", "closed_loop", "w21c_12s")
     # The UKF gate's sets (filter plan question 6, UF27-UF32): 5 + 30 and 5 + 10 cycles, each
     # a UKF run and its NoCorrection twin, cluster only.
     gate_sets = [joinpath("experiments", "configs", "closed_loop", set) for set in ("ukf_gate", "ukf_gate_short")]
@@ -1004,6 +1007,7 @@ end
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
         [joinpath(set, "closed_loop_$(basename(set))_$e.toml") for set in gate_sets for e in ("no_correction", "ukf")];
         joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "ukf_b4", "variant_b10") for w in workers]));
+        joinpath.(set_12s, ["w21c_12s_current_b4_w1.toml", "w21c_12s_current_b4_w4.toml"]);
         joinpath.(fallback_set, sort(["w21c_fallback_current_b4_w$w.toml" for w in workers]));
         joinpath.(smoke_set, ["w21c_smoke_current_b2_w1.toml", "w21c_smoke_current_b2_w2.toml"])
     ]
@@ -1012,6 +1016,7 @@ end
     @test closed_loop_generated["batches"] == [
         joinpath(pilot_set, "batch", "closed_loop_pilot.toml");
         joinpath(w21c_set, "batch", "closed_loop_w21c.toml");
+        joinpath(set_12s, "batch", "closed_loop_w21c_12s.toml");
         joinpath.(fallback_set, "batch", sort(["closed_loop_w21c_fallback_w$w.toml" for w in workers]));
         joinpath(smoke_set, "batch", "closed_loop_w21c_smoke.toml")
     ]
@@ -1022,7 +1027,7 @@ end
         [joinpath(set, "cluster", "closed_loop_$(basename(set)).toml") for set in gate_sets]
     ]
     @test closed_loop_generated["run_lists"] == joinpath.(
-        [phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, fallback_set, smoke_set], "run_list.toml",
+        [phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, set_12s, fallback_set, smoke_set], "run_list.toml",
     )
     @test sort(map_interpolation_report_configs) ==
         joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])

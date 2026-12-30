@@ -383,18 +383,20 @@ function dtr_gp_run(root::AbstractString)
 end
 
 """
-    dtr_report_config(path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing) -> String
+    dtr_report_config(path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing, extra::AbstractDict = Dict{String, Any}()) -> String
 
 A report config at `path`: `batch` (a batch run ID), January search current_b4, the
 criterion of Sec. 2.1 (target 5 s, margin 0.5 s, fallback 10 s, margin 0.5 s, load excess
 2) changed by `criterion`, the fit of question 13 (form "rounds", timed cycles 1 and 3
 fitted, 2 held out), `[gp] timing_run = gp` if given, `main_report` in confirmation mode,
-and the table `[ukf]` = `ukf` if given (row 11a, for example `update_every`).
+the table `[ukf]` = `ukf` if given (row 11a, for example `update_every`), and the
+top-level entries of `extra` (for example `workers`).
 """
 function dtr_report_config(
         path::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing,
         mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing,
         criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing,
+        extra::AbstractDict = Dict{String, Any}(),
     )
     config = Dict{String, Any}(
         "seed" => 1, "mode" => mode, "batch" => batch, "january_search" => "current_b4",
@@ -408,12 +410,13 @@ function dtr_report_config(
     gp === nothing || (config["gp"] = Dict{String, Any}("timing_run" => gp))
     main_report === nothing || (config["main_report"] = main_report)
     ukf === nothing || (config["ukf"] = Dict{String, Any}(ukf))
+    merge!(config, extra)
     open(io -> TOML.print(io, config), path, "w")
     return path
 end
 
 """
-    dtr_report(root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing) -> String
+    dtr_report(root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing, mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing, criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing, extra::AbstractDict = Dict{String, Any}()) -> String
 
 The report's `main` in the shared sandbox, with RESULTS_ROOT = `root`, on a config written
 by `dtr_report_config` with these keywords in a temporary directory; its run directory.
@@ -422,8 +425,9 @@ function dtr_report(
         root::AbstractString, batch::AbstractString; gp::Union{Nothing, AbstractString} = nothing,
         mode::AbstractString = "main", main_report::Union{Nothing, AbstractString} = nothing,
         criterion::AbstractDict = Dict{String, Any}(), ukf::Union{Nothing, AbstractDict} = nothing,
+        extra::AbstractDict = Dict{String, Any}(),
     )
-    config = dtr_report_config(joinpath(mktempdir(), "decision_timing_report.toml"), batch; gp, mode, main_report, criterion, ukf)
+    config = dtr_report_config(joinpath(mktempdir(), "decision_timing_report.toml"), batch; gp, mode, main_report, criterion, ukf, extra)
     return withenv("RESULTS_ROOT" => root) do
         Base.invokelatest(sandbox_global(shared_sandbox(DTR_SCRIPT), :main), config)
     end
@@ -718,6 +722,39 @@ end
     result = dtr_result(case.report)
     @test result["chosen"] == Dict("search" => "current_b4", "block_size" => 4, "workers" => 2)
     @test result["target"] == "target 5 s"
+end
+
+@testset "CL52 (y): `workers` restricts the choice to that worker count: 10 chosen where the rule takes 2; 1 (not qualifying at 5 s) never chosen at 5 s; refused, naming it, for a count without a finished member, a non-integer, 0, and in confirmation mode; the kept 12 s config [user, 2026-12-30; closed-loop plan Sec. 2.1, amendment of 2026-12-30]" begin
+    case = dtr_case("main")
+    # Precondition, CL52 (e): 2 and 10 workers qualify at 5 s and the rule takes 2.
+    @test dtr_result(case.report)["chosen"]["workers"] == 2
+    gp = dtr_gp_run(case.root)
+    report = (workers::Any) -> dtr_report(case.root, case.batch; gp, extra = Dict{String, Any}("workers" => workers))
+    ten = dtr_result(report(10))
+    @test ten["chosen"] == Dict("search" => "current_b4", "block_size" => 4, "workers" => 10)
+    @test ten["target"] == "target 5 s" && ten["t_solve_s"] == 5.0
+    @test ten["workers"] == 10
+    # Every configuration is still reported, with its own qualifying flag.
+    @test [c["qualifies"] for c in ten["configurations"] if c["search"] == "current_b4"] == [false, true, true]
+    one = dtr_result(report(1))
+    @test get(one, "target", nothing) != "target 5 s"
+    @test get(get(one, "chosen", Dict{String, Any}()), "workers", 1) == 1
+    for (workers, named) in ((4, "workers = 4"), (2.5, "workers"), (0, "workers"))
+        message = dtr_refusal(() -> report(workers))
+        @test occursin(named, message)
+    end
+    # Confirmation mode confirms the main report's choice, so a `workers` there is refused.
+    settings = sandbox_global(shared_sandbox(DTR_SCRIPT), :report_settings)
+    confirmation = TOML.parsefile(dtr_report_config(joinpath(mktempdir(), "c.toml"), case.batch; mode = "confirmation", main_report = "decision_timing_report_x", extra = Dict{String, Any}("workers" => 4)))
+    @test occursin("workers", dtr_refusal(() -> Base.invokelatest(settings, confirmation)))
+    # The kept config of the 12 s batch (user, 2026-12-30): 4 workers, target 12 s, margin
+    # 0.5 s, the January search, the M1 GP timing run, accepted by report_settings.
+    kept = TOML.parsefile(joinpath(DTR_ROOT, "experiments", "configs", "decision_timing_report_12s.toml"))
+    @test kept["workers"] == 4 && kept["january_search"] == "current_b4" && kept["mode"] == "main"
+    @test (kept["criterion"]["target_s"], kept["criterion"]["margin_s"]) == (12.0, 0.5)
+    @test kept["gp"]["timing_run"] == "gp_timing_20261226T231042.872Z_0e6d7e0"
+    @test !haskey(kept, "ukf")
+    @test dtr_refusal(() -> Base.invokelatest(settings, kept)) == ""
 end
 
 @testset "CL52 (f): T1 and T2 by hand; a cycle end over t_press + start fails T2 and its configuration [closed-loop plan Sec. 2.1, Throughput]" begin

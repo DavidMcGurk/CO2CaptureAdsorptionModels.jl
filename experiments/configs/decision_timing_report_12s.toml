@@ -1,0 +1,43 @@
+# W21c's decision-timing report on the 12 s confirmation batch (docs/plans/mpc-closed-loop-harness.md,
+# Sec. 2.1, amendment of 2026-12-30): the kept run on the batch of
+# experiments/configs/closed_loop/w21c_12s/batch/closed_loop_w21c_12s.toml. Before the run,
+# `batch` is set to that batch's run ID in a commit on origin/main.
+#
+#     julia --project experiments/decision_timing_report.jl experiments/configs/decision_timing_report_12s.toml
+#
+# The user's choice of 2026-12-30, after the main report
+# decision_timing_report_20261230T111338.418Z_06f2883 (nothing qualified at 5 s, and the
+# January search not at the 10 s fallback): the January search (the current search at block
+# 4) at 4 workers with t_solve 12 s. `workers` restricts the choice to 4 workers; the
+# 1-worker member is the CL12 reference. The target is 12 s less the margin of 0.5 s, as at
+# 5 s. The fallback target, 13 s (the next whole second), enters only if 4 workers miss
+# 12 s; the snapshot then labels t_solve "target, not met".
+seed = 1
+mode = "main"
+batch = "batch_closed_loop_w21c_12s_TO_BE_SET"
+january_search = "current_b4"
+workers = 4
+
+[criterion]
+target_s = 12.0           # s
+margin_s = 0.5            # s
+fallback_target_s = 13.0  # s
+fallback_margin_s = 0.5   # s
+load_excess = 2.0         # 1-minute load above the worker count that flags a cycle
+
+[fit]
+form = "rounds"
+fitted_cycles = [1, 3, 5]
+held_out_cycles = [2, 4, 6]
+
+# The GP term: the M1 fits' prediction times, a stand-in for the January model, as in the
+# main report (decision_timing_report.toml).
+[gp]
+timing_run = "gp_timing_20261226T231042.872Z_0e6d7e0"
+
+# No [ukf]: January runs without the UKF (user, 2026-12-29), and the batch has no UKF
+# members. The UKF term is "UKF not counted".
+
+[execution]
+julia_threads = 1
+blas_threads = 1
