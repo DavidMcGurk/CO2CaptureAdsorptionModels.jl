@@ -35,15 +35,17 @@ const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung", "delay_model")
     DELAY_KINDS, DELAY_MODEL_ENTRIES, DELAY_MODEL_OPTIONAL -> Tuple
 
 The values of `[timing] delay` (absent meaning "fixed", question 2 (a′); "modelled", the
-modelled delay (d) of W37), and the required and optional entries of `[delay_model]`:
-the form ("rounds" or "candidates"), the coefficients c_0 (s), c_r (s per round), c_c (s
-per candidate) and c_N (s per s of span), the worker count of the fit, t_solve_launch (s),
-the `source` of the coefficients (text); optionally the taken t_GP and t_U (s), absent
-when not counted. Closed-loop plan Sec. 3, W37.
+modelled delay (d) of W37; "drawn" and "measured", the real-time design of amendment 2 of
+2026-12-30), and the required and optional entries of `[delay_model]`: the form ("rounds"
+or "candidates"), the coefficients c_0 (s), c_r (s per round), c_c (s per candidate) and
+c_N (s per s of span), the worker count of the fit, t_solve_launch (s), the `source` of
+the coefficients (text); optionally the taken t_GP and t_U (s), absent when not counted,
+and `residuals` (s), the Mac's residual pool, required under "drawn". Closed-loop plan
+Sec. 3, W37; amendment 2 of 2026-12-30.
 """
-const DELAY_KINDS = ("fixed", "modelled")
+const DELAY_KINDS = ("fixed", "modelled", "drawn", "measured")
 const DELAY_MODEL_ENTRIES = ("form", "c_0", "c_r", "c_c", "c_N", "workers", "t_solve_launch", "source")
-const DELAY_MODEL_OPTIONAL = ("t_GP", "t_U")
+const DELAY_MODEL_OPTIONAL = ("t_GP", "t_U", "residuals")
 
 """
     CLOSED_LOOP_TOP_ENTRIES -> Tuple
@@ -389,8 +391,9 @@ end
 """
     timing_delay(config::AbstractDict) -> Symbol
 
-`[timing] delay` of `config`: `:fixed` (absent or "fixed", question 2 (a′)) or `:modelled`
-(question 2 (d), W37); an `ArgumentError` naming the value otherwise.
+`[timing] delay` of `config`: `:fixed` (absent or "fixed", question 2 (a′)), `:modelled`
+(question 2 (d), W37), `:drawn` or `:measured` (amendment 2 of 2026-12-30); an
+`ArgumentError` naming the value otherwise.
 """
 function timing_delay(config::AbstractDict)
     timing = get(config, "timing", nothing)
@@ -418,15 +421,17 @@ end
 """
     delay_model_settings(config::AbstractDict, delay::Symbol, rung::Symbol, timing::DecisionTiming, training::NamedTuple, numerics::NamedTuple, nomad::NomadSettings) -> Union{Nothing, DelayModel}
 
-The `DelayModel` of `[delay_model]` under `delay` `:modelled`, `nothing` under `:fixed`.
+The `DelayModel` of `[delay_model]` under `delay` `:modelled`, `:drawn` or `:measured`
+(its `kind`), `nothing` under `:fixed`.
 Its grid is the plant's `max_dt` (`[numerics]`) and the controller's
 (`[controller.numerics]`), its t_solve the `[timing]` one. `ArgumentError` naming the
 table, entry and value, before any run directory: a `[delay_model]` under "fixed" or none
-under "modelled"; an unknown or missing entry; a rung other than "replanning", or `fine`
-and `coarse` not both equal to t_solve; the errors of `DelayModel`; and
-`check_delay_model` at the search's largest round count (`worst_case_counts` with the
-model's workers) and the first decision's span t_press + start (s, the plant's).
-Closed-loop plan Sec. 3, W37.
+under another kind; an unknown or missing entry; `residuals` missing or not numbers under
+"drawn", or given under "modelled" (ignored under "measured"); a rung other than
+"replanning", or `fine` and `coarse` not both equal to t_solve; the errors of `DelayModel`;
+and, under "modelled" only, `check_delay_model` at the search's largest round count
+(`worst_case_counts` with the model's workers) and the first decision's span t_press +
+start (s, the plant's). Closed-loop plan Sec. 3, W37; amendment 2 of 2026-12-30.
 """
 function delay_model_settings(
         config::AbstractDict, delay::Symbol, rung::Symbol, timing::DecisionTiming, training::NamedTuple,
@@ -436,13 +441,14 @@ function delay_model_settings(
         haskey(config, "delay_model") && throw(ArgumentError("[delay_model] is given, but [timing] delay is \"fixed\""))
         return nothing
     end
-    haskey(config, "delay_model") || throw(ArgumentError("[timing] delay = \"modelled\" needs a [delay_model] table"))
+    label = String(delay)
+    haskey(config, "delay_model") || throw(ArgumentError("[timing] delay = \"$label\" needs a [delay_model] table"))
     rung === :replanning ||
-        throw(ArgumentError("[timing] delay = \"modelled\" needs [rung] kind = \"replanning\", got \"$rung\""))
+        throw(ArgumentError("[timing] delay = \"$label\" needs [rung] kind = \"replanning\", got \"$rung\""))
     (; fine, coarse, t_solve) = timing
     fine == coarse == t_solve || throw(
         ArgumentError(
-            "[timing] delay = \"modelled\" needs fine = coarse = t_solve, got fine = $fine s, coarse = $coarse s " *
+            "[timing] delay = \"$label\" needs fine = coarse = t_solve, got fine = $fine s, coarse = $coarse s " *
                 "and t_solve = $t_solve s",
         ),
     )
@@ -456,6 +462,18 @@ function delay_model_settings(
     optional = function (entry::AbstractString)
         return haskey(table, entry) ? TRAINING.finite_real(table, entry, "s"; table_name = name) : nothing
     end
+    # The residual pool: read under "drawn" (required) and ignored under "measured", whose
+    # validation configs are the drawn twins but for [timing] delay (CL61).
+    residuals = Float64[]
+    if delay === :drawn
+        haskey(table, "residuals") || throw(ArgumentError("[timing] delay = \"drawn\" needs [$name] residuals, the Mac's residual pool (s)"))
+        pool = table["residuals"]
+        (pool isa AbstractVector && all(r -> r isa Real && !(r isa Bool), pool)) ||
+            throw(ArgumentError("[$name] residuals must be a list of numbers (s), got $(repr(pool))"))
+        residuals = Float64.(pool)
+    elseif delay === :modelled
+        haskey(table, "residuals") && throw(ArgumentError("[$name] residuals are given, but [timing] delay is \"modelled\""))
+    end
     model = DelayModel(;
         form = TRAINING.choice(table, "form", ("rounds", "candidates"); table_name = name),
         c_0 = TRAINING.finite_real(table, "c_0", "s"; table_name = name),
@@ -465,7 +483,11 @@ function delay_model_settings(
         workers = TRAINING.positive_integer(table, "workers"; table_name = name),
         max_dt_plant = training.numerics.max_dt, max_dt_controller = numerics.max_dt,
         t_solve_launch = TRAINING.finite_real(table, "t_solve_launch", "s"; table_name = name), t_solve = timing.t_solve,
+        kind = delay, residuals,
     )
+    # Under "drawn" and "measured" a delay above t_solve is an overrun (the hold rule), not a
+    # refusal, so the worst case is not checked.
+    delay === :modelled || return model
     first_span = training.p.operating.t_press + timing.start
     return check_delay_model(model, worst_case_counts(nomad, model.workers, first_span))
 end
@@ -524,12 +546,14 @@ end
 `check_causal` of every decision point of `record` against the earlier ones of its cycle
 (closed-loop plan Sec. 2.4, the check after each cycle), each earlier plan at its own
 effect time: with the records' modelled delays (s) where they have one (W37), a record
-without one counting t_solve; under (a′), where none has one, against tau_prev + t_solve.
+without one counting t_solve, and an overrun's (a delay above t_solve, amendment 2 of
+2026-12-30) counting t_solve, when its successor starts; under (a′), where none has one,
+against tau_prev + t_solve.
 """
 function check_cycle_causal(timing::DecisionTiming, record::CycleRecord)
     taus = [r.tau for r in record.plans]
     modelled = any(r -> r.delay !== nothing, record.plans)
-    delays = [r.delay === nothing ? timing.t_solve : r.delay for r in record.plans]
+    delays = [r.delay === nothing ? timing.t_solve : min(r.delay, timing.t_solve) for r in record.plans]
     for k in eachindex(taus)
         check_causal(timing, taus[k], taus[1:(k - 1)]; delays = modelled ? delays[1:(k - 1)] : nothing)
     end

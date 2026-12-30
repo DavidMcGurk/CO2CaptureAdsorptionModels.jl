@@ -27,14 +27,18 @@ The entries of a report config (Sec. 3, W39): `seed`, `mode` ("main" or "confirm
 `batch` (the batch run ID in the results root), `main_report` (the main report's run ID,
 confirmation mode only), `january_search` (a search name of the batch's run list), the
 optional `workers` (main mode only: the choice is restricted to that worker count of the
-January search; user, 2026-12-30), `[criterion]` (`target_s`, `margin_s`, `fallback_target_s`, `fallback_margin_s` in s, and
+January search; user, 2026-12-30), the optional `pool_batches` (main mode only: batch run
+IDs whose member of the chosen search and worker count joins the drawn delay's fit and
+residual pool; amendment 2 of 2026-12-30), `[criterion]` (`target_s`, `margin_s`, `fallback_target_s`, `fallback_margin_s` in s, and
 `load_excess`, the 1-minute load above the worker count that flags a cycle), `[fit]`
 (`form`, "rounds" or "candidates" of question 13; `fitted_cycles` and `held_out_cycles`,
 numbered over the timed cycles), the optional `[gp] timing_run` (a gp_timing run ID), the
 optional `[ukf] update_every` (k, the samples per update at which n_U is counted: January's
 k; Sec. 3, Row 11a) and `[execution]`.
 """
-const TOP_ENTRIES = ("seed", "mode", "batch", "main_report", "january_search", "workers", "criterion", "fit", "gp", "ukf", "execution")
+const TOP_ENTRIES = (
+    "seed", "mode", "batch", "main_report", "january_search", "workers", "pool_batches", "criterion", "fit", "gp", "ukf", "execution",
+)
 const REQUIRED_ENTRIES = ("seed", "mode", "batch", "january_search", "criterion", "fit", "execution")
 const CRITERION_ENTRIES = ("target_s", "margin_s", "fallback_target_s", "fallback_margin_s", "load_excess")
 const FIT_ENTRIES = ("form", "fitted_cycles", "held_out_cycles")
@@ -150,12 +154,13 @@ end
 
 The settings of a report config (Sec. 3, W39; entries `TOP_ENTRIES`): `seed`, `mode`
 (Symbol), `batch`, `main_report` (`nothing` in main mode), `january_search`, `target`,
-`workers` (`nothing` without the entry), `margin`, `fallback_target`, `fallback_margin` (s), `load_excess`, `form` (Symbol),
+`workers` (`nothing` without the entry), `pool_batches` (a vector, empty without the entry), `margin`, `fallback_target`, `fallback_margin` (s), `load_excess`, `form` (Symbol),
 `fitted`, `held_out` (timed-cycle numbers), `gp_run` (a gp_timing run ID or `nothing`),
 `ukf_every` (`[ukf] update_every`, k, or `nothing` without `[ukf]`) and `execution`.
 `ArgumentError` naming the entry and value, before any run directory, for an unknown or
 missing entry, a `main_report` in main mode or none in confirmation mode, a `workers`
-that is not a positive integer or is given in confirmation mode, a margin not
+that is not a positive integer or is given in confirmation mode, a `pool_batches` that is
+not a list of distinct run IDs other than `batch` or is given in confirmation mode, a margin not
 below its target, a fallback target not above the target, overlapping fitted and held-out
 cycles, and an `update_every` that is not a positive integer.
 """
@@ -182,6 +187,15 @@ function report_settings(config::AbstractDict)
         mode == "main" ||
             throw(ArgumentError("workers is given, but mode is $(repr(mode)); a confirmation confirms the main report's chosen workers"))
         workers = positive_integer(config, "workers"; table_name = "config")
+    end
+    pool_batches = String[]
+    if haskey(config, "pool_batches")
+        mode == "main" || throw(ArgumentError("pool_batches is given, but mode is $(repr(mode))"))
+        given = config["pool_batches"]
+        given isa AbstractVector || throw(ArgumentError("pool_batches must be a list of batch run IDs, got $(repr(given))"))
+        pool_batches = [run_id(id, "pool_batches") for id in given]
+        allunique(pool_batches) || throw(ArgumentError("pool_batches repeats a batch: $(join(pool_batches, ", "))"))
+        batch in pool_batches && throw(ArgumentError("pool_batches names the report's own batch $batch"))
     end
     criterion = exact_table(config, "criterion", CRITERION_ENTRIES)
     target = positive_real(criterion, "target_s", "s"; table_name = "criterion")
@@ -213,7 +227,8 @@ function report_settings(config::AbstractDict)
     end
     execution = execution_settings(config)
     return (;
-        seed, mode = Symbol(mode), batch, main_report, january_search = String(january_search), workers, target, margin, fallback_target,
+        seed, mode = Symbol(mode), batch, main_report, january_search = String(january_search), workers, pool_batches, target, margin,
+        fallback_target,
         fallback_margin, load_excess, form = Symbol(form), fitted, held_out, gp_run, ukf_every, execution,
     )
 end
@@ -772,6 +787,75 @@ function fit_cost_model(
 end
 
 """
+    pool_member(root::AbstractString, batch::AbstractString, chosen::NamedTuple; repository::AbstractString) -> NamedTuple
+
+The finished member of `batch` (a run ID in the results root `root`) of the chosen member's
+search and worker count, for the drawn delay's pool (amendment 2 of 2026-12-30, design 5).
+`ArgumentError` naming the batch if it has none, more than one, or one whose config differs
+from the chosen member's outside `[timing]`.
+"""
+function pool_member(root::AbstractString, batch::AbstractString, chosen::NamedTuple; repository::AbstractString)
+    found = [m for m in batch_members(root, batch; repository) if m.finished && m.search == chosen.search && m.workers == chosen.workers]
+    length(found) == 1 || throw(
+        ArgumentError(
+            "pool_batches: batch $batch has $(length(found)) finished members of the search $(chosen.search) at " *
+                "$(chosen.workers) workers, not one",
+        ),
+    )
+    member = only(found)
+    without_timing = (c::AbstractDict) -> Dict(k => v for (k, v) in c if k != "timing")
+    without_timing(member.config) == without_timing(chosen.config) || throw(
+        ArgumentError("pool_batches: the member $(member.stem) of batch $batch differs from the chosen member $(chosen.stem) outside [timing]"),
+    )
+    return member
+end
+
+"""
+    fit_drawn_model(groups::AbstractVector{<:AbstractVector}; form::Symbol, fitted::AbstractVector{<:Integer}) -> NamedTuple
+
+The drawn delay's model (amendment 2 of 2026-12-30, design 2) on `groups`, the points `(;
+cycle, y, R, n, span)` of each pooled member in order (y in s, cycle the timed cycle):
+least squares of y on (1, R, span) (form `:rounds`) or (1, n, span) (`:candidates`) over
+the points of the `fitted` cycles of every group, without a raise. Returns `(; c_0, c_r,
+c_c, c_N, residuals, negative)`: `residuals` (s) are y less the fitted model for every
+point of every group, in group then point order; `negative` is whether c_r, c_c or c_N is
+below 0.
+"""
+function fit_drawn_model(groups::AbstractVector{<:AbstractVector}; form::Symbol, fitted::AbstractVector{<:Integer})
+    form in (:rounds, :candidates) || throw(ArgumentError("form must be :rounds or :candidates, got $(repr(form))"))
+    row = (p::NamedTuple) -> Float64[1, form === :rounds ? p.R : p.n, p.span]
+    points = reduce(vcat, groups; init = NamedTuple[])
+    used = [p for p in points if p.cycle in fitted]
+    isempty(used) && throw(ArgumentError("no timed decision in the fitted cycles $(join(fitted, ", ")) of the pooled members"))
+    A = permutedims(reduce(hcat, row.(used)))
+    coefficients = A \ Float64[p.y for p in used]
+    c_0, slope, c_N = coefficients
+    c_r, c_c = form === :rounds ? (slope, 0.0) : (0.0, slope)
+    residuals = [p.y - LinearAlgebra.dot(row(p), coefficients) for p in points]
+    return (; c_0, c_r, c_c, c_N, residuals, negative = slope < 0 || c_N < 0)
+end
+
+"""
+    overrun_upper_95(k::Integer, n::Integer) -> Float64
+
+The one-sided 95 % upper bound (Clopper–Pearson) on an overrun rate after `k` overruns in
+`n` decisions: the p at which P(X ≤ k) = 0.05 for X ~ Binomial(n, p), found by bisection
+to 1e-12; 1 − 0.05^(1/n) when k = 0 (closed form) and 1 when k = n.
+"""
+function overrun_upper_95(k::Integer, n::Integer)
+    (n >= 1 && 0 <= k <= n) || throw(ArgumentError("overrun_upper_95 needs 0 <= k <= n and n >= 1, got k = $k, n = $n"))
+    k == n && return 1.0
+    k == 0 && return 1 - 0.05^(1 / n)
+    cdf = (p::Real) -> sum(binomial(big(n), j) * big(p)^j * (1 - big(p))^(n - j) for j in 0:k)
+    low, high = 0.0, 1.0
+    while high - low > 1.0e-12
+        mid = (low + high) / 2
+        cdf(mid) > 0.05 ? (low = mid) : (high = mid)
+    end
+    return (low + high) / 2
+end
+
+"""
     search_settings(config::AbstractDict) -> NomadSettings
 
 The NOMAD settings of a member config's `[controller.search]` (seed 0), for
@@ -1286,6 +1370,29 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
         result["t_solve_s"] = chosen_target == fallback_label ? settings.fallback_target : settings.target
         result["target"] = chosen_target
         result["chosen"] = chosen_table(chosen)
+    end
+    # The drawn delay (amendment 2 of 2026-12-30): the unraised fit and residual pool of the
+    # chosen member and its twins in `pool_batches`, and the overruns of their measured D_k
+    # against the deadline, the t_solve met.
+    if chosen !== nothing && cl12.holds && !confirmation
+        deadline = result["t_solve_s"]
+        pooled = [chosen; [pool_member(root, id, chosen; repository) for id in settings.pool_batches]...]
+        pool_times = [m === chosen ? times[m.stem] : decision_times(m, terms(m)) for m in pooled]
+        groups = [[(; cycle = t.timed, y = t.input + t.estimate + t.search, t.R, t.n, t.span) for t in ts] for ts in pool_times]
+        drawn = fit_drawn_model(groups; form = settings.form, fitted = settings.fitted)
+        if !drawn.negative
+            D = [t.D for ts in pool_times for t in ts]
+            k = count(>(deadline), D)
+            table = Dict{String, Any}(
+                "kind" => "drawn", "form" => String(settings.form), "c_0" => drawn.c_0, "c_r" => drawn.c_r, "c_c" => drawn.c_c,
+                "c_N" => drawn.c_N, "workers" => chosen.workers, "residuals" => drawn.residuals, "deadline_s" => deadline,
+                "members" => [basename(m.directory) for m in pooled], "n_decisions" => length(D), "overruns" => k,
+                "largest_excess_s" => max(0.0, maximum(D; init = 0.0) - deadline), "overrun_rate_upper_95" => overrun_upper_95(k, length(D)),
+            )
+            gp.counted && (table["t_GP"] = gp.t_GP(chosen.workers))
+            ukf_counted && (table["t_U"] = t_U[chosen.workers])
+            result["drawn_delay"] = table
+        end
     end
     is_provisional(labels) && push!(labels, "provisional")
     result["labels"] = labels

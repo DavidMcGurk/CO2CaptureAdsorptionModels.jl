@@ -271,16 +271,16 @@ end
     end
 end
 
-@testset "CL50 (c): a delay above t_solve at run time, check_delay_model bypassed, is an error naming tau, d_k and t_solve in s [closed-loop plan Sec. 2.1, question 2 (d) as amended; W37]" begin
+@testset "CL50 (c), as amended: a delay above t_solve at run time, check_delay_model bypassed, is an overrun under the hold rule, not an error; every point then follows tau + t_solve [closed-loop plan Sec. 2.1, question 2 (d) as amended; amendment 2 of 2026-12-30, design 3]" begin
     (; feed) = driver_inputs()
     # Decision points from 2 s, t_solve 4 s, fine = coarse = t_solve: the timing of (d) on
-    # the fixture's step grid (max_dt 1 s). The policy's delay is 5 s > 4 s.
+    # the fixture's step grid (max_dt 1 s). The policy's delay is 5 s > 4 s at every point.
     timing = DecisionTiming(; start = 2.0, coarse = 4.0, fine = 4.0, window = 3.0, t_solve = 4.0, min_gap = 2.0^-6)
-    message = cld_refusal(() -> driver_run(LateDelayPolicy(5.0), timing; feed = constant_feed(feed)))
-    @test cld_names(message, 2.0)
-    @test cld_names(message, 5.0)
-    @test cld_names(message, 4.0)
-    @test occursin("t_solve", message)
+    run = driver_run(LateDelayPolicy(5.0), timing; feed = constant_feed(feed))
+    plans = run.record.plans
+    @test !isempty(plans)
+    @test all(r -> r.status === :overrun && r.delay == 5.0, plans)
+    @test [r.tau for r in plans] == [2.0 + 4.0 * (k - 1) for k in eachindex(plans)]
 end
 
 @testset "CL50 (d): a config whose model exceeds t_solve at its largest round count is refused before any run directory [closed-loop plan Sec. 2.1, question 2 (d) as amended; W37 check_delay_model]" begin
@@ -353,4 +353,67 @@ end
         @test cld_number(first(rows), "tau_s") == 4.0
         @test all(k -> cld_number(rows[k + 1], "tau_s") - cld_number(rows[k], "tau_s") == 2.0, 1:(length(rows) - 1))
     end
+end
+
+"""
+    cld_drawn(table::AbstractDict; workers::Integer = 1, delay::AbstractString = "drawn") -> String
+
+A copy of the smoke config under `[timing] delay = delay` (amendment 2 of 2026-12-30) with
+the `[delay_model]` table `table` and `[controller] workers = workers`.
+"""
+function cld_drawn(table::AbstractDict; workers::Integer = 1, delay::AbstractString = "drawn")
+    return w21c_config(; base = CLD_SMOKE) do parsed::AbstractDict
+        parsed["timing"]["delay"] = delay
+        parsed["delay_model"] = table
+        parsed["controller"]["workers"] = workers
+    end
+end
+
+@testset "CL56 (e): the drawn delay in the script: the same decisions.csv with 1 and 3 workers; each d_s by hand from the row's rounds, span and the residual its own stream draws; an overrun row's plan held and the next point at tau + t_solve [amendment 2 of 2026-12-30, designs 2 and 3; CL12]" begin
+    # Form (a) with a residual pool whose 2.5 s entry can take a decision past the smoke
+    # config's 4 s deadline; s, s per round, s per s.
+    c_0, c_r, c_N, w, t_solve_launch = 0.25, 0.25, 2.0^-4, 2, 2.0
+    pool = [-0.5, 0.75, 2.5]
+    table = () -> merge(w21c_delay_table(; c_0, c_r, c_N, workers = w, t_solve_launch), Dict{String, Any}("residuals" => pool))
+    one = cld_run("drawn_w1", () -> cld_drawn(table(); workers = 1))
+    three = cld_run("drawn_w3", () -> cld_drawn(table(); workers = 3))
+    @test read(joinpath(one, "decisions.csv")) == read(joinpath(three, "decisions.csv"))
+
+    smoke = TOML.parsefile(CLD_SMOKE)
+    start, t_solve = smoke["timing"]["start"], smoke["timing"]["t_solve"]
+    seed = CO2CaptureAdsorptionModels.config_seed(smoke)
+    settings = call_sandbox(shared_sandbox(CLD_SCRIPT), :closed_loop_settings, TOML.parsefile(joinpath(one, "config.toml")))
+    t_press = settings.training.p.operating.t_press
+    candidates = w21c_rows(joinpath(one, "candidates.csv"))
+    overruns = 0
+    for rows in cld_cycles(w21c_rows(joinpath(one, "decisions.csv")))
+        for (k, row) in enumerate(rows)
+            mine = [r for r in candidates if r["cycle"] == row["cycle"] && r["point"] == row["point"]]
+            R = sum((count(r -> r["block"] == b, mine) + w - 1) ÷ w for b in unique(r["block"] for r in mine); init = 0)
+            span = k == 1 ? t_press + start : cld_number(row, "tau_s") - cld_number(rows[k - 1], "tau_s")
+            # The residual its own stream draws: an index over 1:3 from delay_rng(seed, cycle, point).
+            residual = pool[rand(delay_rng(seed, parse(Int, row["cycle"]), parse(Int, row["point"])), 1:3)]
+            expected = max(t_solve_launch, ceil(c_0 + c_r * R + c_N * span + residual))
+            @test (row["cycle"], row["point"], cld_number(row, "d_s")) == (row["cycle"], row["point"], expected)
+            if expected > t_solve
+                overruns += 1
+                @test row["status"] == "overrun"
+                @test row["early_effect"] == "false"
+            end
+            k < length(rows) && @test cld_number(rows[k + 1], "tau_s") == cld_number(row, "tau_s") + min(expected, t_solve)
+        end
+    end
+    # Precondition that the hold rule was exercised: at least one overrun in the run.
+    @test overruns >= 1
+end
+
+@testset "CL60 (script): a measured-delay config is read with kind :measured and the drawn twin's residuals ignored; drawn without residuals and modelled with residuals refused [amendment 2 of 2026-12-30, design 7]" begin
+    table = merge(w21c_delay_table(; c_0 = 0.25, c_r = 0.25, workers = 2), Dict{String, Any}("residuals" => [0.5]))
+    read_settings = (path::AbstractString) -> call_sandbox(shared_sandbox(CLD_SCRIPT), :closed_loop_settings, TOML.parsefile(path))
+    measured = read_settings(cld_drawn(table; delay = "measured"))
+    @test measured.delay_model.kind === :measured && isempty(measured.delay_model.residuals)
+    drawn = read_settings(cld_drawn(table))
+    @test drawn.delay_model.kind === :drawn && drawn.delay_model.residuals == [0.5]
+    @test occursin("residuals", cld_refusal(() -> read_settings(cld_drawn(w21c_delay_table(; c_0 = 0.25)))))
+    @test occursin("residuals", cld_refusal(() -> read_settings(cld_modelled(table))))
 end

@@ -587,8 +587,10 @@ cycle's start:
   its start, or one whose effect time rule 5 merged onto its start), the last one under
   the realised decision. The effect time is τ + t_solve, or τ + d_k under the modelled
   delay (d) when `plan_delay` gives the plan's delay d_k (s): the next decision point is
-  then τ + d_k (`next_decision_time`), and a d_k above `timing.t_solve` is an
-  `ArgumentError` naming τ, d_k and t_solve in s (closed-loop plan Sec. 3, W37);
+  then τ + d_k (`next_decision_time`). A d_k above `timing.t_solve`, the deadline, is an
+  overrun (hold rule, amendment 2 of 2026-12-30): the plan's record has status `:overrun`
+  and its d_k, it never takes effect, the plan in force stays, and the next decision point
+  is τ + t_solve (closed-loop plan Sec. 3, W37; amendment 2, design 3);
 - rules 3-5: adsorption ends at the decision of `resolve_stop`, and blowdown and
   evacuation run under it;
 - segment boundaries: the decision times, the effect times (`effect_time`) of accepted plans,
@@ -662,12 +664,15 @@ function run_cycle(
         since_segment = length(run.segments) + 1
         proposal, policy_state = plan(policy, policy_state, observation)
         delay = plan_delay(policy, policy_state)
-        delay === nothing || delay <= timing.t_solve || throw(
-            ArgumentError(
-                "the delay d_k = $(with_unit(delay, "s")) of the decision at tau = $(with_unit(tau, "s")) is above " *
-                    "t_solve = $(with_unit(timing.t_solve, "s"))",
-            ),
-        )
+        if delay !== nothing && delay > timing.t_solve
+            # The hold rule: the solve missed the deadline, so its plan is dropped.
+            late = proposal === nothing ? nothing : convert_decision(V, proposal)
+            status, reason = late === nothing ? (:none, "") :
+                (:overrun, "d_k = $(with_unit(delay, "s")) is above the deadline t_solve = $(with_unit(timing.t_solve, "s"))")
+            push!(records, PlanRecord{V}(tau, late, status, reason, delay))
+            tau = next_decision_time(timing, tau, latest_accepted(initial, records), bounds; delay = timing.t_solve)
+            continue
+        end
         admitted = admit_plan(timing, tau, proposal, o, bounds; delay)
         push!(records, PlanRecord{V}(admitted.tau, admitted.plan, admitted.status, admitted.reason, admitted.delay))
         tau = next_decision_time(timing, tau, latest_accepted(initial, records), bounds; delay)

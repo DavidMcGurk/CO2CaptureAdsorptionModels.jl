@@ -172,6 +172,8 @@ const FAST_GROUPS = [
         "plant/closed_loop_timing.jl",
         # W37 of W21c: the modelled delay's pure functions (CL49).
         "plant/delay_model.jl",
+        # The real-time deadline design (amendment 2 of 2026-12-30): drawn and measured delays, the hold rule.
+        "plant/realtime_delay.jl",
         "plant/predict.jl",
         "plant/inputs.jl",
         "plant/estimator.jl",
