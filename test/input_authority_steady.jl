@@ -50,6 +50,27 @@ using TOML
             end
         end
     end
+    # At the committed snapshot spec_value × F equals the printed t_ads_s exactly, so a
+    # script reading t_ads_s would pass the cases above. A row whose t_ads is 1.25 times
+    # the spec value (constructed; 1.25 is exact in binary) makes the two differ.
+    @testset "the nominal follows the row's t_ads, not the snapshot's printed t_ads_s" begin
+        t_ads_s = TOML.parsefile(snapshot.path)["nominal"]["t_ads_s"]
+        o = p_row.operating
+        t_alt = 1.25 * o.t_ads
+        o_alt = OperatingParameters(o.P_H, o.P_I, o.P_L, o.v_feed, o.y_feed, o.λ, o.t_press, t_alt, o.t_bd, o.t_evac)
+        p_alt = Haghpanah2013Parameters(p_row.isotherm, p_row.column, p_row.ldf, o_alt, p_row.energy)
+        @test !isapprox(t_alt * F, t_ads_s; rtol = 1.0e-3)
+        for size in config["criteria"]["sizes"], sign in (1, -1)
+            s = sign * size
+            p, _ = ia_call(:perturbed_parameters, p_alt, departures, "t_ads", s)
+            # Same four-rounding bound as above.
+            @test p.operating.t_ads ≈ (t_alt * F) * (1 + s) rtol = 3 * eps(Float64)
+            for input in ("P_I", "P_H")
+                p, _ = ia_call(:perturbed_parameters, p_alt, departures, input, s)
+                @test p.operating.t_ads == t_alt * F
+            end
+        end
+    end
 end
 
 @testset "IA2 (a): configs the script cannot honour are refused before a run directory is made, naming the entry, its value and its unit [plan Sec. 6.2 A; julia-code.md; OM9 (b) precedent]" begin
