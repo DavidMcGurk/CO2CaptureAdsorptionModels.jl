@@ -14,7 +14,10 @@
 # 12 s; the snapshot then labels t_solve "target, not met".
 seed = 1
 mode = "main"
-batch = "batch_closed_loop_w21c_12s_TO_BE_SET"
+batch = "batch_closed_loop_w21c_12s_20261230T123648.877Z_6327945"
+# The drawn delay's fit and residual pool (harness plan, amendment 2 of 2026-12-30; user,
+# 2026-12-30: both batches' 4-worker members): the W21c batch at 5 s spacing joins this one.
+pool_batches = ["batch_closed_loop_w21c_20261229T193836.998Z_60384f7"]
 january_search = "current_b4"
 workers = 4
 
