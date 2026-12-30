@@ -1,6 +1,8 @@
 # Tests PI12, PI13 (b) and PI23 of docs/plans/mpc-interface-and-training-data.md, Sec. 4:
 # the cycle driver (W7) against hand-built segment lists run with `advance`, and the
-# measurement samples it takes at report-step ends. On the N = 10 models of the shared
+# measurement samples it takes at report-step ends; and test IA4 of
+# docs/plans/mpc-official-runs-tests.md (item 2): the precommitted nominal decision is fixed
+# nominal operation. On the N = 10 models of the shared
 # fixture's type; nothing is written. Every timing, decision, feed and measurement value
 # below is a test input, not a design value; times are whole or dyadic seconds on the
 # fixture's step grid, so that every sum is exact.
@@ -283,4 +285,34 @@ end
     @test (decision.t_ads, decision.P_I) == (11.0, planned.P_I)
     @test last(filter(r -> r.step === :ads, segments)).t_end == 11.0
     @test only(filter(point -> point.label === :ads_end, points)).t_run == o.t_press + 11.0
+end
+
+@testset "IA4: PrecommittedPolicy(nominal_decision(p)) is fixed nominal operation, two cycles under PI12's timing: states, ledgers and positions bitwise [plan Sec. 6.2 B; driver.jl initial_plan, plan; CL16 precedent]" begin
+    (; p, feed, model, measurements, state0) = driver_inputs()
+    # PI12's timing (decision points at 2 s, then every 4 s, every 2 s within 3 s of the
+    # stop) and recording time 9 s: test inputs, so that both policies are asked at
+    # decision points and a recording boundary lies inside adsorption.
+    timing = DecisionTiming(; start = 2.0, coarse = 4.0, fine = 2.0, window = 3.0, t_solve = 2.0, min_gap = 2.0^-6)
+    trajectory = constant_feed(feed)
+    state_n = state_c = state0
+    position_n = position_c = CyclePosition(1, :press, 0.0)
+    t_run = 0.0
+    for k in 1:2
+        state_n, position_n, _, record_n = run_cycle(
+            model, state_n, position_n, NominalPolicy(), nothing;
+            timing, feed = trajectory, t_run, measurements, recording = [9.0], state_access = false,
+        )
+        state_c, position_c, _, record_c = run_cycle(
+            model, state_c, position_c, PrecommittedPolicy(nominal_decision(p)), nothing;
+            timing, feed = trajectory, t_run, measurements, recording = [9.0], state_access = false,
+        )
+        @testset "cycle $k" begin
+            @test isequal(CO2CaptureAdsorptionModels.state_record(state_c), CO2CaptureAdsorptionModels.state_record(state_n))
+            @test identical(record_c.ledger, record_n.ledger)
+            @test identical(position_c, position_n)
+            @test position_c == CyclePosition(k + 1, :press, 0.0)
+            @test identical(record_c, record_n)
+        end
+        t_run = record_n.t_run_end
+    end
 end

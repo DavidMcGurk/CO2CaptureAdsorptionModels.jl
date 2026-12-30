@@ -1,0 +1,96 @@
+# Smoke configuration of experiments/input_authority_steady.jl (tests IA1 (a), IA2 (a),
+# IA3 (A), IA5 (A), IA7-IA10 of docs/plans/mpc-official-runs-tests.md, item 2): the nominal
+# point of tools/mpc_nominal_point.toml (the Table 6 row at 0.07 bar with the retune's
+# departure operating.t_ads = its t_ads_factor, written here from the snapshot by script)
+# on the grid of experiments/configs/nominal_retune_smoke.toml for the plant column and
+# N = 5 for the second column. Inputs t_ads, P_I and P_H on both bases, two sizes, both
+# signs, and the floor members of decision 5: 42 Newton solves. The tolerances are the
+# plant's T* of 1e-6 (as experiments/configs/omega_pulse_smoke.toml), not the floor's
+# 1e-8, so that the floor solves differ from their T* solves. The sizes, s* and f* are
+# smoke inputs, not the design file's. Not a result.
+#
+#     julia --project experiments/input_authority_steady.jl experiments/configs/input_authority_steady_smoke.toml
+seed = 1
+
+[case]
+spec = "haghpanah2013"
+parameter_set = "table6"
+P_L = 7000.0                        # Pa
+nominal = "tools/mpc_nominal_point.toml"
+
+# The plant column.
+[numerics]
+ncells = 10
+max_dt = 1.0                        # s
+first_dt = 0.05                     # s; 0.05 × max_dt
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6          # T*
+
+# The second (controller) column.
+[controller]
+ncells = 5
+max_dt = 1.0                        # s
+first_dt = 0.05                     # s; 0.05 × max_dt
+keep_step_pattern = false
+nonlinear_tolerance = 1e-6          # T*
+
+# The Newton route (D010) at the settings of experiments/configs/omega_pulse_smoke.toml,
+# except the hand-over: Anderson acceleration to a cycle change of 0.1 before Newton's
+# method, a smoke input. At this row and grid, 3 plain cycles left Newton's first two
+# stages without progress, about 44 s and 51 iterations per solve on the Mac (30 Dec),
+# against about 11 s and 22 iterations with this hand-over, at purities equal to 1e-13.
+[css]
+method = "newton"
+tol = 1e-9                          # cycle change (Mocca.cycle_change), 1
+handover = 0.1                      # cycle change (1) reached by Anderson acceleration first
+krylov = "auto"
+coarse_cells = 40                   # more than N = 10: no coarse grid
+max_cycles = 500
+warm_start = false
+confirm_cycles = 1
+confirm_nonlinear_tolerance = 1e-6
+fallback_max_cycles = 3
+
+# Relative perturbation sizes (1), C2.1's share s* (1) and C2.3's factor f* (1).
+[criteria]
+sizes = [0.05, 0.1]
+s_star = 0.5
+f_star = 2.0
+
+[[inputs]]
+name = "t_ads"
+
+[[inputs]]
+name = "P_I"
+
+[[inputs]]
+name = "P_H"
+basis = "fixed_v"
+
+[[inputs]]
+name = "P_H"
+basis = "molar"
+
+# The floor solves (decision 5): the nominal and the larger + perturbation of each member,
+# at these two tolerances (1).
+[floor]
+nonlinear_tolerance = 1e-8
+confirm_nonlinear_tolerance = 1e-8
+
+[[floor.members]]
+name = "t_ads"
+
+[[floor.members]]
+name = "P_I"
+
+[[floor.members]]
+name = "P_H"
+basis = "molar"
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+# The snapshot's t_ads_factor (1).
+[departures]
+operating.t_ads = 0.8894684900606231

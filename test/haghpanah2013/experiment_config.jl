@@ -376,6 +376,13 @@ end
     # The item 6 run configs (official-runs plan Sec. 3.6; an [omega] table) by their
     # script's omega_settings.
     omega = shared_sandbox(joinpath(root, "experiments", "omega_pulse.jl"))
+    # Item 2 of the official runs (plan Sec. 6.2): the steady (A) configs by the steady script's
+    # steady_settings, which reads the nominal snapshot through git; the report configs by the
+    # report's report_settings, which reads no file. The B configs carry [omega] and the batch
+    # [[phases]], so the omega and launcher branches check them.
+    input_authority_steady = shared_sandbox(joinpath(root, "experiments", "input_authority_steady.jl"))
+    input_authority_report = Module(gensym(:input_authority_report))
+    Base.include(input_authority_report, joinpath(root, "experiments", "input_authority_report.jl"))
     # The profile, cost-probe and report configs are checked by their own scripts'
     # checks: profile_cases (which builds the processes and simulates nothing),
     # probe_settings, and report_settings with x1_run_settings.
@@ -411,6 +418,8 @@ end
     iso_purity_configs = String[]
     ukf_gate_configs = String[]
     omega_configs = String[]
+    input_authority_steady_configs = String[]
+    input_authority_report_configs = String[]
     omega_data = String[]
     mpc_generated = Dict("configs" => String[], "batches" => String[], "manifests" => String[], "run_lists" => String[])
     closed_loop_generated = Dict(
@@ -619,6 +628,11 @@ end
             @test call_sandbox(controller_step_report, :report_settings, config) isa NamedTuple
             continue
         end
+        if startswith(basename(file), "input_authority_report")
+            push!(input_authority_report_configs, relpath(file, root))
+            @test call_sandbox(input_authority_report, :report_settings, config) isa NamedTuple
+            continue
+        end
         if startswith(basename(file), "onecycle_gains")
             push!(onecycle_configs, relpath(file, root))
             @test call_sandbox(onecycle_gains, :onecycle_settings, config) isa NamedTuple
@@ -715,6 +729,11 @@ end
         if haskey(config, "omega")
             push!(omega_configs, relpath(file, root))
             @test call_sandbox(omega, :omega_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "input_authority_steady")
+            push!(input_authority_steady_configs, relpath(file, root))
+            @test withenv(() -> call_sandbox(input_authority_steady, :steady_settings, config), TEST_GIT_ENV...) isa NamedTuple
             continue
         end
         if haskey(config, "cell")
@@ -877,6 +896,14 @@ end
     @test count(file -> occursin(joinpath("omega", "c2b", ""), file), omega_configs) == 240
     @test count(file -> occursin(joinpath("omega", "c2b_d", ""), file), omega_configs) == 240
     @test omega_data == joinpath.("experiments", "configs", "omega", ["nodes.toml", "projection.toml", "projection_c2b_d.toml"])
+    # Item 2 (plan Sec. 6.2): the 12 generated B configs, the A config and the steady smoke
+    # config, the batch of A and B, and the report's smoke config.
+    input_authority = joinpath("experiments", "configs", "input_authority")
+    @test count(file -> occursin(joinpath("input_authority", "b", ""), file), omega_configs) == 12
+    @test sort(input_authority_steady_configs) ==
+        sort([joinpath(input_authority, "input_authority_steady.toml"), joinpath("experiments", "configs", "input_authority_steady_smoke.toml")])
+    @test input_authority_report_configs == [joinpath("experiments", "configs", "input_authority_report_smoke.toml")]
+    @test joinpath(input_authority, "batch.toml") in batch_configs
     # The iso-purity cells: the smoke config, the 7a cells of C2a and item 5 (B)'s.
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
     @test count(file -> occursin(joinpath("iso_purity", "c2a", "cell_"), file), iso_purity_configs) == 576
