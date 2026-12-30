@@ -33,6 +33,8 @@ const SCRIPT = "experiments/mpc_predictions.jl"
 const DESIGN_ENTRIES = ("seed", "set", "batch_check", "members", "controller_design", "provisional", "job", "execution")
 # Optional: with it, the tool writes [job] walltime_s from the pilot's kept runs (Sec. 2.15, W19 official set).
 const SIZING = "sizing"
+# Optional: the pass of the configs, "full_state" when absent (plan Sec. 4, W19 no-correction pass rows).
+const STATE_SOURCE = "state_source"
 const SIZING_ENTRIES = ("pilot_check", "walltime_multiple", "memory_safety_factor")
 # The order in which [controller.numerics] is written (the training script's [numerics]).
 const NUMERICS_ENTRIES = TRAINING.NUMERICS_ENTRIES
@@ -298,10 +300,24 @@ function sizing_header(design::AbstractDict, pilots::AbstractVector{<:NamedTuple
 end
 
 """
+    design_state_source(design::AbstractDict) -> String
+
+The pass of the design's configs: its `state_source`, `"full_state"` when absent.
+`ArgumentError` naming the value if it is not one of the script's `STATE_SOURCES`.
+"""
+function design_state_source(design::AbstractDict)
+    state_source = get(design, STATE_SOURCE, "full_state")
+    state_source in PREDICTIONS.STATE_SOURCES || throw(
+        ArgumentError("state_source must be one of $(join(repr.(PREDICTIONS.STATE_SOURCES), ", ")), got $(repr(state_source))"),
+    )
+    return String(state_source)
+end
+
+"""
     config_text(design::AbstractDict, source::AbstractString, member::NamedTuple, numerics::AbstractVector{<:Pair}) -> String
 
 The text of the config of `member` (`design_members`): the generated-file note naming
-`source`, comment lines, `seed`, the full_state pass with the held feed over one cycle,
+`source`, comment lines, `seed`, the pass `design_state_source(design)` with the held feed over one cycle,
 `[inputs] batch` (its batch file, no `runs_root`), `[controller.numerics]` (`numerics`,
 with units) and the design's `[execution]`.
 """
@@ -311,12 +327,13 @@ function config_text(design::AbstractDict, source::AbstractString, member::Named
     println(io, generated_note(source))
     println(io, "# Regenerate into an empty directory: julia --project tools/mpc_predictions_configs.jl <design> <directory>")
     println(io, "# Controller-model predictions (docs/plans/mpc-interface-and-training-data.md, W19; Sec. 2.15), set $set, the")
-    println(io, "# full_state pass on member $(member.label) of the batch check $(design["batch_check"]), run ID $(member.run_id).")
+    state_source = design_state_source(design)
+    println(io, "# $state_source pass on member $(member.label) of the batch check $(design["batch_check"]), run ID $(member.run_id).")
     println(io, "# Script: $SCRIPT, through the cluster array manifest. No [inputs] runs_root: the source")
     println(io, "# run is read from the results root in use (RESULTS_ROOT, else results/).")
     println(io, "# [controller.numerics]: the [controller.numerics] of $(design["controller_design"]).")
     println(io, "seed = ", toml_value(design["seed"]))
-    println(io, "state_source = \"full_state\"")
+    println(io, "state_source = ", toml_value(state_source))
     println(io, "feed_information = \"held\"")
     println(io, "cycles = 1")
     println(io)
@@ -398,7 +415,8 @@ function main(
         root::AbstractString = results_root(), repository::AbstractString = package_root(),
     )
     design = TOML.parsefile(design_path)
-    TRAINING.check_known_entries(design, (DESIGN_ENTRIES..., SIZING); table_name = "design")
+    TRAINING.check_known_entries(design, (DESIGN_ENTRIES..., SIZING, STATE_SOURCE); table_name = "design")
+    design_state_source(design)
     missing_entries = [name for name in DESIGN_ENTRIES if !haskey(design, name)]
     isempty(missing_entries) || throw(ArgumentError("the design lacks the entries $(join(missing_entries, ", "))"))
     set = design["set"]
