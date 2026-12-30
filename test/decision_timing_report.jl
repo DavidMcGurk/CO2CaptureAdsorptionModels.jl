@@ -2078,3 +2078,122 @@ end
         @test dtr_configuration(partial.report, "current_b4", member.workers)["max_D_arrive_s"] == ""
     end
 end
+
+# CL58 (docs/plans/mpc-closed-loop-harness.md, Sec. 3 "Real-time deadline design", design
+# 5): the drawn delay's unraised fit, residual pool and overrun statistics in t_solve.toml.
+# The decision inputs (input, estimate, search, R, span) are read from the report's own
+# decision_times.csv, whose values CL52 checks by hand; the coefficients are compared with
+# the test's own least squares on them.
+@testset "CL58: [drawn_delay]: no raise (fitted residuals sum to 0), coefficients by least squares over the pooled fitted cycles, the pool in member then decision order, overruns against the deadline and the Clopper-Pearson bound; pool_batches refusals [amendment 2 of 2026-12-30, design 5]" begin
+    @testset "the bound by hand" begin
+        overrun_upper_95 = sandbox_global(shared_sandbox(DTR_SCRIPT), :overrun_upper_95)
+        # No overrun in 6: 1 - 0.05^(1/6) = 0.3930; one in 20: 0.2161 (both to 4 digits, by
+        # bisection outside the code under test).
+        @test round(Base.invokelatest(overrun_upper_95, 0, 6); digits = 4) == 0.393
+        @test round(Base.invokelatest(overrun_upper_95, 1, 20); digits = 4) == 0.2161
+        @test Base.invokelatest(overrun_upper_95, 3, 3) == 1.0
+    end
+    root = mktempdir()
+    gp = dtr_gp_run(root)
+    main = w21c_batch(root, dtr_main_members())
+    # The twin batch: run cycle 3's first decision of the 2-worker member gets the offset
+    # 1.125 s in place of the held-out 0.25 s (`dtr_main_members` merges the offsets), so
+    # its D_k is 4.125 + 1.125 = 5.25 s, 0.25 s past the 5 s deadline, and its y is the
+    # chosen member's plus 0.875 s.
+    twin_members = dtr_main_members(; extra_offsets = Dict(2 => Dict((3, 1) => 1.125)))
+    twin = w21c_batch(root, twin_members)
+    report = dtr_report(root, main; gp, extra = Dict{String, Any}("pool_batches" => [twin]))
+    result = dtr_result(report)
+    @test result["chosen"]["workers"] == 2
+    drawn = result["drawn_delay"]
+    @test drawn["kind"] == "drawn" && drawn["deadline_s"] == 5.0 && drawn["workers"] == 2
+    two = dtr_main_members()[2]
+    @test (two.search, two.workers) == ("current_b4", 2)
+    chosen_stem = filter(r -> r["member"] in (two.stem, two.label), w21c_rows(joinpath(report, "decision_times.csv")))
+    @test !isempty(chosen_stem)
+    # The pool: the chosen member's timed decisions, then the twin's, one residual each.
+    n_chosen = length(chosen_stem)
+    @test length(drawn["residuals"]) == drawn["n_decisions"] == 2 * n_chosen
+    @test length(drawn["members"]) == 2
+    # Overruns of the pooled measured D_k against 5 s: only the twin's 5.25 s.
+    @test drawn["overruns"] == 1
+    @test drawn["largest_excess_s"] ≈ 0.25 atol = 1.0e-9
+    # The coefficients: the test's least squares of y = input + estimate + search on
+    # (1, R, span) over the fitted cycles 1 and 3 of both members. The twin's y differ from
+    # the chosen member's only by 0.875 s at run cycle 3, point 1 (timed cycle 2).
+    point = (r::AbstractDict) -> (;
+        cycle = parse(Int, r["cycle"]), R = dtr_number(r, "R"), span = dtr_number(r, "span_s"),
+        y = dtr_number(r, "input_s") + dtr_number(r, "estimate_s") + dtr_number(r, "search_s"), run_cycle = r["cycle"], p = r["point"],
+    )
+    mine = point.(chosen_stem)
+    first_timed = minimum(p.cycle for p in mine)
+    timed = (p::NamedTuple) -> p.cycle - first_timed + 1
+    twins = [(; p..., y = p.y + ((timed(p), parse(Int, p.p)) == (2, 1) ? 0.875 : 0.0)) for p in mine]
+    used = [p for p in [mine; twins] if timed(p) in (1, 3)]
+    A = reduce(vcat, [[1.0 p.R p.span] for p in used])
+    c = A \ [p.y for p in used]
+    @test [drawn["c_0"], drawn["c_r"], drawn["c_N"]] ≈ c atol = 1.0e-9
+    # No raise: with an intercept, the residuals of the fitted points sum to 0.
+    fitted_residuals = [drawn["residuals"][k] for (k, p) in enumerate([mine; twins]) if timed(p) in (1, 3)]
+    @test abs(sum(fitted_residuals)) <= 1.0e-9
+    @test drawn["residuals"] ≈ [p.y - (c[1] + c[2] * p.R + c[3] * p.span) for p in [mine; twins]] atol = 1.0e-9
+
+    @testset "refusals, naming the entry or the batch" begin
+        # A batch whose member of the chosen search and workers differs outside [timing].
+        other = w21c_batch(root, dtr_main_members())
+        directory = dtr_member_directory(root, other, two.label)
+        path = joinpath(directory, "config.toml")
+        config = TOML.parsefile(path)
+        config["seed"] = config["seed"] + 1
+        open(io -> TOML.print(io, config), path, "w")
+        message = dtr_refusal(() -> dtr_report(root, main; gp, extra = Dict{String, Any}("pool_batches" => [other])))
+        @test occursin(other, message) && occursin("outside [timing]", message)
+        @test occursin("own batch", dtr_refusal(() -> dtr_report(root, main; gp, extra = Dict{String, Any}("pool_batches" => [main]))))
+        @test occursin("repeats", dtr_refusal(() -> dtr_report(root, main; gp, extra = Dict{String, Any}("pool_batches" => [twin, twin]))))
+        settings = sandbox_global(shared_sandbox(DTR_SCRIPT), :report_settings)
+        confirmation = TOML.parsefile(dtr_report_config(joinpath(mktempdir(), "c.toml"), main; mode = "confirmation", main_report = "decision_timing_report_x", extra = Dict{String, Any}("pool_batches" => [twin])))
+        @test occursin("pool_batches", dtr_refusal(() -> Base.invokelatest(settings, confirmation)))
+    end
+end
+
+@testset "CL59: a January snapshot with [drawn_delay] gives configs with [timing] delay = \"drawn\" and that model, read by closed_loop_settings as a drawn DelayModel; it takes precedence over an admissible modelled delay; refused without residuals or of another kind [amendment 2 of 2026-12-30, design 6]" begin
+    drawn = Dict{String, Any}(
+        "kind" => "drawn", "form" => "rounds", "c_0" => 3.25, "c_r" => 0.1875, "c_c" => 0.0, "c_N" => 0.03125, "workers" => 4,
+        "residuals" => [-1.5, 0.25, 2.75], "deadline_s" => 12.0, "members" => ["closed_loop_a", "closed_loop_b"],
+        "n_decisions" => 3, "overruns" => 0, "largest_excess_s" => 0.0, "overrun_rate_upper_95" => 1 - 0.05^(1 / 3),
+    )
+    raised = Dict{String, Any}(
+        "form" => "rounds", "c_0" => 0.5, "c_r" => 0.125, "c_c" => 0.0, "c_N" => 0.03125, "c_0_raise_s" => 0.0, "workers" => 1,
+        "held_out_under_predictions" => 0, "largest_under_prediction_s" => 0.0, "label" => "",
+    )
+    entries = (changes::AbstractDict) -> merge(
+        Dict{String, Any}(
+            "kind" => "w21c", "mode" => "main", "batch" => "batch_closed_loop_w21c_12s_001", "target_s" => 12.0, "margin_s" => 0.5,
+            "fallback_target_s" => 13.0, "fallback_margin_s" => 0.5, "t_solve_launch_s" => DTR_T_SOLVE_LAUNCH,
+            "t_solve_measured_s" => 11.0, "cl12" => true, "fallback_evaluated" => false, "t_solve_s" => 12.0, "target" => "target 12 s",
+            "labels" => ["UKF not counted", "provisional"], "delay_model_admissible" => true, "delay_model_status" => "admissible",
+            "configurations" => Dict{String, Any}[], "delay_model" => raised, "drawn_delay" => drawn,
+        ), changes,
+    )
+    run_id = "decision_timing_report_j_drawn"
+    snapshot = w21c_snapshot(joinpath(mktempdir(), "$run_id.toml"), entries(Dict{String, Any}()))
+    generated = dtr_january_configs(snapshot)
+    @test generated.message == ""
+    config = TOML.parsefile(joinpath(generated.output, "closed_loop_phase_b_r11.toml"))
+    @test config["timing"]["t_solve"] == 12.0
+    # The drawn model, not the admissible raised one.
+    @test config["timing"]["delay"] == "drawn"
+    table = config["delay_model"]
+    @test table["residuals"] == drawn["residuals"]
+    @test [table[k] for k in ("c_0", "c_r", "c_c", "c_N", "workers", "form")] == [drawn[k] for k in ("c_0", "c_r", "c_c", "c_N", "workers", "form")]
+    @test table["t_solve_launch"] == DTR_T_SOLVE_LAUNCH && table["source"] == "W21c report $run_id"
+    settings = call_sandbox(shared_sandbox(joinpath(DTR_ROOT, "experiments", "closed_loop.jl")), :closed_loop_settings, config)
+    model = settings.delay_model
+    @test model.kind === :drawn && model.residuals == drawn["residuals"] && model.c_0 == 3.25 && model.t_solve == 12.0
+    for (change, named) in (("no residuals", "residuals"), ("kind", "kind"))
+        changed = deepcopy(drawn)
+        change == "no residuals" ? delete!(changed, "residuals") : (changed["kind"] = "modelled")
+        bad = w21c_snapshot(joinpath(mktempdir(), "decision_timing_report_j_bad.toml"), entries(Dict{String, Any}("drawn_delay" => changed)))
+        @test occursin(named, dtr_january_configs(bad).message)
+    end
+end

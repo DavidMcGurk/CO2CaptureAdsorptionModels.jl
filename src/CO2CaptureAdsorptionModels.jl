@@ -109,6 +109,7 @@ export restriction_weights, bed_energy, wall_energy, restrict_state, pressure_ga
 export DecisionTiming, single_decision_timing, no_decision_timing, check_timing, earliest_stop, next_decision_time
 export check_closed_loop_timing, check_causal
 export DelayModel, DelayCounts, delay_rounds, delay_grid_step, raw_delay, round_delay, modelled_delay, check_delay_model
+export drawn_delay, measured_delay, delay_rng
 export effect_time, early_effect, worst_case_counts, plan_delay
 export PredictedCycle, CyclePrediction, predict_cycle
 # W18: the independent state, the filter's transforms and the move into Mocca's bounds.

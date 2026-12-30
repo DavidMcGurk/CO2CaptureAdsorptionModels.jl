@@ -369,7 +369,8 @@ Closed-loop plan Secs. 2.2, 2.3; Sec. 3, W37.
 `bounds` and `operating` define the admissible set (the controller model's). A
 `delay_model` whose `t_solve` is not `timing`'s is an `ArgumentError` naming both in s. With a
 `run_seed`, each decision's NOMAD seed is `decision_seed(run_seed, cycle, point)`;
-without, `settings.nomad.seed` for every decision.
+without, `settings.nomad.seed` for every decision. A `:drawn` `delay_model` needs a
+`run_seed` (its draws come from `delay_rng`); `ArgumentError` otherwise.
 """
 struct ClosedLoopPolicy{
         E <: Estimator, P <: WorkerPool, S <: ControllerSettings, T <: DecisionTiming, B <: DecisionBounds,
@@ -397,6 +398,8 @@ function ClosedLoopPolicy(
                 "$(with_unit(timing.t_solve, "s"))",
         ),
     )
+    delay_model !== nothing && delay_model.kind === :drawn && run_seed === nothing &&
+        throw(ArgumentError("a delay model of kind :drawn needs a run_seed, from which each decision's delay stream is derived"))
     return ClosedLoopPolicy(
         estimator, pool, settings, timing, bounds, operating, candidate, run_seed === nothing ? nothing : Int(run_seed),
         delay_model,
@@ -448,6 +451,17 @@ function decision_seed(run_seed::Integer, cycle::Integer, point::Integer)
     1 <= cycle < 10^6 || throw(ArgumentError("cycle must lie in [1, 999999] for its seed, got $cycle"))
     return rand(StableRNG(10^9 * run_seed + 10^3 * cycle + point), 0:(2^31 - 2))
 end
+
+"""
+    delay_rng(run_seed::Integer, cycle::Integer, point::Integer) -> StableRNG
+
+The random stream of the drawn delay of the decision at `point` of `cycle` in a run seeded
+`run_seed`: `StableRNG(decision_seed(run_seed, cycle, point) ⊻ DELAY_STREAM)`, a stream of
+its own, so that the delay is reproducible from the config, the same at any worker count,
+and leaves the decision's NOMAD seed unchanged. Closed-loop plan Sec. 3, amendment 2 of
+2026-12-30, design 2.
+"""
+delay_rng(run_seed::Integer, cycle::Integer, point::Integer) = StableRNG(xor(decision_seed(run_seed, cycle, point), DELAY_STREAM))
 
 """
     with_seed(settings::ControllerSettings, seed::Integer) -> ControllerSettings
@@ -506,15 +520,21 @@ state with the measured feed at tau and the effect time tau + t_solve as a soft 
 ends); the plan (or none) and the new policy state, the search, controller state, call
 diagnostics and timing appended (the timer starts before `estimator_input`;
 `initial_closed_loop_state`). With a delay
-model, the plan's delay `round_delay(model, raw_delay(model, counts))` (s), with the
-search's candidates per block and the input's span (`input_span`) as its counts, is
-appended to `delays`, unchecked: `run_cycle` checks it against t_solve. Closed-loop plan
-Sec. 2.3; Sec. 3, W35, W37.
+model, the plan's delay (s) is appended to `delays`, unchecked against t_solve (`run_cycle`
+applies the hold rule): under `:modelled` `round_delay(model, raw_delay(model, counts))`,
+with the search's candidates per block and the input's span (`input_span`) as its counts;
+under `:drawn` `drawn_delay` with the decision's stream `delay_rng(run_seed, cycle,
+point)`; under `:measured` `measured_delay` of the decision's measured input, estimate and
+search time. An earlier delay above t_solve counts t_solve in the causality check (its
+successor starts then). Closed-loop plan Sec. 2.3; Sec. 3, W35, W37; amendment 2 of
+2026-12-30.
 """
 function plan(policy::ClosedLoopPolicy, policy_state::NamedTuple, observation::Observation)
     tau = observation.position.elapsed
     modelled = policy.delay_model !== nothing
-    check_causal(policy.timing, tau, policy_state.returned; delays = modelled ? policy_state.delays : nothing)
+    # An overrun's successor starts at tau_prev + t_solve (the hold rule), so it counts t_solve.
+    held = [min(d, policy.timing.t_solve) for d in policy_state.delays]
+    check_causal(policy.timing, tau, policy_state.returned; delays = modelled ? held : nothing)
     started = time_ns()
     input = estimator_input(observation, policy.estimator)
     prepared = time_ns()
@@ -535,8 +555,19 @@ function plan(policy::ClosedLoopPolicy, policy_state::NamedTuple, observation::O
         search_s = (searched - estimated) / 1.0e9, span_s = Float64(input_span(input)),
     )
     delays = if modelled
+        model = policy.delay_model
         counts = DelayCounts(; blocks = search_blocks(search), span = input_span(input))
-        [policy_state.delays; Float64(round_delay(policy.delay_model, raw_delay(policy.delay_model, counts)))]
+        d = if model.kind === :drawn
+            seed = policy.run_seed
+            # The constructor refuses a drawn model without a run seed; checked here as well.
+            seed === nothing && throw(ArgumentError("a delay model of kind :drawn needs a run_seed"))
+            drawn_delay(model, counts, delay_rng(seed, observation.cycle, observation.point))
+        elseif model.kind === :measured
+            measured_delay(model, timing.input_s + timing.estimate_s + timing.search_s)
+        else
+            round_delay(model, raw_delay(model, counts))
+        end
+        [policy_state.delays; Float64(d)]
     else
         policy_state.delays
     end

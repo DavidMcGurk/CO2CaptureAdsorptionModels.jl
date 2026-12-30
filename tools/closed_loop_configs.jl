@@ -117,7 +117,10 @@ January's t_solve from the snapshot `timing["snapshot"]` of W21c's report (`kind
 the base's `timing` table and both models' numerics tables, `plant` and `controller`.
 - With `t_solve_s`, unless it is the fallback target unconfirmed (`target` "fallback
   <fallback target>" and `confirmed` not true): t_solve = `t_solve_s`, labelled with the
-  snapshot's `target`; the modelled delay (d) only with `delay_model_admissible = true`:
+  snapshot's `target`; the drawn delay of amendment 2 of 2026-12-30 when the snapshot
+  holds `[drawn_delay]` (kind "drawn", with a non-empty residual pool, else an
+  `ArgumentError`), taking precedence; otherwise the modelled delay (d) only with
+  `delay_model_admissible = true`:
   `delay_model` is then the `[delay_model]` config table (W37) of the snapshot's model,
   `t_solve_launch` and the source "W21c report <run ID>".
 - Otherwise (no `t_solve_s`, or an unconfirmed fallback): (a') at the snapshot's
@@ -159,7 +162,22 @@ function january_t_solve(timing::AbstractDict, repository::AbstractString, numer
     t_solve >= t_solve_launch ||
         throw(ArgumentError("t_solve = $t_solve s of the January snapshot $(timing["snapshot"]) is below t_solve_launch = $t_solve_launch s"))
     delay_model = nothing
-    if met && get(entries, "delay_model_admissible", nothing) === true
+    if met && haskey(entries, "drawn_delay")
+        # The real-time design (amendment 2 of 2026-12-30) replaces the raised model.
+        model = entries["drawn_delay"]
+        get(model, "kind", nothing) == "drawn" ||
+            throw(ArgumentError("[drawn_delay] of the January snapshot $(timing["snapshot"]) has kind $(repr(get(model, "kind", nothing))), not \"drawn\""))
+        pool = get(model, "residuals", nothing)
+        (pool isa AbstractVector && !isempty(pool)) ||
+            throw(ArgumentError("[drawn_delay] of the January snapshot $(timing["snapshot"]) has no residuals, the Mac's residual pool"))
+        delay_model = Dict{String, Any}(
+            "form" => model["form"], "c_0" => model["c_0"], "c_r" => model["c_r"], "c_c" => model["c_c"], "c_N" => model["c_N"],
+            "workers" => model["workers"], "t_solve_launch" => t_solve_launch, "source" => source, "residuals" => Float64.(pool),
+        )
+        for key in ("t_GP", "t_U")
+            haskey(model, key) && (delay_model[key] = model[key])
+        end
+    elseif met && get(entries, "delay_model_admissible", nothing) === true
         model = entries["delay_model"]
         delay_model = Dict{String, Any}(
             "form" => model["form"], "c_0" => model["c_0"], "c_r" => model["c_r"], "c_c" => model["c_c"], "c_N" => model["c_N"],
@@ -208,7 +226,8 @@ decision_points(start::Real, t_solve::Real, t_ads::Real) = start + t_solve > t_a
 
 The config of the run `spec`: `base` without `[excitation]` and `[layout]`, with the
 design's `[run]`, fine = coarse = t_solve = `t_solve` (s) in `[timing]` (and, with a
-`delay_model` table, `[timing] delay = "modelled"` and that `[delay_model]`, W37), `[estimator] kind`
+`delay_model` table, `[timing] delay = "modelled"`, or "drawn" when the table holds
+`residuals` (amendment 2 of 2026-12-30), and that `[delay_model]`, W37), `[estimator] kind`
 and `[rung] kind` of the run, and the design's `[controller]` tables with the base's
 `[css]` as `[controller.css]`; with the run's `plant = "nominal"`, `[departures]` keeps
 only its `operating` entries (the nominal point, none of the mismatch), and with
@@ -225,7 +244,8 @@ function run_config(
     config["timing"]["coarse"] = t_solve
     config["timing"]["t_solve"] = t_solve
     if delay_model !== nothing
-        config["timing"]["delay"] = "modelled"
+        # A table with the Mac's residual pool is the drawn delay of amendment 2 of 2026-12-30.
+        config["timing"]["delay"] = haskey(delay_model, "residuals") ? "drawn" : "modelled"
         config["delay_model"] = deepcopy(Dict{String, Any}(delay_model))
     end
     config["estimator"] = Dict{String, Any}("kind" => spec["estimator"])

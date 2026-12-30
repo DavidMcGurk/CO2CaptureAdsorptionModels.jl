@@ -284,8 +284,8 @@ struct PlanRecord{V <: Real}
             delay::Union{Nothing, Real},
         ) where {V <: Real}
         isfinite(tau) && tau >= 0 || throw(ArgumentError("tau must be non-negative and finite, got $(with_unit(tau, "s"))"))
-        status in (:accepted, :refused, :none) ||
-            throw(ArgumentError("status must be :accepted, :refused or :none, got $(repr(status))"))
+        status in (:accepted, :refused, :none, :overrun) ||
+            throw(ArgumentError("status must be :accepted, :refused, :none or :overrun, got $(repr(status))"))
         (status === :none) == (plan === nothing) ||
             throw(ArgumentError("status $(repr(status)) does not match the plan $(repr(plan))"))
         delay === nothing || require_positive_finite(:delay, delay, "s")
@@ -508,16 +508,23 @@ delay (d); question 13), a cost model fitted by W21c's report (W39) and read fro
 - `workers`, the Mac's worker count w that sets the rounds R_k = Σ_b ⌈m_b / w⌉;
 - `max_dt_plant` and `max_dt_controller` (s), whose larger value is the grid the delay is
   rounded up to (`delay_grid_step`); `t_solve_launch` (s), the least delay; `t_solve` (s),
-  the greatest (checked by `modelled_delay` and `check_delay_model`, not here).
+  the greatest under `:modelled` (checked by `modelled_delay` and `check_delay_model`, not
+  here), and the deadline of the hold rule under `:drawn` and `:measured`;
+- `kind` (amendment 2 of 2026-12-30): `:modelled` (question 2 (d), W37: the delay is the
+  model's), `:drawn` (the model's plus a residual drawn from `residuals`, `drawn_delay`) or
+  `:measured` (the decision's own measured time, `measured_delay`; the coefficients unused);
+- `residuals` (s): the Mac's residual pool under `:drawn`, empty otherwise.
 
-    DelayModel(; form::Symbol, c_0::Real, c_r::Real = 0, c_c::Real = 0, c_N::Real, t_GP::Union{Nothing, Real} = nothing, t_U::Union{Nothing, Real} = nothing, workers::Integer, max_dt_plant::Real, max_dt_controller::Real, t_solve_launch::Real, t_solve::Real) -> DelayModel
+    DelayModel(; form::Symbol, c_0::Real, c_r::Real = 0, c_c::Real = 0, c_N::Real, t_GP::Union{Nothing, Real} = nothing, t_U::Union{Nothing, Real} = nothing, workers::Integer, max_dt_plant::Real, max_dt_controller::Real, t_solve_launch::Real, t_solve::Real, kind::Symbol = :modelled, residuals::AbstractVector{<:Real} = Float64[]) -> DelayModel
 
 `ArgumentError` naming the field for an unknown form; a value that is not finite; a
 negative `c_r`, `c_c`, `c_N`, `t_GP` or `t_U`; `c_c ≠ 0` under `:rounds` or `c_r ≠ 0` under
 `:candidates`; `workers < 1`; a `max_dt` that is not positive; two `max_dt` of which
 neither is a multiple of the other; a `t_solve_launch` or `t_solve` that is not positive
-(d = 0 s would be refused only mid-run, by `PlanRecord`); `t_solve_launch > t_solve`.
-Closed-loop plan Sec. 3, W37.
+(d = 0 s would be refused only mid-run, by `PlanRecord`); `t_solve_launch > t_solve`; an
+unknown `kind`; under `:drawn` an empty `residuals` or one that is not finite; under the
+other kinds a non-empty `residuals`. Closed-loop plan Sec. 3, W37; amendment 2 of
+2026-12-30.
 """
 struct DelayModel{V <: Real}
     form::Symbol
@@ -532,14 +539,31 @@ struct DelayModel{V <: Real}
     max_dt_controller::V
     t_solve_launch::V
     t_solve::V
+    kind::Symbol
+    residuals::Vector{V}
 end
+
+"""
+    DELAY_KINDS -> Tuple{Symbol, Symbol, Symbol}
+
+The kinds of `DelayModel`: `:modelled` (W37), `:drawn` and `:measured` (amendment 2 of
+2026-12-30).
+"""
+const DELAY_KINDS = (:modelled, :drawn, :measured)
 
 function DelayModel(;
         form::Symbol, c_0::Real, c_r::Real = 0, c_c::Real = 0, c_N::Real, t_GP::Union{Nothing, Real} = nothing,
         t_U::Union{Nothing, Real} = nothing, workers::Integer, max_dt_plant::Real, max_dt_controller::Real,
-        t_solve_launch::Real, t_solve::Real,
+        t_solve_launch::Real, t_solve::Real, kind::Symbol = :modelled, residuals::AbstractVector{<:Real} = Float64[],
     )
     form in (:rounds, :candidates) || throw(ArgumentError("form must be :rounds or :candidates, got $(repr(form))"))
+    kind in DELAY_KINDS || throw(ArgumentError("kind must be one of $(join(repr.(DELAY_KINDS), ", ")), got $(repr(kind))"))
+    if kind === :drawn
+        isempty(residuals) && throw(ArgumentError("residuals must hold at least one residual (s) under kind :drawn"))
+        all(isfinite, residuals) || throw(ArgumentError("residuals must be finite (s), got $(residuals[findfirst(!isfinite, residuals)])"))
+    else
+        isempty(residuals) || throw(ArgumentError("residuals are given ($(length(residuals))), but kind is $(repr(kind)), not :drawn"))
+    end
     units = (
         c_0 = "s", c_r = "s", c_c = "s", c_N = "s/s", t_GP = "s", t_U = "s", max_dt_plant = "s", max_dt_controller = "s",
         t_solve_launch = "s", t_solve = "s",
@@ -573,11 +597,13 @@ function DelayModel(;
     )
     V = promote_type(
         typeof.((c_0, c_r, c_c, c_N, max_dt_plant, max_dt_controller, t_solve_launch, t_solve))...,
+        # The residuals' type counts only when there are residuals (the empty default is Float64).
+        (isempty(residuals) ? () : (eltype(residuals),))...,
         (t_GP === nothing ? () : (typeof(t_GP),))..., (t_U === nothing ? () : (typeof(t_U),))...,
     )
     return DelayModel{V}(
         form, c_0, c_r, c_c, c_N, t_GP === nothing ? nothing : V(t_GP), t_U === nothing ? nothing : V(t_U), Int(workers),
-        max_dt_plant, max_dt_controller, t_solve_launch, t_solve,
+        max_dt_plant, max_dt_controller, t_solve_launch, t_solve, kind, Vector{V}(residuals),
     )
 end
 
@@ -681,6 +707,45 @@ function modelled_delay(model::DelayModel, counts::DelayCounts)
         ArgumentError("the modelled delay d = $(with_unit(d, "s")) is above t_solve = $(with_unit(model.t_solve, "s"))"),
     )
     return d
+end
+
+"""
+    DELAY_STREAM -> Int
+
+The constant that `delay_rng` XORs into a decision's NOMAD seed, so that the delay's draw
+comes from a stream of its own and leaves the search's seed unchanged (amendment 2 of
+2026-12-30, design 2).
+"""
+const DELAY_STREAM = 0x005DE1A7
+
+"""
+    drawn_delay(model::DelayModel, counts::DelayCounts, rng::StableRNG) -> Real
+
+The drawn delay d (s) of a decision with `counts` under a `:drawn` model: `round_delay` of
+`raw_delay(model, counts) + model.residuals[i]`, the index i drawn as `rand(rng, 1:n)`
+over the n residuals. Not checked against the deadline `t_solve`: a delay above it is an
+overrun, which `run_cycle`'s hold rule handles. `ArgumentError` for another kind.
+Closed-loop plan Sec. 3, amendment 2 of 2026-12-30, design 2.
+"""
+function drawn_delay(model::DelayModel, counts::DelayCounts, rng::StableRNG)
+    model.kind === :drawn || throw(ArgumentError("drawn_delay needs a model of kind :drawn, got $(repr(model.kind))"))
+    residual = model.residuals[rand(rng, 1:length(model.residuals))]
+    return round_delay(model, raw_delay(model, counts) + residual)
+end
+
+"""
+    measured_delay(model::DelayModel, seconds::Real) -> Real
+
+The measured delay d (s) of a decision whose solve took `seconds` (s) under a `:measured`
+model: `round_delay(model, seconds)`. Not checked against the deadline `t_solve`.
+`ArgumentError` for another kind, or for `seconds` that is negative or not finite.
+Closed-loop plan Sec. 3, amendment 2 of 2026-12-30, design 7.
+"""
+function measured_delay(model::DelayModel, seconds::Real)
+    model.kind === :measured || throw(ArgumentError("measured_delay needs a model of kind :measured, got $(repr(model.kind))"))
+    isfinite(seconds) && seconds >= 0 ||
+        throw(ArgumentError("the measured decision time must be non-negative and finite, got $(with_unit(seconds, "s")) (seconds)"))
+    return round_delay(model, seconds)
 end
 
 """
