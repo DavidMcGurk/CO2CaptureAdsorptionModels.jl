@@ -7,7 +7,9 @@
 # an M3 fit with a W19 physics batch (PB3); test list 9 (Sec. 11.9): an M3 fit reading its
 # results/ inputs from the results root in use (RR1); test list 10 (Sec. 11.10): the
 # selection reading its results/ inputs from the results root (RR9) and the static guard
-# over experiments/ (RR10). Nothing in the repository changes; the smoke runs write under
+# over experiments/ (RR10); test list 14 (Sec. 11.14): the scored samples of a fit and the
+# fitting and scored samples of the selection under no correction (NC9) and the refusals of
+# the state source (NC10). Nothing in the repository changes; the smoke runs write under
 # mktempdir().
 #
 # Interfaces these tests fix (test list 6, Files):
@@ -388,5 +390,102 @@ end
         @test chosen["output"] == "Pu" && chosen["inducing"] in (3, 4)
         @test chosen["inputs"][1:3] == ["t_ads_s", "P_I_Pa", "tau_s"]
         @test isfile(joinpath(dir, "selection.csv")) && isfile(joinpath(dir, "inducing.csv"))
+    end
+end
+
+"""
+    gm_nc_table(parent::AbstractString, launch::AbstractDict) -> String
+
+A no-correction W19 table under `parent` with a row for every sample of the fixture
+`launch` (`nc_rows`: each state summary moved by `nc_offsets`); returns its path.
+"""
+gm_nc_table(parent::AbstractString, launch::AbstractDict) = nc_w19_csv(joinpath(parent, "w19_no_correction.csv"), nc_rows(nc_launch_samples(launch)))
+
+@testset "NC9: under no correction gp_fit's scores.csv is the restored fit's scores on the scored samples with the table's state summaries, bit for bit, and not those on the recorded samples [PSE GP plan Sec. 11.14, NC9]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        csv = gm_nc_table(parent, launch)
+        dir = gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, "fit")); fixture = _ -> launch, change = nc_fit_config(csv))
+        settings = pb_call(:gp_fit_settings, TOML.parsefile(joinpath(dir, "config.toml")))
+        @test settings.inputs["state_source"] == "no_correction" && settings.model["score_runs"] == "validation"
+        restored = pb_call(:restore_fit_run, dir, "/")
+        runs = pb_call(:gp_launch_runs, settings.inputs, "/")
+        # Checked through the scores; field-level identity of the shared loader gp_run_samples is NC2's.
+        # The recorded validation samples, and the same with the table's summaries built here.
+        recorded = pb_call(:gp_run_samples, runs.infos, runs.validation)
+        moved = [nc_moved(s) for s in recorded]
+        @test !isempty(moved)
+        table = read_physics(csv, "no_correction")
+        levels = settings.coverage_levels
+        header = vcat(["run_id", "n", "nlpd"], ["coverage_$(c)" for c in levels])
+        scores = (samples::AbstractVector{<:GPSample}) ->
+        pb_call(:gp_csv, header, pb_call(:gp_score, restored.fit, samples, physics_vector(samples, table, "Pu"), "Pu", levels).rows)
+        written = read(joinpath(dir, "scores.csv"), String)
+        @test written == scores(moved)
+        @test written != scores(recorded)
+    end
+end
+
+@testset "NC9: under no correction gp_selection fits on the fitting samples and scores the validation samples with the table's state summaries: every score of selection.csv and inducing.csv is that of those samples, bit for bit, and not that of the recorded ones [PSE GP plan Sec. 11.14, NC9]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        csv = gm_nc_table(parent, launch)
+        base = ["t_ads_s", "P_I_Pa", "tau_s", "N_bed_CO2_mol", "T_w_mean_K"]
+        change = function (c::AbstractDict)
+            c["inputs"]["physics"] = csv
+            c["inputs"]["state_source"] = "no_correction"
+            # State summaries in the base set, so that every score depends on them.
+            c["selection"]["base"] = base
+            return c
+        end
+        dir = gm_smoke("gp_selection.jl", "selection_smoke.toml", mkpath(joinpath(parent, "selection")); fixture = _ -> launch, change)
+        config = TOML.parsefile(joinpath(dir, "config.toml"))
+        settings = Base.invokelatest(pb_function(:gp_fit_settings), config; extra = ("selection",))
+        @test settings.inputs["state_source"] == "no_correction" && (settings.model["fit_runs"], settings.model["score_runs"]) == ("fitting", "validation")
+        runs = pb_call(:gp_launch_runs, settings.inputs, "/")
+        # Checked through the scores; field-level identity of the shared loader gp_run_samples is NC2's.
+        recorded = (fitting = pb_call(:gp_run_samples, runs.infos, runs.fitting), scored = pb_call(:gp_run_samples, runs.infos, runs.validation))
+        moved = (fitting = [nc_moved(s) for s in recorded.fitting], scored = [nc_moved(s) for s in recorded.scored])
+        # A score as gp_selection computes it, on the given fitting and scored samples.
+        score = (inputs::AbstractVector{<:AbstractString}, m::Integer, samples::NamedTuple) -> string(
+            pb_call(
+                :gp_score, pb_call(:gp_fit_once, settings, inputs, m, samples.fitting, nothing, run_rng(config)).fit, samples.scored,
+                nothing, "Pu", settings.coverage_levels,
+            ).mean_nlpd,
+        )
+        selection = [split(l, ',') for l in readlines(joinpath(dir, "selection.csv"))]
+        @test selection[1] == ["inputs", "mean_nlpd"] && length(selection) >= 2
+        @test split(selection[2][1], ' ') == base
+        m = config["selection"]["selection_inducing"]
+        for (inputs, value) in selection[2:end]
+            @test value == score(String.(split(inputs, ' ')), m, moved)
+        end
+        chosen = String.(TOML.parsefile(joinpath(dir, "chosen.toml"))["inputs"])
+        inducing = [split(l, ',') for l in readlines(joinpath(dir, "inducing.csv"))]
+        @test inducing[1] == ["m", "mean_nlpd"] && length(inducing) == 1 + length(config["selection"]["inducing_counts"])
+        # gp_csv writes m in a row with the Float64 score, so as a Float64 (3.0).
+        for (k, value) in inducing[2:end]
+            @test value == score(chosen, Int(parse(Float64, k)), moved)
+        end
+        # The recorded state gives another score, so the checks above can tell them apart.
+        @test selection[2][2] != score(base, m, recorded)
+    end
+end
+
+@testset "NC10: a gp_fit config with state_source = \"no_correction\" and an empty physics (an M1 config), or with a state source other than full_state and no_correction, is refused with its full message before any run directory [PSE GP plan Sec. 11.14, NC10]" begin
+    committed = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "gp", "fit_smoke.toml"))
+    @test committed["model"]["kind"] == "M1" && committed["inputs"]["physics"] == ""
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        cases = [
+            "no_correction" => "ArgumentError: config [inputs]: state_source = \"no_correction\" takes the state summaries from the no-correction W19 table, which physics must name (also for M1); physics is empty",
+            "nocorrection" => "ArgumentError: config [inputs]: state_source must be \"full_state\" or \"no_correction\", got \"nocorrection\"",
+        ]
+        for (source, expected) in cases
+            fit_parent = mkpath(joinpath(parent, source))
+            change = (c::AbstractDict) -> (c["inputs"]["state_source"] = source; c)
+            @test nc_message(() -> gm_smoke("gp_fit.jl", "fit_smoke.toml", fit_parent; fixture = _ -> launch, change)) == expected
+            @test readdir(joinpath(fit_parent, "results")) == String[]
+        end
     end
 end

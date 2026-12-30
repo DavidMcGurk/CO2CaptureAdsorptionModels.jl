@@ -4,8 +4,10 @@
 # the plant groups (GV5), the physics reference (GV6), the regions (GV7), the per-run
 # calibration and its spread (GV8) and the smoke run (GV9); test list 8 (Sec. 11.8): a fit
 # and an evaluation with a W19 physics batch (PB5); test list 10 (Sec. 11.10): an evaluation
-# reading its results/ inputs from the results root in use (RR4). Nothing in the repository
-# changes; runs write under mktempdir().
+# reading its results/ inputs from the results root in use (RR4); test list 14 (Sec. 11.14):
+# fits and an evaluation with the state summaries of a no-correction W19 table (NC3-NC6) and
+# an evaluation's state source against its fit's (NC8).
+# Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using Test
@@ -394,5 +396,170 @@ end
         end
         @test TOML.parsefile(joinpath(with_relative, "summary.toml"))["fit_run"] == basename(fit)
         @test TOML.parsefile(joinpath(with_relative, "summary.toml"))["kind"] == "M3"
+    end
+end
+
+"""
+    gv_nc_fit(parent::AbstractString) -> NamedTuple
+
+The fixture launch of `gm_fixture` under `parent`, its no-correction W19 table `csv`
+(`nc_rows`: every sample's summaries moved by `nc_offsets`) and an M3 smoke fit `dir`
+under no correction with that table and the state summaries among its inputs. Also
+returns `launch`, the recorded samples `recorded` and the moved samples by key `moved`.
+"""
+function gv_nc_fit(parent::AbstractString)
+    launch = gm_fixture(parent)
+    recorded = nc_launch_samples(launch)
+    csv = nc_w19_csv(joinpath(parent, "w19_no_correction.csv"), nc_rows(recorded))
+    dir = gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, "fit")); fixture = _ -> launch, change = nc_fit_config(csv))
+    return (; launch, recorded, csv, dir, moved = Dict(nc_key(s) => nc_moved(s) for s in recorded))
+end
+
+@testset "NC3: a fit under no correction whose table has no row for one of its samples is refused, naming the run, cycle and point, before any run directory [PSE GP plan Sec. 11.14, NC3]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        recorded = nc_launch_samples(launch)
+        dropped = ("mpc_training_1_1ec2d8c", 6, 3)
+        @test count(s -> nc_key(s) == dropped, recorded) == 1
+        csv = nc_w19_csv(joinpath(parent, "w19_no_correction.csv"), nc_rows(filter(s -> nc_key(s) != dropped, recorded)))
+        fit_parent = mkpath(joinpath(parent, "fit"))
+        message = nc_message(() -> gm_smoke("gp_fit.jl", "fit_smoke.toml", fit_parent; fixture = _ -> launch, change = nc_fit_config(csv)))
+        @test occursin("no state summaries for run mpc_training_1_1ec2d8c, cycle 6, point 3 in the W19 table", message)
+        @test readdir(joinpath(fit_parent, "results")) == String[]
+    end
+end
+
+@testset "NC4: under full state a table carrying the four state summaries replaces nothing: fit, samples, inducing inputs and scores equal those with the table without them, and the restored training and test samples keep the recorded state [PSE GP plan Sec. 11.14, NC4]" begin
+    mktempdir() do parent
+        launch = gm_fixture(parent)
+        recorded = nc_launch_samples(launch)
+        rows = nc_rows(recorded; state_source = "full_state")
+        with = nc_w19_csv(joinpath(parent, "with_summaries.csv"), rows)
+        without = nc_w19_csv(joinpath(parent, "without_summaries.csv"), rows; columns = PB_W19_HEADER)
+        fit = (name::AbstractString, csv::AbstractString) ->
+        gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, name)); fixture = _ -> launch, change = nc_fit_config(csv; state_source = "full_state"))
+        a, b = fit("with", with), fit("without", without)
+        # fit_seconds is the one wall-clock entry of fit.toml; every other line must match.
+        untimed = (dir::AbstractString) -> filter(l -> !startswith(l, "fit_seconds = "), readlines(joinpath(dir, "fit.toml")))
+        @test untimed(a) == untimed(b)
+        for file in ("samples.csv", "inducing.csv", "scores.csv", "summary.toml")
+            @test read(joinpath(a, file)) == read(joinpath(b, file))
+        end
+        sandbox = gv_sandbox()
+        restored = gv_call(sandbox, :restore_fit_run, a, "/")
+        # gm_fixture: 2 fitting runs x 10 non-warm-up cycles x samples_per_cycle = 1 (fit_smoke.toml)
+        # gives 20 training samples; 1 test run x 10 cycles x 5 admissible points gives 50.
+        by_key = Dict(nc_key(s) => s for s in recorded)
+        same = (s::GPSample) -> all(f -> getfield(s, f) === getfield(by_key[nc_key(s)], f), fieldnames(GPSample))
+        @test length(restored.training) == 20 && all(same, restored.training)
+        test = gv_call(sandbox, :test_samples, restored.runs)
+        @test length(test) == 50 && all(same, test)
+    end
+end
+
+@testset "NC5: a fit under no correction is trained on the table's state summaries, and restoring it gives the same fit, with predictions equal bit for bit [PSE GP plan Sec. 11.14, NC5]" begin
+    mktempdir() do parent
+        nc = gv_nc_fit(parent)
+        sandbox = gv_sandbox()
+        config = TOML.parsefile(joinpath(nc.dir, "config.toml"))
+        settings = gv_call(sandbox, :gp_fit_settings, config)
+        inputs = settings.model["inputs"]
+        @test settings.inputs["state_source"] == "no_correction" && settings.kind == :M3
+        @test all(n -> n in inputs, ("N_bed_CO2_mol", "T_mean_K", "T_w_mean_K"))
+        restored = gv_call(sandbox, :restore_fit_run, nc.dir, "/")
+        expected = [nc.moved[nc_key(s)] for s in restored.training]
+        # 2 fitting runs x 10 non-warm-up cycles x samples_per_cycle = 1 (gm_fixture, fit_smoke.toml).
+        @test length(expected) == 20
+        @test all(((r, e),) -> all(f -> getfield(r, f) === getfield(e, f), fieldnames(GPSample)), zip(restored.training, expected))
+        column = (e::GPSample, n::AbstractString) -> n == "N_bed_CO2_mol" ? e.N_bed_CO2_gas_mol + e.N_bed_CO2_adsorbed_mol : getfield(e, Symbol(n))
+        X = Float64[column(e, n) for e in expected, n in inputs]
+        @test gp_input_matrix(restored.training, inputs) == X
+        # The fit gp_fit made standardised the moved inputs: fit.toml's statistics are X's.
+        record = TOML.parsefile(joinpath(nc.dir, "fit.toml"))
+        s = CO2CaptureAdsorptionModels.gp_standardisation(X, [e.Pu for e in expected])
+        @test Float64.(record["x_mean"]) == s.x_mean && Float64.(record["x_std"]) == s.x_std
+        by_key = Dict(nc_key(r) => r for r in nc.recorded)
+        X_recorded = gp_input_matrix([by_key[nc_key(e)] for e in expected], inputs)
+        @test CO2CaptureAdsorptionModels.gp_standardisation(X_recorded, [e.Pu for e in expected]).x_mean != s.x_mean
+        # The same fit made again in memory from the config and seed on the moved samples.
+        runs = gv_call(sandbox, :gp_launch_runs, settings.inputs, "/")
+        fitting = [nc.moved[nc_key(r)] for r in gv_call(sandbox, :gp_run_samples, runs.infos, runs.fitting)]
+        table = read_physics(nc.csv, "no_correction")
+        again = gv_call(sandbox, :gp_fit_once, settings, inputs, settings.model["inducing"], fitting, table, run_rng(config))
+        @test [nc_key(r) for r in again.thinned] == [nc_key(r) for r in restored.training]
+        @test restored.fit.params == again.fit.params && restored.fit.Z == again.fit.Z && restored.fit.inducing == again.fit.inducing
+        test = [nc.moved[nc_key(r)] for r in gv_call(sandbox, :gp_run_samples, runs.infos, runs.test)]
+        Xt, ft = gp_input_matrix(test, inputs), physics_vector(test, table, "Pu")
+        p, q = predict_gp(again.fit, Xt, ft), predict_gp(restored.fit, Xt, ft)
+        @test p.mean == q.mean && p.sd == q.sd
+    end
+end
+
+@testset "NC6: an evaluation under no correction predicts the test samples with the table's state summaries: its calibration and bins are those of the restored fit's predictions on their input matrix, bit for bit [PSE GP plan Sec. 11.14, NC6]" begin
+    mktempdir() do parent
+        nc = gv_nc_fit(parent)
+        sandbox = gv_sandbox()
+        config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "gp", "evaluate_smoke.toml"))
+        config["inputs"]["fit_run"] = nc.dir
+        config["inputs"]["state_source"] = "no_correction"
+        path = joinpath(parent, "evaluate_smoke.toml")
+        open(io -> TOML.print(io, config), path, "w")
+        main = Base.invokelatest(getglobal, sandbox, :main)
+        dir = Base.invokelatest(main, path; root = mkpath(joinpath(parent, "results_evaluate")))
+        settings = gv_call(sandbox, :evaluate_settings, config)
+        restored = gv_call(sandbox, :restore_fit_run, nc.dir, "/")
+        runs = gv_call(sandbox, :gp_launch_runs, TOML.parsefile(joinpath(nc.dir, "config.toml"))["inputs"], "/")
+        recorded = filter(s -> settings.domain[1] <= s.y_feed <= settings.domain[2], gv_call(sandbox, :gp_run_samples, runs.infos, runs.test))
+        # gm_fixture's 1 test run x 10 non-warm-up cycles x 5 admissible points, all in the domain.
+        @test length(recorded) == 50
+        test = [nc.moved[nc_key(s)] for s in recorded]
+        table = read_physics(nc.csv, "no_correction")
+        fit = restored.fit
+        p = predict_gp(fit, gp_input_matrix(test, fit.inputs), physics_vector(test, table, "Pu"))
+        y, run_ids = gp_output(test, "Pu"), [s.run_id for s in test]
+        calibration = gv_csv(joinpath(dir, "calibration.csv"))
+        rows = filter(r -> r[4] == "all", calibration.rows)
+        expected = calibration_by_run(y, p.mean, p.sd, run_ids, settings.levels)
+        @test [(r[1], r[5], r[6], r[7:end]) for r in rows] == [(c.run_id, string(c.n), string(c.nlpd), string.(c.coverage)) for c in expected]
+        bins = gv_csv(joinpath(dir, "bins.csv"))
+        model_rows = binned_errors(y, p.mean, [feed_bin(s.y_feed, settings.edges) for s in test], run_ids)
+        @test [r[4:7] for r in bins.rows if r[1] == "all"] == [[string(b.n), string(b.runs), string(b.mean_error), string(b.rmse)] for b in model_rows]
+        # The recorded state gives other predictions, so the checks above can tell them apart.
+        p_recorded = predict_gp(fit, gp_input_matrix(recorded, fit.inputs), physics_vector(recorded, table, "Pu"))
+        @test p_recorded.mean != p.mean
+    end
+end
+
+"""
+    gv_evaluate_config(parent::AbstractString, fit_run::AbstractString, state_source::AbstractString) -> String
+
+The committed evaluation smoke config with `fit_run` and `[inputs] state_source`
+substituted (no physics reference), written under `parent`; returns its path.
+"""
+function gv_evaluate_config(parent::AbstractString, fit_run::AbstractString, state_source::AbstractString)
+    config = TOML.parsefile(joinpath(pkgdir(CO2CaptureAdsorptionModels), "experiments", "configs", "gp", "evaluate_smoke.toml"))
+    config["inputs"]["fit_run"] = fit_run
+    config["inputs"]["state_source"] = state_source
+    @test config["inputs"]["physics"] == ""
+    path = joinpath(parent, "evaluate_$(state_source).toml")
+    open(io -> TOML.print(io, config), path, "w")
+    return path
+end
+
+@testset "NC8: an evaluation whose state source differs from that of the fit it restores is refused, naming both values and the fit run, before any run directory [PSE GP plan Sec. 11.14, NC8]" begin
+    mktempdir() do parent
+        nc = gv_nc_fit(parent)
+        full = gm_smoke("gp_fit.jl", "fit_smoke.toml", mkpath(joinpath(parent, "fit_full_state")); fixture = _ -> nc.launch)
+        @test TOML.parsefile(joinpath(full, "config.toml"))["inputs"]["state_source"] == "full_state"
+        sandbox = gv_sandbox()
+        main = Base.invokelatest(getglobal, sandbox, :main)
+        # Each fit evaluated under the other state source.
+        for (fit_run, fit_source, source) in ((nc.dir, "no_correction", "full_state"), (full, "full_state", "no_correction"))
+            path = gv_evaluate_config(mkpath(joinpath(parent, "evaluate_$source")), fit_run, source)
+            root = mkpath(joinpath(parent, "evaluate_$source", "results"))
+            message = nc_message(() -> Base.invokelatest(main, path; root))
+            @test message == "ArgumentError: config [inputs]: state_source = \"$source\", but the fit run $fit_run was made with state_source = \"$fit_source\"; an evaluation takes the state source of the fit it restores"
+            @test readdir(root) == String[]
+        end
     end
 end

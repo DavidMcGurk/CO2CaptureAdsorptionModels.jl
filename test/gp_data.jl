@@ -3,7 +3,8 @@
 # smoke run of experiments/gp_dataset_report.jl, on synthetic run directories written
 # under mktempdir() by test/gp_helpers.jl; test list 8 (Sec. 11.8: PB1, PB2 and the
 # results-root part of PB5), physics tables from a W19 batch
-# (experiments/common/gp_common.jl). Every expected value is fixed by the fixture's
+# (experiments/common/gp_common.jl); test list 14 (Sec. 11.14: NC1-NC3), the state
+# summaries of a no-correction W19 table and their replacement. Every expected value is fixed by the fixture's
 # construction here, not by running the code. Nothing reads results/ and nothing in the
 # repository changes.
 #
@@ -731,5 +732,84 @@ end
         gap = write_gp_run(parent, "gap", "mpc_train_fx_training_r1-r1", gp_standard_points(4, 1); cycles = [2, 3, 4])
         m = gd_message(() -> gp_samples(gp_run_info(gap, entries)))
         @test occursin("gap", m) && occursin("cycle 1", m)
+    end
+end
+
+@testset "NC1: a no-correction W19 table gives each key's four state summaries exactly, ignoring the rows of the other state source; a missing summary column and a key listed twice are refused; a W19 batch reads as its members' tables together [PSE GP plan Sec. 11.14, NC1]" begin
+    mktempdir() do parent
+        samples = [gp_sample(run, c, p) for run in ("mpc_training_r1_1ec2d8c", "mpc_training_r2_1ec2d8c") for c in 3:5 for p in 1:2]
+        no_correction = nc_rows(samples)
+        # Full-state rows of the same keys with other values, before and after: never read.
+        full_state = [
+            merge(r, (; state_source = "full_state", N_bed_CO2_gas_mol = -1.0, N_bed_CO2_adsorbed_mol = -2.0, T_mean_K = -3.0, T_w_mean_K = -4.0))
+                for r in no_correction
+        ]
+        path = nc_w19_csv(joinpath(parent, "predictions.csv"), vcat(full_state[1:5], no_correction, full_state[6:end]))
+        table = read_state_summaries(path, "no_correction")
+        @test sort!(collect(keys(table))) == sort!([(s.run_id, s.cycle, s.point) for s in samples])
+        for s in samples
+            m, v = nc_moved(s), table[(s.run_id, s.cycle, s.point)]
+            @test (v.N_bed_CO2_gas_mol, v.N_bed_CO2_adsorbed_mol, v.T_mean_K, v.T_w_mean_K) ===
+                (m.N_bed_CO2_gas_mol, m.N_bed_CO2_adsorbed_mol, m.T_mean_K, m.T_w_mean_K)
+        end
+        @test all(v -> (v.N_bed_CO2_gas_mol, v.N_bed_CO2_adsorbed_mol, v.T_mean_K, v.T_w_mean_K) === (-1.0, -2.0, -3.0, -4.0), values(read_state_summaries(path, "full_state")))
+        for c in NC_SUMMARY_COLUMNS
+            without = nc_w19_csv(joinpath(parent, "without_$c.csv"), no_correction; columns = filter(!=(c), vcat(PB_W19_HEADER, NC_SUMMARY_COLUMNS)))
+            message = gd_message(() -> read_state_summaries(without, "no_correction"))
+            @test message == "ArgumentError: $without: no column $c, which the state summaries of no_correction need"
+        end
+        twice = nc_w19_csv(joinpath(parent, "twice.csv"), vcat(no_correction, no_correction[4:4]))
+        message = gd_message(() -> read_state_summaries(twice, "no_correction"))
+        key = (no_correction[4].run_id, no_correction[4].cycle, no_correction[4].point)
+        @test occursin("$key listed twice", message) && occursin(twice, message)
+        # The same rows in a W19 batch of two members, one run each.
+        runs_root = mkpath(joinpath(parent, "w19_runs"))
+        names = ["mpc_predictions_A_3504ad6", "mpc_predictions_B_3504ad6"]
+        for (name, run) in zip(names, ("mpc_training_r1_1ec2d8c", "mpc_training_r2_1ec2d8c"))
+            rows = filter(r -> r.run_id == run, no_correction)
+            directory = pb_w19_run(runs_root, name, rows; state_source = "no_correction", predictions = false)
+            nc_w19_csv(joinpath(directory, "predictions.csv"), rows)
+        end
+        batch = pb_w19_batch(joinpath(parent, "batch.toml"), names)
+        inputs = Dict{String, Any}("physics" => batch, "physics_runs_root" => runs_root, "state_source" => "no_correction")
+        @test pb_call(:gp_state_summaries, inputs, "/") == table
+    end
+end
+
+@testset "NC2: replacing the state summaries gives the table's four values bit for bit and every other field unchanged; in the input matrix N_bed_CO2_mol is the table's gas plus adsorbed and every other column is unchanged [PSE GP plan Sec. 11.14, NC2]" begin
+    mktempdir() do parent
+        samples = [gp_sample(run, c, p) for run in ("mpc_training_r1_1ec2d8c", "mpc_training_r2_1ec2d8c") for c in 3:6 for p in 1:3]
+        table = read_state_summaries(nc_w19_csv(joinpath(parent, "predictions.csv"), reverse(nc_rows(samples))), "no_correction")
+        replaced = replace_state_summaries(samples, table)
+        @test replaced isa Vector{GPSample{Float64}} && length(replaced) == length(samples)
+        summaries = Symbol.(NC_SUMMARY_COLUMNS)
+        for (s, r) in zip(samples, replaced)
+            m = nc_moved(s)
+            @test all(f -> getfield(r, f) === getfield(f in summaries ? m : s, f), fieldnames(GPSample))
+        end
+        names = sort!(collect(keys(CO2CaptureAdsorptionModels.GP_INPUTS)))
+        X, recorded = gp_input_matrix(replaced, names), gp_input_matrix(samples, names)
+        moved = Dict(
+            "N_bed_CO2_mol" => [nc_moved(s).N_bed_CO2_gas_mol + nc_moved(s).N_bed_CO2_adsorbed_mol for s in samples],
+            "T_mean_K" => [nc_moved(s).T_mean_K for s in samples], "T_w_mean_K" => [nc_moved(s).T_w_mean_K for s in samples],
+        )
+        for (j, n) in enumerate(names)
+            @test X[:, j] == get(moved, n, recorded[:, j])
+        end
+        # The moved columns differ from the recorded ones, so the checks above can tell them apart.
+        @test all(n -> moved[n] != recorded[:, findfirst(==(n), names)], keys(moved))
+    end
+end
+
+@testset "NC3: a sample without a row in the no-correction table is refused, naming its run, cycle and point [PSE GP plan Sec. 11.14, NC3]" begin
+    mktempdir() do parent
+        samples = [gp_sample(run, c, p) for run in ("mpc_training_r1_1ec2d8c", "mpc_training_r2_1ec2d8c") for c in 3:5 for p in 1:2]
+        kept = filter(s -> (s.run_id, s.cycle, s.point) != ("mpc_training_r2_1ec2d8c", 4, 2), samples)
+        table = read_state_summaries(nc_w19_csv(joinpath(parent, "predictions.csv"), nc_rows(kept)), "no_correction")
+        @test length(table) == length(samples) - 1
+        message = gd_message(() -> replace_state_summaries(samples, table))
+        @test occursin("no state summaries for run mpc_training_r2_1ec2d8c, cycle 4, point 2 in the W19 table", message)
+        # Every other sample has its row.
+        @test length(replace_state_summaries(kept, table)) == length(kept)
     end
 end

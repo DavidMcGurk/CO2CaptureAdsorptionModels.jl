@@ -5,6 +5,7 @@
 # (LC11), the extra cold start: which fit is kept (LC13) and the smoke run with it (LC14). The subsets themselves (run_orders, learning_curve_cycles) are tested by GD11.
 # Test list 8 (Sec. 11.8): an M2 smoke run with a W19 physics batch (PB5). Test list 10
 # (Sec. 11.10): an M3 smoke run reading its results/ inputs from the results root (RR7).
+# Test list 14 (Sec. 11.14): the training, test and base samples under no correction (NC9).
 # Nothing in the repository changes; runs write under mktempdir().
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
@@ -484,5 +485,45 @@ end
             (file in LC_TIMED_OUTPUTS || file == "config.toml") && continue
             @test read(joinpath(with_relative, file)) == read(joinpath(with_absolute, file))
         end
+    end
+end
+
+@testset "NC9: under no correction the learning curve's training and test samples (learning_plant) and its base samples (the nominal fit's standardisation) carry the table's state summaries bit for bit, every other field unchanged [PSE GP plan Sec. 11.14, NC9]" begin
+    sandbox = lc_sandbox()
+    mktempdir() do parent
+        launch = lc_fixture(parent)
+        recorded = nc_launch_samples(launch)
+        csv = nc_w19_csv(joinpath(parent, "w19_no_correction.csv"), nc_rows(recorded))
+        inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "N_bed_CO2_mol", "T_mean_K", "T_w_mean_K"]
+        change = function (c::AbstractDict)
+            c["inputs"]["physics"] = csv
+            c["inputs"]["state_source"] = "no_correction"
+            c["model"]["inputs"] = inputs
+            return lc_threads!(c)
+        end
+        dir = gm_smoke("gp_learning_curve.jl", "learning_smoke.toml", mkpath(joinpath(parent, "learning")); fixture = _ -> launch, change)
+        settings = lc_call(sandbox, :learning_settings, TOML.parsefile(joinpath(dir, "config.toml")))
+        @test settings.inputs["state_source"] == "no_correction"
+        runs = lc_call(sandbox, :gp_launch_runs, settings.inputs, "/")
+        by_key = Dict(nc_key(s) => s for s in recorded)
+        # Each plant's training and test samples: those of the recorded state, moved by the table.
+        for plant in vcat("nominal", settings.plants)
+            p = lc_call(sandbox, :learning_plant, runs, plant)
+            for samples in (p.training, p.test)
+                @test !isempty(samples)
+                @test all(s -> nc_same(s, nc_moved(by_key[nc_key(s)])), samples)
+            end
+        end
+        # The base samples: the nominal fit's standardisation is that of the moved samples of samples.csv.
+        base_keys = lc_csv_keys(joinpath(dir, "samples.csv"))
+        record = TOML.parsefile(joinpath(dir, "nominal.toml"))
+        @test String.(record["inputs"]) == inputs && record["output"] == "Pu"
+        standardisation = (samples::AbstractVector{<:GPSample}) ->
+        CO2CaptureAdsorptionModels.gp_standardisation(gp_input_matrix(samples, inputs), gp_output(samples, "Pu"))
+        s = standardisation([nc_moved(by_key[k]) for k in base_keys])
+        @test Float64.(record["x_mean"]) == s.x_mean && Float64.(record["x_std"]) == s.x_std
+        @test record["y_mean"] === s.y_mean && record["y_std"] === s.y_std
+        # The recorded state gives another standardisation, so the check above can tell them apart.
+        @test standardisation([by_key[k] for k in base_keys]).x_mean != s.x_mean
     end
 end
