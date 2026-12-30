@@ -2,6 +2,7 @@
 # test/gp_evaluate.jl, test/gp_learning_curve.jl). Holds no test sets.
 using CO2CaptureAdsorptionModels
 using TOML
+using Test: @test
 
 @isdefined(gp_point_row) || include("gp_helpers.jl")
 
@@ -267,3 +268,130 @@ Call the function `name` of experiments/common/gp_common.jl (`pb_function`) with
 positional `args`.
 """
 pb_call(name::Symbol, args::Any...) = Base.invokelatest(pb_function(name), args...)
+
+# The four `GPSample` state-summary columns of a no-correction W19 table (PSE GP plan Sec. 11.14).
+const NC_SUMMARY_COLUMNS = ["N_bed_CO2_gas_mol", "N_bed_CO2_adsorbed_mol", "T_mean_K", "T_w_mean_K"]
+
+"""
+    nc_offsets(s::GPSample) -> NamedTuple
+
+The known amounts by which the fixtures' no-correction table moves each state summary of
+`s` away from the recorded state: a different constant per field plus a step that varies
+with (cycle, point), so that the moved inputs are not a shift of the recorded ones.
+"""
+function nc_offsets(s::GPSample)
+    k = mod(3 * s.cycle + 2 * s.point, 7)
+    return (; N_bed_CO2_gas_mol = 0.25 + 0.01 * k, N_bed_CO2_adsorbed_mol = 3.0 - 0.02 * k, T_mean_K = 1.5 + 0.05 * k, T_w_mean_K = -0.75 + 0.03 * k)
+end
+
+"""
+    nc_moved(s::GPSample) -> GPSample{Float64}
+
+`s` with each state summary moved by `nc_offsets(s)`, every other field as in `s`: the
+sample a no-correction table written by `nc_rows` should give (built here, not by the
+code under test).
+"""
+function nc_moved(s::GPSample)
+    o = nc_offsets(s)
+    return GPSample(
+        s.run_id, s.cycle, s.point, s.label, s.tau_s, s.y_feed, s.v_feed_m_s, s.N_bed_CO2_gas_mol + o.N_bed_CO2_gas_mol,
+        s.N_bed_CO2_adsorbed_mol + o.N_bed_CO2_adsorbed_mol, s.T_mean_K + o.T_mean_K, s.T_w_mean_K + o.T_w_mean_K, s.t_ads_s, s.P_I_Pa,
+        s.Pu, s.Re, s.beta, s.Pu_previous, s.t_ads_previous_s, s.P_I_previous_Pa,
+    )
+end
+
+"""
+    nc_launch_samples(launch::AbstractDict) -> Vector{GPSample{Float64}}
+
+Every sample (`gp_samples`, the recorded state) of every run of the fixture `launch`, runs
+in batch order.
+"""
+function nc_launch_samples(launch::AbstractDict)
+    entries = read_run_list(launch["run_list"])
+    members = TOML.parsefile(launch["batch"])["members"]
+    return reduce(vcat, [gp_samples(gp_run_info(joinpath(launch["runs_root"], basename(m["run_directory"])), entries)) for m in members])
+end
+
+"""
+    nc_rows(samples::AbstractVector{<:GPSample}; state_source::AbstractString = "no_correction") -> Vector{NamedTuple}
+
+One W19 row per sample: its key, `state_source`, the stub physics of `pb_physics_rows`
+(0.9 times the target plus 0.01 sin(tau)) and the four state summaries of `nc_moved`.
+"""
+function nc_rows(samples::AbstractVector{<:GPSample}; state_source::AbstractString = "no_correction")
+    return map(samples) do s
+        m = nc_moved(s)
+        stub = (y::Real) -> 0.9 * y + 0.01 * sin(s.tau_s)
+        (;
+            s.run_id, s.cycle, s.point, state_source = String(state_source), Pu = stub(s.Pu), Re = stub(s.Re), beta = stub(s.beta),
+            m.N_bed_CO2_gas_mol, m.N_bed_CO2_adsorbed_mol, m.T_mean_K, m.T_w_mean_K,
+        )
+    end
+end
+
+"""
+    nc_w19_csv(path::AbstractString, rows::AbstractVector; columns::AbstractVector{<:AbstractString} = vcat(PB_W19_HEADER, NC_SUMMARY_COLUMNS)) -> String
+
+A W19 predictions.csv at `path` with `columns` (by default those of
+experiments/mpc_predictions.jl and the four state summaries), one line per row of `rows`
+(`nc_rows`), each value written with `string`; a column a row does not carry gets the
+placeholder of `pb_w19_run`. Returns `path`.
+"""
+function nc_w19_csv(path::AbstractString, rows::AbstractVector; columns::AbstractVector{<:AbstractString} = vcat(PB_W19_HEADER, NC_SUMMARY_COLUMNS))
+    placeholder = Dict(
+        "label" => "ads_start", "feed_information" => "held", "tau_s" => "0.0", "step" => "ads", "elapsed_s" => "0.0",
+        "elapsed_controller_s" => "0.0", "t_ads_s" => "60.0", "P_I_Pa" => "50000.0", "y_feed_used" => "0.15", "v_feed_used_m_s" => "0.14",
+    )
+    lines = [join(columns, ",")]
+    for r in rows
+        push!(lines, join([hasproperty(r, Symbol(c)) ? string(getproperty(r, Symbol(c))) : placeholder[c] for c in columns], ","))
+    end
+    write(path, join(lines, "\n") * "\n")
+    return path
+end
+
+"""
+    nc_fit_config(physics::AbstractString; state_source::AbstractString = "no_correction", kind::AbstractString = "M3") -> Function
+
+The `change` of `gm_smoke` for a fit of model `kind` under `state_source` with the
+physics table `physics` and the state summaries among its inputs.
+"""
+function nc_fit_config(physics::AbstractString; state_source::AbstractString = "no_correction", kind::AbstractString = "M3")
+    return function (c::AbstractDict)
+        c["model"]["kind"] = kind
+        c["model"]["inputs"] = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "N_bed_CO2_mol", "T_mean_K", "T_w_mean_K"]
+        c["inputs"]["physics"] = physics
+        c["inputs"]["state_source"] = state_source
+        return c
+    end
+end
+
+"""
+    nc_key(s::GPSample) -> Tuple{String, Int, Int}
+
+The (run, cycle, point) key of a sample.
+"""
+nc_key(s::GPSample) = (s.run_id, s.cycle, s.point)
+
+"""
+    nc_same(a::GPSample, b::GPSample) -> Bool
+
+Whether every field of `a` is identical (`===`, bit for bit) to that of `b`.
+"""
+nc_same(a::GPSample, b::GPSample) = all(f -> getfield(a, f) === getfield(b, f), fieldnames(GPSample))
+
+"""
+    nc_message(f::Function) -> String
+
+The message (`showerror`) of the error `f()` throws; fails the enclosing test set if it
+throws none.
+"""
+function nc_message(f::Function)
+    try
+        f()
+    catch err
+        return sprint(showerror, err)
+    end
+    @test false
+    return ""
+end

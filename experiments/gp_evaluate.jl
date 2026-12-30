@@ -56,7 +56,9 @@ end
 Run the evaluation of the config at `config_path` and return its run directory. The fit
 run and the physics table, and the paths in the fit's config, are resolved by `gp_path`
 with `results_root = root`: a relative path whose first component is `results` is read
-from the results root in use, any other relative path from `repository`.
+from the results root in use, any other relative path from `repository`. Refuses, before
+any run directory, an `[inputs] state_source` other than that of the fit run (PSE GP plan
+Sec. 11.14, NC8).
 """
 function main(config_path::AbstractString; root::AbstractString = results_root(), repository::AbstractString = package_root())
     config = TOML.parsefile(config_path)
@@ -64,6 +66,13 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     apply_execution(config)
     fit_run = gp_path(settings.inputs["fit_run"], repository; results_root = root)
     restored = restore_fit_run(fit_run, repository; results_root = root)
+    source, fit_source = settings.inputs["state_source"], restored.settings.inputs["state_source"]
+    source == fit_source || throw(
+        ArgumentError(
+            "config [inputs]: state_source = $(repr(source)), but the fit run $fit_run was made with state_source = $(repr(fit_source)); " *
+                "an evaluation takes the state source of the fit it restores",
+        ),
+    )
     fit, output = restored.fit, restored.settings.model["output"]
     reference = isempty(settings.inputs["physics"]) ? nothing : gp_physics_table(settings.inputs, repository; results_root = root)
     run = start_run("gp_evaluate", config_path; root, repository)

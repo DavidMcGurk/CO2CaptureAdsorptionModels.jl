@@ -511,6 +511,30 @@ Test edits during implementation, with reasons (found by an independent review; 
 - GG3: each refusal is matched on its full text naming the item with its row or tau and value (the expected header listed in the message contained every column name), and the copied runs have neutral directory names.
 - GG6: the same, so that a run's directory name cannot supply the expected text (a copy named "dirty" did).
 
+### 11.14 Test list 14: state summaries from the no-correction W19 table (approved 2026-12-30)
+
+January runs each model-based controller twice, under FullState and under NoCorrection (decided by the user, 2026-12-30), so its GP rungs need M3 fitted under the no-correction bracket (question 10, amended), kept by Sun 3 Jan if possible; the fits start from scratch, as the full-state fits do (no warm start, decided by the user, 2026-12-30). The M3 inputs include state summaries (`N_bed_CO2_mol`, `T_mean_K`, `T_w_mean_K`), read today from the plant's recorded true state. A NoCorrection controller sees only its open-loop model state, so under no correction the summaries come from that state, as question 10 (amended) requires for M1's summary ("taken from the same source as the physics models' state in each bracket"). The no-correction W19 pass (MPC pipeline session) writes, per (run, cycle, point), next to Pu, Re and beta, the four `GPSample` fields `N_bed_CO2_gas_mol`, `N_bed_CO2_adsorbed_mol`, `T_mean_K` and `T_w_mean_K` of the open-loop N = 30 controller state at tau, computed as the training-data recorder computes them for the plant.
+
+- **Change.** When a config's `[inputs] state_source` is `no_correction`, each sample's four state-summary fields are replaced by the W19 table's values for its (run, cycle, point); no other field changes (the previous decision, the previous cycle's Pu and the feed are known to a controller without correction). The replacement is in the shared sample loading (`experiments/common/gp_common.jl`), so fitting, restoring a fit, evaluation, learning curves and timing all follow it. Configs with `state_source = "full_state"` are unchanged.
+- **Two PRs.** This code first; the M3 no-correction fit configs and their array manifest (3 tasks, 12 GiB, 72 h, as the full-state fits) once the no-correction tables exist, with the exact config lists of the config test extended.
+
+Tests (core and experiments groups; fixture tables written by the tests; nothing reads `results/`):
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| NC1 | Reading the summaries | A W19 table with the four columns gives each key's values exactly; rows of the other state source are ignored; under no correction a missing column is refused, naming it; a key listed twice is refused | construction |
+| NC2 | Replacement | Each replaced sample has the table's four values bit for bit and every other field unchanged bit for bit; in the input matrix the `N_bed_CO2_mol` column is the table's gas plus adsorbed and every other column is unchanged | construction |
+| NC3 | A sample without a row | Under no correction, refused naming the run, cycle and point, before any run directory | construction |
+| NC4 | Full state unchanged | All existing fit, evaluation and restore tests pass unchanged; a full-state table that carries the four columns replaces nothing | regression on approved tests |
+| NC5 | Fit under no correction | On the fixture with the table's summaries offset by a known amount, the fit's training input matrix holds the table's values; restoring the fit gives the same fit, with predictions equal bit for bit | construction |
+| NC6 | Evaluation under no correction | The predictions equal those of the restored fit on the input matrix built from the replaced test samples, bit for bit | construction |
+| NC7 | The tests can fail | Each new test fails on wrong code: no replacement; gas and adsorbed exchanged; a missing key skipped instead of refused | test rules |
+| NC8 | Evaluation's state source | An evaluation whose `[inputs] state_source` differs from that of the fit it restores is refused, naming both values and the fit run, before any run directory; NC6 runs with `no_correction` throughout | construction |
+| NC9 | Every sample set follows the replacement | Under no correction, the scored samples behind a fit's `scores.csv`, the learning curve's training, test and base samples, and selection's fitting and scored samples each carry the table's four values bit for bit, every other field unchanged | construction |
+| NC10 | Refusals of the state source | A config with `state_source = "no_correction"` and an empty `physics` (an M1 config) is refused, and so is a state source other than `full_state` or `no_correction`; each matched on its full message, before any run directory | construction |
+
+NC8 to NC10 were added on 2026-12-30 (approved by the user) after the mutation run and an independent review: removing the replacement from the scored, learning-curve or selection samples, or either refusal, passed every test, and an evaluation could compare a no-correction fit with the full-state physics reference without notice. Test edits during implementation, with reasons: NC3 matches the replacement's own full refusal text, since a physics refusal also names the run, cycle and point; NC1's missing-column and NC8's refusals are matched on their full text (review: NC8's partial checks passed with the two state sources swapped); the NC9 selection test reads inducing.csv's m with `parse(Float64, ...)`, because the file writes it as a float.
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.

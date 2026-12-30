@@ -12,6 +12,9 @@ const GP_INPUTS = Dict{String, Function}(
 # The inputs set by the decision; every other input is fixed at a state (`gp_fixed`).
 const GP_DECISION_INPUTS = ("t_ads_s", "P_I_Pa")
 
+# The state-summary fields of `GPSample` that a no-correction W19 table replaces (plan Sec. 11.14).
+const GP_STATE_SUMMARIES = ("N_bed_CO2_gas_mol", "N_bed_CO2_adsorbed_mol", "T_mean_K", "T_w_mean_K")
+
 # The outputs a model can predict, by field of `GPSample`.
 const GP_OUTPUTS = ("Pu", "Re", "beta")
 
@@ -74,6 +77,56 @@ function physics_vector(samples::AbstractVector{<:GPSample}, table::AbstractDict
         haskey(table, key) || throw(ArgumentError("no physics prediction for run $(s.run_id), cycle $(s.cycle), point $(s.point)"))
         getfield(table[key], Symbol(output))
     end
+end
+
+"""
+    read_state_summaries(path::AbstractString, state_source::AbstractString) -> Dict{Tuple{String, Int, Int}, NamedTuple}
+
+The controller-model state summaries of a W19 table (CSV with columns `run_id`, `cycle`,
+`point`, `state_source`, `N_bed_CO2_gas_mol` and `N_bed_CO2_adsorbed_mol` (mol),
+`T_mean_K` and `T_w_mean_K` (K)), keyed by (run, cycle, point), keeping the rows of
+`state_source`: per key the four `GPSample` fields of the controller state at tau (PSE GP
+plan Sec. 11.14). Throws, naming the file, on a missing summary column or a key listed
+twice.
+"""
+function read_state_summaries(path::AbstractString, state_source::AbstractString)
+    output = read_output(path)
+    output.incomplete && throw(ArgumentError("$path: the last line is incomplete"))
+    header = split(first(output.lines), ',')
+    for column in GP_STATE_SUMMARIES
+        column in header || throw(ArgumentError("$path: no column $column, which the state summaries of $state_source need"))
+    end
+    names = Symbol.(GP_STATE_SUMMARIES)
+    table = Dict{Tuple{String, Int, Int}, NamedTuple{names, NTuple{4, Float64}}}()
+    for line in output.lines[2:end]
+        row = Dict(zip(header, split(line, ',')))
+        row["state_source"] == state_source || continue
+        key = (String(row["run_id"]), parse(Int, row["cycle"]), parse(Int, row["point"]))
+        haskey(table, key) && throw(ArgumentError("$path: $key listed twice"))
+        table[key] = NamedTuple{names}(Tuple(parse(Float64, row[c]) for c in GP_STATE_SUMMARIES))
+    end
+    return table
+end
+
+"""
+    replace_state_summaries(samples::AbstractVector{GPSample{T}}, table::AbstractDict) -> Vector{GPSample{T}}
+
+`samples` with their state summaries `N_bed_CO2_gas_mol`, `N_bed_CO2_adsorbed_mol` (mol),
+`T_mean_K` and `T_w_mean_K` (K) taken from `table` (`read_state_summaries`) for each
+sample's (run, cycle, point), every other field unchanged (PSE GP plan Sec. 11.14). Throws,
+naming the run, cycle and point, for a sample without a row.
+"""
+function replace_state_summaries(samples::AbstractVector{GPSample{T}}, table::AbstractDict) where {T <: Real}
+    replaced = function (s::GPSample)
+        key = (s.run_id, s.cycle, s.point)
+        haskey(table, key) || throw(ArgumentError("no state summaries for run $(s.run_id), cycle $(s.cycle), point $(s.point) in the W19 table"))
+        v = table[key]
+        return GPSample{T}(
+            s.run_id, s.cycle, s.point, s.label, s.tau_s, s.y_feed, s.v_feed_m_s, v.N_bed_CO2_gas_mol, v.N_bed_CO2_adsorbed_mol,
+            v.T_mean_K, v.T_w_mean_K, s.t_ads_s, s.P_I_Pa, s.Pu, s.Re, s.beta, s.Pu_previous, s.t_ads_previous_s, s.P_I_previous_Pa,
+        )
+    end
+    return GPSample{T}[replaced(s) for s in samples]
 end
 
 """

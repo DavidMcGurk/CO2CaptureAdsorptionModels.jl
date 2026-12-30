@@ -3,8 +3,9 @@
 # experiments/gp_timing.jl; docs/plans/pse-gaussian-processes.md, Secs. 3-9): the config
 # tables, the runs of the launch with their split, the thinned fitting samples and inducing
 # inputs, the validation scores, the evaluation domain, the physics table of a
-# predictions.csv or a W19 batch and fits restored from their run directories. Paths in a
-# config are relative to the repository root or absolute.
+# predictions.csv or a W19 batch, the state summaries of a no-correction W19 table (plan
+# Sec. 11.14) and fits restored from their run directories. Paths in a config are relative
+# to the repository root or absolute.
 using CO2CaptureAdsorptionModels
 using StableRNGs: StableRNG
 using TOML: TOML
@@ -89,8 +90,12 @@ end
     gp_launch_runs(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> NamedTuple
 
 The runs named by the batch file, matched to the run list (`gp_run_info`), and the split
-file's stems: `infos`, `fitting`, `validation`, `test` (sets of stems). Throws if a run's
-stem is in no split set. Paths are resolved by `gp_path` with `results_root`.
+file's stems: `infos`, `fitting`, `validation`, `test` (sets of stems), and the state
+`summaries` that replace the recorded ones in every sample loaded for a GP
+(`gp_state_summaries`; `nothing` for full state). `inputs` without a `state_source` (the
+launch entries alone) keep the recorded state; every config's `[inputs]` names one
+(`gp_fit_settings`). Throws if a run's stem is in no split set. Paths are resolved by
+`gp_path` with `results_root`.
 """
 function gp_launch_runs(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     entries = read_run_list(gp_path(inputs["run_list"], repository; results_root))
@@ -102,17 +107,29 @@ function gp_launch_runs(inputs::AbstractDict, repository::AbstractString; result
     for i in infos
         any(s -> i.stem in s, sets) || throw(ArgumentError("run $(i.run_id): stem $(i.stem) is in no set of the split"))
     end
-    return (; infos, sets...)
+    summaries = haskey(inputs, "state_source") ? gp_state_summaries(inputs, repository; results_root) : nothing
+    return (; infos, sets..., summaries)
 end
 
 """
     gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet) -> Vector
 
 The samples (`gp_samples`) of the runs whose stems are in `stems`, runs in the order of
-`infos`.
+`infos`, with the recorded state.
 """
 gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet) =
     reduce(vcat, (gp_samples(i) for i in infos if i.stem in stems); init = GPSample{Float64}[])
+
+"""
+    gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet, summaries::Union{Nothing, AbstractDict}) -> Vector
+
+As `gp_run_samples(infos, stems)`, the state summaries then replaced by those of
+`summaries` (`replace_state_summaries`), unless it is `nothing` (full state).
+"""
+function gp_run_samples(infos::AbstractVector{GPRunInfo}, stems::AbstractSet, summaries::Union{Nothing, AbstractDict})
+    samples = gp_run_samples(infos, stems)
+    return summaries === nothing ? samples : replace_state_summaries(samples, summaries)
+end
 
 """
     gp_physics(samples::AbstractVector{<:GPSample}, table::Union{Nothing, AbstractDict}, kind::Symbol, output::AbstractString) -> Union{Nothing, Vector{Float64}}
@@ -193,19 +210,25 @@ function physics_batch_members(path::AbstractString, runs_root::AbstractString; 
 end
 
 """
-    read_physics_batch(path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false) -> Dict{Tuple{String, Int, Int}, NamedTuple}
+    read_physics_batch(path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false, reader::Function = read_physics) -> Dict{Tuple{String, Int, Int}, NamedTuple}
 
 The controller-model predictions of the W19 batch file at `path`: the union of the
 `read_physics` tables (rows of `state_source`) of its members' predictions.csv, the
 members checked and found under `runs_root` by `physics_batch_members` (with
-`require_clean`). Refuses, naming the key and both members, a key in two members.
+`require_clean`). With `reader = read_state_summaries`, the union of the members' state
+summaries instead (PSE GP plan Sec. 11.14). Refuses, naming the key and both members, a
+key in two members.
 """
-function read_physics_batch(path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false)
-    table = Dict{Tuple{String, Int, Int}, @NamedTuple{Pu::Float64, Re::Float64, beta::Float64}}()
-    owner = Dict{Tuple{String, Int, Int}, String}()
-    for m in physics_batch_members(path, runs_root; require_clean)
+function read_physics_batch(
+        path::AbstractString, runs_root::AbstractString, state_source::AbstractString; require_clean::Bool = false,
+        reader::Function = read_physics,
+    )
+    members = physics_batch_members(path, runs_root; require_clean)
+    table = reader(first(members).predictions::String, state_source)
+    owner = Dict{Tuple{String, Int, Int}, String}(key => "member $(first(members).label) ($(first(members).name))" for key in keys(table))
+    for m in members[2:end]
         what = "member $(m.label) ($(m.name))"
-        for (key, value) in read_physics(m.predictions, state_source)
+        for (key, value) in reader(m.predictions::String, state_source)
             haskey(table, key) && throw(ArgumentError("W19 batch $path: $key is listed by $(owner[key]) and by $what"))
             table[key] = value
             owner[key] = what
@@ -215,24 +238,63 @@ function read_physics_batch(path::AbstractString, runs_root::AbstractString, sta
 end
 
 """
+    gp_w19_table(inputs::AbstractDict, repository::AbstractString, reader::Function; results_root::Union{Nothing, AbstractString} = nothing) -> Dict{Tuple{String, Int, Int}, NamedTuple}
+
+The table `reader(predictions, inputs["state_source"])` (`read_physics` or
+`read_state_summaries`) of the W19 table that `inputs["physics"]` names: one
+predictions.csv, or the union over the members of a W19 batch file (`physics_is_batch`,
+`read_physics_batch`) whose member run directories are under
+`inputs["physics_runs_root"]`, which a batch requires and a predictions.csv refuses.
+Paths are resolved by `gp_path` with `results_root`.
+"""
+function gp_w19_table(inputs::AbstractDict, repository::AbstractString, reader::Function; results_root::Union{Nothing, AbstractString} = nothing)
+    physics, runs_root, source = inputs["physics"], get(inputs, "physics_runs_root", nothing), inputs["state_source"]
+    path = gp_path(physics, repository; results_root)
+    if !physics_is_batch(physics)
+        runs_root === nothing || throw(ArgumentError("config [inputs]: physics_runs_root is given, but physics $physics is not a W19 batch file"))
+        return reader(path, source)
+    end
+    (runs_root isa AbstractString && !isempty(runs_root)) ||
+        throw(ArgumentError("config [inputs]: physics $physics is a W19 batch file, which needs physics_runs_root (the folder of its run directories)"))
+    return read_physics_batch(path, gp_path(runs_root, repository; results_root), source; reader)
+end
+
+"""
     gp_physics_table(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Dict{Tuple{String, Int, Int}, NamedTuple}
 
 The physics table that `inputs["physics"]` names, rows of `inputs["state_source"]`: a
 predictions.csv (`read_physics`) or a W19 batch file (`physics_is_batch`,
 `read_physics_batch`) whose member run directories are under
-`inputs["physics_runs_root"]`, which a batch requires and a predictions.csv refuses.
-Paths are resolved by `gp_path` with `results_root`.
+`inputs["physics_runs_root"]`, which a batch requires and a predictions.csv refuses
+(`gp_w19_table`). Paths are resolved by `gp_path` with `results_root`.
 """
-function gp_physics_table(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
-    physics, runs_root = inputs["physics"], get(inputs, "physics_runs_root", nothing)
-    path = gp_path(physics, repository; results_root)
-    if !physics_is_batch(physics)
-        runs_root === nothing || throw(ArgumentError("config [inputs]: physics_runs_root is given, but physics $physics is not a W19 batch file"))
-        return read_physics(path, inputs["state_source"])
-    end
-    (runs_root isa AbstractString && !isempty(runs_root)) ||
-        throw(ArgumentError("config [inputs]: physics $physics is a W19 batch file, which needs physics_runs_root (the folder of its run directories)"))
-    return read_physics_batch(path, gp_path(runs_root, repository; results_root), inputs["state_source"])
+gp_physics_table(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) =
+    gp_w19_table(inputs, repository, read_physics; results_root)
+
+"""
+    gp_state_summaries(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Union{Nothing, Dict{Tuple{String, Int, Int}, NamedTuple}}
+
+The state summaries that replace the recorded ones in the samples of a config with
+`[inputs]` `inputs` (PSE GP plan Sec. 11.14): `nothing` for `state_source = "full_state"`
+(the plant's recorded state); for `"no_correction"`, the `read_state_summaries` table
+(mol, K) of the no-correction W19 table that `inputs["physics"]` names (`gp_w19_table`).
+Refuses any other state source, and no correction with an empty `physics`: an M1 config
+needs no physics table, but under no correction it must still name the W19 table, or its
+samples would keep the plant's true state. Paths are resolved by `gp_path` with
+`results_root`.
+"""
+function gp_state_summaries(inputs::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    source = inputs["state_source"]
+    source == "full_state" && return nothing
+    source == "no_correction" ||
+        throw(ArgumentError("config [inputs]: state_source must be \"full_state\" or \"no_correction\", got $(repr(source))"))
+    isempty(inputs["physics"]) && throw(
+        ArgumentError(
+            "config [inputs]: state_source = \"no_correction\" takes the state summaries from the no-correction W19 table, " *
+                "which physics must name (also for M1); physics is empty",
+        ),
+    )
+    return gp_w19_table(inputs, repository, read_state_summaries; results_root)
 end
 
 """
@@ -337,8 +399,9 @@ end
 
 The fit of the gp_fit run `directory`, restored with `restore_gp_fit` from its
 `fit.toml`, the samples of `samples.csv` (in their order) and the inducing rows of
-`inducing.csv`. Returns `fit`, the fit's `settings` and `runs` (from its own config) and
-its fitting samples `training`. The paths of the fit's config are resolved by `gp_path`
+`inducing.csv`, the samples' state summaries those of the fit's config (`gp_launch_runs`:
+under no correction, its W19 table's). Returns `fit`, the fit's `settings` and `runs`
+(from its own config) and its fitting samples `training`. The paths of the fit's config are resolved by `gp_path`
 with `results_root`, its physics table (a predictions.csv or a W19 batch) by
 `gp_physics_table`.
 """
@@ -348,7 +411,7 @@ function restore_fit_run(directory::AbstractString, repository::AbstractString; 
     record = TOML.parsefile(joinpath(directory, "fit.toml"))
     runs = gp_launch_runs(settings.inputs, repository; results_root)
     stems = settings.model["fit_runs"] == "fitting" ? runs.fitting : union(runs.fitting, runs.validation)
-    pool = Dict((s.run_id, s.cycle, s.point) => s for s in gp_run_samples(runs.infos, stems))
+    pool = Dict((s.run_id, s.cycle, s.point) => s for s in gp_run_samples(runs.infos, stems, runs.summaries))
     keys_of = function (name::AbstractString)
         lines = split(chomp(read(joinpath(directory, name), String)), '\n')
         lines[1] == "run_id,cycle,point" || throw(ArgumentError("$name: unexpected header $(lines[1])"))
@@ -387,6 +450,7 @@ end
 """
     test_samples(runs::NamedTuple) -> Vector
 
-Every admissible, non-warm-up point (`gp_samples`) of the split's test runs, not thinned.
+Every admissible, non-warm-up point (`gp_samples`) of the split's test runs, not thinned,
+its state summaries replaced by `runs.summaries` (`gp_launch_runs`).
 """
-test_samples(runs::NamedTuple) = gp_run_samples(runs.infos, runs.test)
+test_samples(runs::NamedTuple) = gp_run_samples(runs.infos, runs.test, runs.summaries)
