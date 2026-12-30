@@ -81,7 +81,8 @@ const FAST_GROUPS = [
         "gp_data.jl",
         # Test list 2: the sparse GP, the models, metrics, selection and evaluators
         # (GS1-GS14, GSel1-GSel2, GM1-GM3, GE1-GE3, GF1, GF3); test list 6: the run
-        # resamples (SD10, SD11) and the inputs and evaluator at a state (SD4, SD5).
+        # resamples (SD10, SD11) and the inputs and evaluator at a state (SD4, SD5); test
+        # list 15: the fit's progress log (FP1-FP4).
         "gp_sparse.jl",
         "gp_models.jl",
         # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).

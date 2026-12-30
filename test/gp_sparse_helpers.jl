@@ -83,3 +83,120 @@ function hf_problems()
         hf_problem(:M3, X12, f12, y12, 20), hf_problem(:M3, X12, fill(0.7, 200), y12, 20),
     ]
 end
+
+# The progress output of fit_gp (test list 15 of the PSE GP plan, Sec. 11.15; FP1-FP4).
+const FP_HEADER = "progress,pass,start,iteration,bound,gradient_norm,elapsed_s"
+
+"""
+    fp_progress(text::AbstractString) -> NamedTuple
+
+The progress output in `text` (PSE GP plan Sec. 11.15): `lines`, every line beginning
+with `progress,`, in order; `headers`, how many of them equal `FP_HEADER`; and `rows`, one
+named tuple (`pass`, `start`, `iteration`, `bound`, `gradient_norm`, `elapsed_s`) per
+other such line, in order. A line that does not have the header's seven fields raises an
+error.
+"""
+function fp_progress(text::AbstractString)
+    lines = filter(l -> startswith(l, "progress,"), split(text, '\n'))
+    rows = map(filter(!=(FP_HEADER), lines)) do line
+        c = split(line, ',')
+        length(c) == 7 || error("progress line with $(length(c)) fields: $line")
+        (;
+            pass = parse(Int, c[2]), start = parse(Int, c[3]), iteration = parse(Int, c[4]),
+            bound = parse(Float64, c[5]), gradient_norm = parse(Float64, c[6]), elapsed_s = parse(Float64, c[7]),
+        )
+    end
+    return (; lines, headers = count(==(FP_HEADER), lines), rows)
+end
+
+"""
+    fp_blocks(rows::AbstractVector) -> Vector{NamedTuple}
+
+The runs of consecutive `rows` (from `fp_progress`) with the same pass and start, in order,
+each as (`pass`, `start`, `rows`).
+"""
+function fp_blocks(rows::AbstractVector)
+    blocks = NamedTuple[]
+    for r in rows
+        if isempty(blocks) || (blocks[end].pass, blocks[end].start) != (r.pass, r.start)
+            push!(blocks, (; r.pass, r.start, rows = [r]))
+        else
+            push!(blocks[end].rows, r)
+        end
+    end
+    return blocks
+end
+
+"""
+    fp_starts(kind::Symbol, d::Integer, settings::NamedTuple, seed::Integer) -> Vector{Vector{Float64}}
+
+The start vectors of a `fit_gp` call of model `kind` with `d` inputs, `settings` and
+`StableRNG(seed)`, drawn as its docstring and comment state: the configured initial values,
+then `settings.restarts - 1` uniform offsets in (-start_spread, start_spread) drawn in turn
+from the generator. FP1 checks the reconstruction against the fit's start bounds.
+"""
+function fp_starts(kind::Symbol, d::Integer, settings::NamedTuple, seed::Integer)
+    p0 = CO2CaptureAdsorptionModels.gp_initial_params(kind, d, settings.initial)
+    rng = StableRNG(seed)
+    return [k == 1 ? copy(p0) : p0 .+ settings.start_spread .* (2 .* rand(rng, length(p0)) .- 1) for k in 1:settings.restarts]
+end
+
+"""
+    fp_case(kind::Symbol, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, m::Integer, settings::NamedTuple, seed::Integer) -> NamedTuple
+
+Model `kind` fitted to `X`, `f`, `y` with the first `m` rows as inducing inputs,
+`settings` and `StableRNG(seed)`, once with `progress = IOBuffer()` (`fit`, its parsed
+output `log` from `fp_progress`) and once without the keyword (`silent`); and per start
+`k` of `fp_starts`, single-start fits from that start (`progress = IOBuffer()`):
+`free[k]`, with the rho thresholds lifted (flat_share = 1, rho_threshold = Inf; only pass
+1 runs unless -H is not negative definite), and `single[k]`, with `settings` (for M3 and
+M4 whose rho is fixed: pass 1, then pass 2 from that start with rho = 1).
+"""
+function fp_case(kind::Symbol, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, m::Integer, settings::NamedTuple, seed::Integer)
+    inputs = ["x$j" for j in axes(X, 2)]
+    call = (s, st, io) -> fit_gp(kind, inputs, X, f, y, 1:m, s, StableRNG(seed); start = st, progress = io)
+    io = IOBuffer()
+    fit = call(settings, nothing, io)
+    log = fp_progress(String(take!(io)))
+    silent = fit_gp(kind, inputs, X, f, y, 1:m, settings, StableRNG(seed))
+    one = merge(settings, (; restarts = 1))
+    lifted = merge(one, (; flat_share = 1.0, rho_threshold = Inf))
+    starts = fp_starts(kind, size(X, 2), settings, seed)
+    free = [call(lifted, st, IOBuffer()) for st in starts]
+    single = [call(one, st, IOBuffer()) for st in starts]
+    return (; fit, log, silent, free, single, starts)
+end
+
+"""
+    fp_cases() -> NamedTuple
+
+The fits of FP1-FP3 (PSE GP plan Sec. 11.15), two starts each: `m1`, M1 on GS15's data
+(n = 150, d = 2, m = 15); `m3`, M3 on GS12's identifiable case (rho fitted); `flat`, M3 on
+GS12's constant-physics case (rho poorly determined, refitted with rho = 1). The GS12 data
+are rebuilt here with GS12's seed and draws. Built once per process and kept in `FP_CASES`,
+so FP1-FP3 share the fits.
+"""
+fp_cases() = get!(build_fp_cases, FP_CASES, :cases)
+
+const FP_CASES = Dict{Symbol, Any}()
+
+"""
+    build_fp_cases() -> NamedTuple
+
+The fits of `fp_cases`, built afresh.
+"""
+function build_fp_cases()
+    settings = merge(gp_settings(), (; restarts = 2))
+    rng = StableRNG(15)
+    X15 = rand(rng, 150, 2) .* 3
+    y15 = gp_draw(rng, SEKernel(1.0, [0.5, 2.0]), 0.05, X15)
+    rng12 = StableRNG(12)
+    X12 = rand(rng12, 200, 1) .* 4
+    f12 = sin.(2 .* vec(X12))
+    y12 = 1.5 .* f12 .+ 0.2 .+ 0.05 .* randn(rng12, 200)
+    return (;
+        m1 = fp_case(:M1, X15, nothing, y15, 15, settings, 7),
+        m3 = fp_case(:M3, X12, f12, y12, 20, settings, 100),
+        flat = fp_case(:M3, X12, fill(0.7, 200), y12, 20, settings, 100),
+    )
+end

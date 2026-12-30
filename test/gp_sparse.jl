@@ -1,7 +1,8 @@
 # Test list 2 of docs/plans/pse-gaussian-processes.md, Sec. 11.2: the sparse GP
 # (src/gp/sparse.jl), the models (src/gp/models.jl), the metrics (src/gp/metrics.jl) and
 # the choice of m (src/gp/inputs.jl): GS1-GS10, GS12, GSel2, GM1-GM3, GE1; test list 12
-# (Sec. 11.11), the rho criterion's Hessian: HF1-HF4. Expected values
+# (Sec. 11.11), the rho criterion's Hessian: HF1-HF4; test list 15 (Sec. 11.15), the fit's
+# progress log: FP1-FP3. Expected values
 # are closed forms evaluated here from the specs' equations on inputs small enough to write
 # out, or invariants. Nothing is written anywhere.
 using CO2CaptureAdsorptionModels
@@ -407,4 +408,65 @@ end
         @test isapprox(normal_cdf(margin(alpha)), 1 - alpha; rtol = 1.0e-12)
     end
     @test margin(0.5) == 0.0
+end
+
+@testset "FP1: one header, then per pass and start the iterations 0 to n without gaps, n the optimiser's count for that start; a pass-2 block when rho is fixed [PSE GP plan Sec. 11.15, FP1]" begin
+    cases = fp_cases()
+    @test cases.m1.fit.rho_criterion === nothing
+    @test !cases.m3.fit.rho_criterion.fixed && cases.flat.fit.rho_criterion.fixed
+    for (name, case) in pairs(cases)
+        @testset "$name" begin
+            fixed = case.fit.rho_criterion !== nothing && case.fit.rho_criterion.fixed
+            # The single-start fits give each start's count: their starts are the fit's own
+            # (same final bound), the lifted fits run pass 1 only, the others pass 2 as well.
+            for k in 1:2
+                @test case.free[k].rho_criterion === nothing || !case.free[k].rho_criterion.fixed
+                @test (fixed ? case.single[k] : case.free[k]).start_bounds[1] == case.fit.start_bounds[k]
+                fixed && @test case.single[k].rho_criterion.fixed
+            end
+            log = case.log
+            @test log.headers == 1 && !isempty(log.lines) && log.lines[1] == FP_HEADER
+            blocks = fp_blocks(log.rows)
+            @test [(b.pass, b.start) for b in blocks] == (fixed ? [(1, 1), (1, 2), (2, 1), (2, 2)] : [(1, 1), (1, 2)])
+            for b in blocks
+                n = (b.pass == 1 ? case.free[b.start] : case.single[b.start]).iterations
+                @test [r.iteration for r in b.rows] == 0:n
+            end
+            last_pass = fixed ? 2 : 1
+            chosen = only(b for b in blocks if (b.pass, b.start) == (last_pass, case.fit.best_start))
+            @test chosen.rows[end].iteration == case.fit.iterations
+        end
+    end
+end
+
+@testset "FP2: each start's last logged bound is its recorded final bound and the chosen start's last gradient its recorded norm, exactly; elapsed seconds non-negative and non-decreasing [PSE GP plan Sec. 11.15, FP2]" begin
+    for (name, case) in pairs(fp_cases())
+        @testset "$name" begin
+            blocks = fp_blocks(case.log.rows)
+            last_pass = maximum(b.pass for b in blocks)
+            for b in blocks
+                # A pass-1 block followed by a refit is recorded by the lifted single-start fit.
+                recorded = b.pass == last_pass ? case.fit.start_bounds[b.start] : case.free[b.start].start_bounds[1]
+                @test b.rows[end].bound == recorded
+            end
+            chosen = only(b for b in blocks if (b.pass, b.start) == (last_pass, case.fit.best_start))
+            @test chosen.rows[end].gradient_norm == case.fit.gradient_norm
+            elapsed = [r.elapsed_s for r in case.log.rows]
+            @test all(>=(0), elapsed) && issorted(elapsed)
+        end
+    end
+end
+
+@testset "FP3: a fit with progress = IOBuffer() equals the fit without the keyword: parameters, bound, iterations, start bounds, best start, rho criterion [PSE GP plan Sec. 11.15, FP3]" begin
+    for (name, case) in pairs(fp_cases())
+        @testset "$name" begin
+            logged, silent = case.fit, case.silent
+            @test logged.params == silent.params
+            @test logged.start_bounds == silent.start_bounds && logged.best_start === silent.best_start
+            @test logged.start_bounds[logged.best_start] === silent.start_bounds[silent.best_start]
+            @test logged.iterations === silent.iterations && logged.converged === silent.converged
+            @test logged.gradient_norm === silent.gradient_norm
+            @test logged.rho_criterion === silent.rho_criterion
+        end
+    end
 end

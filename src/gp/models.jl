@@ -293,7 +293,7 @@ function rho_decision(negH::AbstractMatrix{<:Real}, r::Integer, settings::NamedT
 end
 
 """
-    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing) -> GPFit
+    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull) -> GPFit
 
 Fit model `kind` to inputs `X` (columns named `inputs`), physics predictions `f` (M2-M4)
 and outputs `y`, inducing inputs the training rows `inducing` (fixed, D026), by
@@ -309,12 +309,24 @@ start from the nominal fit's, plan Sec. 7), otherwise `settings.initial` (see
 D025). For M3, M4 the rho criterion is evaluated at the best start; if rho is poorly
 determined the model is refitted from the same starts with rho fixed at 1 (recorded in
 `rho_criterion.fixed`).
+
+`progress` receives a progress log (plan Sec. 11.15): the header line
+`progress,pass,start,iteration,bound,gradient_norm,elapsed_s`, then after the start of each
+L-BFGS run and after each of its iterations (Optim's callback) one line with the pass (1,
+or 2 for the refit with rho fixed), the start, the iteration (from 0 at each start), the
+bound F_V, the largest absolute component of its gradient over the free parameters and
+the seconds since `fit_gp` began, each line flushed. Only accepted iterations are logged,
+so a run that ends on a failed line search or a rejected non-finite step logs one
+iteration fewer than the recorded `iterations`. The callback never stops the
+optimiser, so the log does not change the fit; with the default `devnull` no callback is
+passed and nothing is written.
 """
 function fit_gp(
         kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real},
         f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer},
-        settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull,
     )
+    started = time_ns()
     length(inputs) == size(X, 2) || throw(ArgumentError("$(length(inputs)) input names for $(size(X, 2)) columns"))
     allunique(inducing) && all(i -> 1 <= i <= size(X, 1), inducing) ||
         throw(ArgumentError("inducing indices must be distinct rows of the training set"))
@@ -330,8 +342,19 @@ function fit_gp(
     # The first start is the given start or the configured initial values; the others add uniform offsets
     # in (-start_spread, start_spread) to every unconstrained parameter.
     starts = [k == 1 ? copy(params0) : params0 .+ settings.start_spread .* (2 .* rand(rng, length(params0)) .- 1) for k in 1:settings.restarts]
-    options = Optim.Options(; g_abstol = settings.g_abstol, iterations = settings.iterations)
-    run_fit = function (free::AbstractVector{Bool}, start::AbstractVector{<:Real})
+    logging = progress !== devnull
+    logging && (println(progress, "progress,pass,start,iteration,bound,gradient_norm,elapsed_s"); flush(progress))
+    run_fit = function (free::AbstractVector{Bool}, start::AbstractVector{<:Real}, pass::Integer, k::Integer)
+        # Optim calls the callback after its initial state (iteration 0) and after each
+        # accepted iteration; state.f_x is the minimised -F_V, state.g_x its gradient.
+        iteration = Ref(-1)
+        log_line = function (state)
+            iteration[] += 1
+            println(progress, "progress,", pass, ",", k, ",", iteration[], ",", -state.f_x, ",", maximum(abs, state.g_x), ",", (time_ns() - started) / 1.0e9)
+            flush(progress)
+            return false
+        end
+        options = Optim.Options(; g_abstol = settings.g_abstol, iterations = settings.iterations, callback = logging ? log_line : nothing)
         full = t -> (u = convert(Vector{eltype(t)}, start); u[free] = t; u)
         objective = t -> -gp_objective(kind, full(t), Xstd, fstd, ystd, Zm; settings.jitter)
         # A trial step of the line search can make K_mm numerically singular even with the
@@ -360,22 +383,22 @@ function fit_gp(
         g = gp_objective_gradient(kind, full(x), Xstd, fstd, ystd, Zm; settings.jitter).gradient[free]
         return (; params = full(x), converged = Optim.converged(result), iterations = Optim.iterations(result), gradient_norm = maximum(abs, g), bound = -value)
     end
-    best_of = function (free::AbstractVector{Bool}, candidates::AbstractVector)
-        runs = [run_fit(free, start) for start in candidates]
+    best_of = function (free::AbstractVector{Bool}, candidates::AbstractVector, pass::Integer)
+        runs = [run_fit(free, start, pass, k) for (k, start) in enumerate(candidates)]
         bounds = [r.bound for r in runs]
         k = argmax(bounds)
         isfinite(bounds[k]) || throw(ArgumentError("no start of model $kind reached a finite bound"))
         return (; runs[k]..., bounds, best = k)
     end
     free = trues(length(params0))
-    fit = best_of(free, starts)
+    fit = best_of(free, starts, 1)
     criterion = nothing
     if gp_uses_physics_mean(kind)
         c = rho_determination(kind, fit.params, Xstd, fstd, ystd, Zm, settings)
         fixed = c.poorly_determined
         if fixed
             free[end - 1] = false
-            fit = best_of(free, [(u = copy(st); u[end - 1] = 1.0; u) for st in starts])
+            fit = best_of(free, [(u = copy(st); u[end - 1] = 1.0; u) for st in starts], 2)
         end
         criterion = (; c..., fixed)
     end
