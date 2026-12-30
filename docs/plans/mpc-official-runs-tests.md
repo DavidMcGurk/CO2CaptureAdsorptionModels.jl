@@ -2,7 +2,7 @@
 
 Status: for approval, 2026-12-23. Written against main at 2692ee2. Every decision is answered (2026-12-23) except items 7b and 4 decision 6, which waits for the pai2021 spec; the answers are recorded in the plan amendment of 2026-12-23 (`docs/plans/mpc-official-runs.md` Secs. 6.1, 6.2, 6.4).
 
-These are the test lists that `docs/plans/mpc-official-runs.md` Sec. 6 ("Needed later") asks for, for item 1 (Table 6 reproduction at the seen rows, Sec. 6.1), item 2 (input authority at the nominal point, Sec. 6.2) and items 7b and 4 (plant reference and energy range at fixed purity, Sec. 6.4). Item 3 waits for the MPC session's harness phase B.
+These are the test lists that `docs/plans/mpc-official-runs.md` Sec. 6 ("Needed later") asks for, for item 1 (Table 6 reproduction at the seen rows, Sec. 6.1), item 2 (input authority at the nominal point, Sec. 6.2) and items 7b and 4 (plant reference and energy range at fixed purity, Sec. 6.4). Item 3 waits for the MPC session's harness phase B (amended 2026-12-30: item 3 was folded into the January runs, plan Sec. 6.3; the MPC session writes its tests OC1–OC5 with C7c).
 
 Each section has the same parts: the test tables (expected value, tolerance, source, tier), the decisions that change what is built (each with a recommendation; rows written to the recommended option are marked), the items recorded without asking, what is blocked, the reference values needed, the plan amendment the section needs, and the planned mutation checks. Decision labels are local to their section: item 1 uses Q1 to Q6, items 2 and 4 use numbers.
 
