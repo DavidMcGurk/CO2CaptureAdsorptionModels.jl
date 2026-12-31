@@ -1,0 +1,49 @@
+# M4 fit of output beta under no correction (docs/plans/pse-gaussian-processes.md, question 10
+# (amended), Sec. 11.14, test list 14, NC12): fit_M4_beta.toml with the state summaries and the
+# physics predictions of the open-loop (no-correction) W19 pass: [inputs] state_source and
+# physics differ, every other setting is kept. Added by the user, 2026-12-31 (a chosen M4
+# uses its own no-correction fit, question 16 (d)).
+# Paths are relative to the repository root, except those under results/, which are read
+# from the results root in use (RESULTS_ROOT, else results/; plan Sec. 11.9).
+seed = 20261223
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+split = "experiments/configs/gp/split.toml"
+physics = "results/PENDING_array_check_mpc_predictions_no_correction/batch.toml"  # PENDING: the 138-run no-correction tables' array check, written when they are in results/
+physics_runs_root = "results"
+state_source = "no_correction"
+
+[model]
+kind = "M4"
+output = "beta"
+inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "v_feed_m_s", "Pu_previous", "T_w_mean_K", "t_ads_previous_s", "P_I_previous_Pa", "N_bed_CO2_mol", "T_mean_K"]
+inducing = 1000
+samples_per_cycle = 1
+optimise_inducing = false
+fit_runs = "training"
+score_runs = "test"
+
+[fit]
+g_abstol = 1.0e-6
+iterations = 2000         # L-BFGS cap; raised from 500 by the user, 2026-12-23 (Re and Pu reached 500 unconverged)
+jitter = 1.0e-8           # relative to the kernel variance (D025)
+rho_threshold = 0.1       # plan question 13
+flat_tolerance = 1.0e-8   # plan question 13
+flat_share = 0.01         # plan question 13
+restarts = 3              # L-BFGS starts (D029); 3 chosen by the user, 2026-12-22
+start_spread = 2.0        # uniform offsets of the other starts, unconstrained scale (D029)
+coverage_levels = [0.5, 0.9, 0.95, 0.99]  # plan Sec. 6: 0.5, 0.9, 0.95 and 1 - alpha for alpha = 0.01, 0.05, 0.10
+
+[initial]                 # standardised units
+variance = 1.0
+weight = 1.0
+noise_variance = 0.1
+rho = 1.0
+beta_2 = 0.0
