@@ -11,7 +11,9 @@
 # its per-update diagnostics go to filter_updates.csv). Each starts from the controller model's own
 # steady state (question 4 (a)), the Newton route with [controller.css], which FullState
 # holds until its first call; the plant starts as [initial] says. Rows are appended per cycle, so a killed run
-# keeps its finished cycles; the first `warmup_cycles` are flagged.
+# keeps its finished cycles; the first `warmup_cycles` are flagged. With `[run] score_start_s` and
+# `score_end_s` (January plan Sec. 6.1) the run stops in run time, at the first cycle end at or
+# after `score_end_s` or after its `end_hold_cycles`-cycle end hold, and `[run] cycles` is an upper bound.
 #
 #     julia --project experiments/closed_loop.jl experiments/configs/closed_loop_smoke.toml
 const SCRIPT_START = time()
@@ -30,6 +32,15 @@ The tables a closed-loop config adds to those of an mpc_training config; `[delay
 is optional (W37).
 """
 const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung", "delay_model")
+
+"""
+    RUN_STOP_ENTRIES -> Tuple
+
+The `[run]` entries of the run-time stop and the end hold (January plan Sec. 6.1, C4):
+`score_start_s` and `score_end_s` (s), `end_hold_cycles` (cycles). Read by
+`run_stop_settings`; removed by `plant_config` before the training reader sees `[run]`.
+"""
+const RUN_STOP_ENTRIES = ("score_start_s", "score_end_s", "end_hold_cycles")
 
 """
     DELAY_KINDS, DELAY_MODEL_ENTRIES, DELAY_MODEL_OPTIONAL -> Tuple
@@ -302,8 +313,9 @@ only; `controller_numerics`; `controller_css` (as mpc_training's `css`); `contro
 `ControllerSettings` with a placeholder NOMAD seed (each decision's is `decision_seed`) and
 the extra NOMAD parameters of `[controller.search.extra]`, checked by `NomadSettings`;
 `workers`; `delay_model`, the `DelayModel` of `[delay_model]` under `[timing] delay =
-"modelled"` (`delay_model_settings`), else `nothing`. `[timing] delay` is removed before
-the training reader sees `[timing]` (`plant_config`). `ArgumentError` naming the table, entry and value for every violation, before any
+"modelled"` (`delay_model_settings`), else `nothing`; `stop`, the run-time stop of `[run]`
+(`run_stop_settings`), `nothing` without one. `[timing] delay` and the stop's `[run]`
+entries are removed before the training reader sees its tables (`plant_config`). `ArgumentError` naming the table, entry and value for every violation, before any
 run directory is made, including a temperature position outside the controller grid's
 cell centres (`check_controller_positions`).
 """
@@ -366,6 +378,7 @@ function closed_loop_settings(config::AbstractDict)
         P_I_scale = TRAINING.positive_real(table, "P_I_scale", "Pa"; table_name = "controller"), nomad,
     )
     workers = TRAINING.positive_integer(table, "workers"; table_name = "controller")
+    stop = run_stop_settings(config, training)
     delay_model = delay_model_settings(config, delay, rung, timing, training, numerics, nomad)
     ukf = if estimator === :ukf
         # Under a modelled delay the next decision point is tau + d_k, which neither lands on a
@@ -384,7 +397,7 @@ function closed_loop_settings(config::AbstractDict)
     end
     return (;
         training, estimator, rung, state_access, timing, p_controller, controller_numerics = numerics, controller_css,
-        controller, workers, delay_model, ukf,
+        controller, workers, delay_model, ukf, stop,
     )
 end
 
@@ -405,8 +418,9 @@ end
     plant_config(config::AbstractDict) -> Dict{String, Any}
 
 The tables of a closed-loop `config` that mpc_training_settings reads: every table but
-`CLOSED_LOOP_TABLES`, with the nominal excitation and `[timing]` without its `delay`
-entry, so that the training reader (the frozen path) sees an mpc_training `[timing]`.
+`CLOSED_LOOP_TABLES`, with the nominal excitation, `[timing]` without its `delay` entry and
+`[run]` without `RUN_STOP_ENTRIES`, so that the training reader (the frozen path) sees an
+mpc_training `[timing]` and `[run]`.
 """
 function plant_config(config::AbstractDict)
     plant = Dict{String, Any}(name => value for (name, value) in config if !(name in CLOSED_LOOP_TABLES))
@@ -415,7 +429,92 @@ function plant_config(config::AbstractDict)
     if timing isa AbstractDict && haskey(timing, "delay")
         plant["timing"] = Dict{String, Any}(name => value for (name, value) in timing if name != "delay")
     end
+    run = get(plant, "run", nothing)
+    if run isa AbstractDict && any(name -> haskey(run, name), RUN_STOP_ENTRIES)
+        plant["run"] = Dict{String, Any}(name => value for (name, value) in run if !(name in RUN_STOP_ENTRIES))
+    end
     return plant
+end
+
+"""
+    run_stop_settings(config::AbstractDict, training::NamedTuple) -> Union{Nothing, NamedTuple}
+
+The run-time stop of `config`'s `[run]` (January plan Sec. 6.1, C4): `nothing` without
+`RUN_STOP_ENTRIES` (every cycle up to `[run] cycles` runs), else `(; score_start_s,
+score_end_s, end_hold_cycles)` (s, s, cycles; `end_hold_cycles` 0 when absent). `training` is
+the training reader's settings of the same config. `ArgumentError` naming the entry, its value
+and unit: `score_start_s` without `score_end_s` or the reverse; `end_hold_cycles` without
+`score_end_s`, negative or not an integer; a value not a finite number; `score_start_s` not
+before `score_end_s`; `score_start_s` before the warm-up's end (`warmup_cycles` × the longest
+cycle, t_press + t_ads_max + t_bd + t_evac, so the warm-up ends before the scoring window);
+`score_end_s` beyond the feed's end (a table's `t_end`, a parametric feed's `duration`; the
+constant feed has none).
+"""
+function run_stop_settings(config::AbstractDict, training::NamedTuple)
+    run = TRAINING.config_table(config, "run")
+    given = (name::AbstractString) -> haskey(run, name)
+    any(given, RUN_STOP_ENTRIES) || return nothing
+    given("end_hold_cycles") && !given("score_end_s") && throw(
+        ArgumentError(
+            "[run] end_hold_cycles = $(repr(run["end_hold_cycles"])) cycles is read only with score_end_s (s), which is not given",
+        ),
+    )
+    if given("score_start_s") != given("score_end_s")
+        (present, missing_name) = given("score_start_s") ? ("score_start_s", "score_end_s") : ("score_end_s", "score_start_s")
+        throw(
+            ArgumentError(
+                "[run] score_start_s and score_end_s (s) are given together or not at all, got $present = " *
+                    "$(repr(run[present])) s without $missing_name",
+            ),
+        )
+    end
+    score_start_s = TRAINING.finite_real(run, "score_start_s", "s"; table_name = "run")
+    score_end_s = TRAINING.finite_real(run, "score_end_s", "s"; table_name = "run")
+    hold = get(run, "end_hold_cycles", 0)
+    (hold isa Integer && !(hold isa Bool) && hold >= 0) ||
+        throw(ArgumentError("[run] end_hold_cycles must be an integer number of cycles of at least 0, got $(repr(hold))"))
+    score_start_s < score_end_s ||
+        throw(ArgumentError("[run] score_start_s = $score_start_s s must be before score_end_s = $score_end_s s"))
+    o, bounds = training.p.operating, training.bounds
+    longest = o.t_press + bounds.t_ads_max + o.t_bd + o.t_evac
+    warmup_end = training.warmup_cycles * longest
+    score_start_s >= warmup_end || throw(
+        ArgumentError(
+            "[run] score_start_s = $score_start_s s is before the warm-up's end, warmup_cycles = " *
+                "$(training.warmup_cycles) times the longest cycle $longest s = $warmup_end s",
+        ),
+    )
+    feed = training.feed
+    (feed_end, entry) = if feed.kind === :table
+        (feed.trajectory.t_end, "t_end")
+    elseif feed.kind === :parametric
+        (feed.design.duration, "duration")
+    else
+        (Inf, "")
+    end
+    score_end_s <= feed_end ||
+        throw(ArgumentError("[run] score_end_s = $score_end_s s is beyond the feed's end, [feed] $entry = $feed_end s"))
+    return (; score_start_s, score_end_s, end_hold_cycles = Int(hold))
+end
+
+"""
+    stop_cycle(score_end_s::Real, end_hold_cycles::Integer, t_start::AbstractVector{<:Real}, t_end::AbstractVector{<:Real}) -> Union{Nothing, Int}
+
+The cycle after which a run stops (January plan Sec. 6.1, C4), from the start and end run
+times (s) of its cycles so far: with `end_hold_cycles` = 0, the first cycle that ends at or
+after `score_end_s` (s); otherwise the `end_hold_cycles`-th cycle of the hold, which begins
+with the first cycle that starts at or after `score_end_s`. `nothing` while no such cycle
+is among them.
+"""
+function stop_cycle(score_end_s::Real, end_hold_cycles::Integer, t_start::AbstractVector{<:Real}, t_end::AbstractVector{<:Real})
+    length(t_start) == length(t_end) ||
+        throw(ArgumentError("$(length(t_start)) cycle start times for $(length(t_end)) end times"))
+    end_hold_cycles >= 0 || throw(ArgumentError("end_hold_cycles must be at least 0, got $end_hold_cycles"))
+    end_hold_cycles == 0 && return findfirst(>=(score_end_s), t_end)
+    first_hold = findfirst(>=(score_end_s), t_start)
+    first_hold === nothing && return nothing
+    last_hold = first_hold + end_hold_cycles - 1
+    return last_hold <= length(t_end) ? last_hold : nothing
 end
 
 """
@@ -662,7 +761,7 @@ function filter_update_rows(
 end
 
 """
-    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector; diagnostics::AbstractVector = []) -> Nothing
+    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector; diagnostics::AbstractVector = [], last_cycle::Bool = record.cycle == settings.training.cycles) -> Nothing
 
 Appends the rows of the cycle `record` to the run's tables: its cycle row; per decision
 point its decision row (with the chosen candidate's prediction), candidates, timing
@@ -672,7 +771,8 @@ estimate row; the cycle-end call's timing row (`cycle_end_timing`, `nothing` for
 nominal rung, which writes none); its timing row (`wall_s`, s, with the 1-minute load
 average before `harness_cycle` and after `end_cycle`); and the plant states at its
 decision points and end to `pending`, written to `states_<n>.bin` and `states_index.csv`
-every `states_cycles_per_file` cycles and at the last cycle (as the training generator). `searches`,
+every `states_cycles_per_file` cycles and at the run's last cycle, `last_cycle` (as the training
+generator; the stopping cycle under a run-time stop). `searches`,
 `timings` are the cycle's (one per decision point), `controllers` its controller states
 and `diagnostics` its estimator's `call_diagnostics` (decision points, then the cycle end);
 for the unscented filter, each call's rows of `filter_updates.csv` (`filter_update_rows`). An estimate row holds the bed inventory (mol) of
@@ -684,7 +784,7 @@ function write_closed_loop_cycle(
         run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel},
         record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector,
         cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real,
-        pending::AbstractVector; diagnostics::AbstractVector = [],
+        pending::AbstractVector; diagnostics::AbstractVector = [], last_cycle::Bool = record.cycle == settings.training.cycles,
     )
     t, csv_line = settings.training, TRAINING.csv_line
     k, omega = record.cycle, settings.controller.omega
@@ -769,7 +869,7 @@ function write_closed_loop_cycle(
     append_output(run, "timing.csv", csv_line(Any[k, wall_s, Sys.maxrss(), load_1min_start, load_1min_end]))
     append!(pending, Tuple[(k, j, "decision", decisions[j].state) for j in eachindex(decisions)])
     push!(pending, (k, 0, "cycle_end", last(record.points).state))
-    if k % t.states_cycles_per_file == 0 || k == t.cycles
+    if k % t.states_cycles_per_file == 0 || last_cycle
         TRAINING.write_state_file(run, cld(k, t.states_cycles_per_file), pending, t.ncells)
         empty!(pending)
     end
@@ -787,7 +887,9 @@ given to the estimator of [estimator] kind (`FullState`, `NoCorrection` or, with
 policy's own pool, `UnscentedFilter`, on the controller model), a worker pool of
 `workers` controller models and `ClosedLoopPolicy` with the run's seed; then
 `cycles` cycles of `harness_cycle`, each followed by `end_cycle`, the causality check of
-its decision points (`check_cycle_causal`) and its rows. Returns the run directory.
+its decision points (`check_cycle_causal`) and its rows. With a run-time stop (`settings.stop`)
+the run ends after the cycle `stop_cycle` gives, and reaching `cycles` before it is an error
+that leaves the run unfinished (January plan Sec. 6.1). Returns the run directory.
 Closed-loop plan Sec. 2.4.
 """
 function main(config_path::AbstractString)
@@ -851,6 +953,7 @@ function main(config_path::AbstractString)
             policy_state = initial_closed_loop_state(policy, start, position)
         end
         t_run, pending = 0.0, Tuple[]
+        stop, t_starts, t_ends, stopped = settings.stop, Float64[], Float64[], false
         for k in 1:t.cycles
             searches_before = controlled ? length(policy_state.searches) : 0
             controllers_before = controlled ? length(policy_state.controllers) : 0
@@ -869,12 +972,24 @@ function main(config_path::AbstractString)
             timings = controlled ? policy_state.timings[(searches_before + 1):end] : NamedTuple[]
             cycle_end_timing = controlled ? last(policy_state.cycle_end_timings) : nothing
             diagnostics = controlled ? policy_state.diagnostics[(diagnostics_before + 1):end] : Any[]
+            push!(t_starts, record.t_run)
+            push!(t_ends, record.t_run_end)
+            stopped = stop !== nothing && stop_cycle(stop.score_end_s, stop.end_hold_cycles, t_starts, t_ends) !== nothing
             write_closed_loop_cycle(
                 run, settings, model, estimator_model, record, searches, controllers, timings, cycle_end_timing, wall_s,
-                load_1min_start, load_1min_end, pending; diagnostics,
+                load_1min_start, load_1min_end, pending; diagnostics, last_cycle = stopped || k == t.cycles,
             )
             position, t_run = next, record.t_run_end
+            stopped && break
         end
+        # The upper bound reached before the stop: a config error (decision of 2026-12-31); the
+        # finished cycles stay and the run is not finished.
+        stop === nothing || stopped || error(
+            "the run reached its upper bound [run] cycles = $(t.cycles) at run time $t_run s before its stop: " * (
+                stop.end_hold_cycles == 0 ? "the first cycle end at or after [run] score_end_s = $(stop.score_end_s) s" :
+                    "the end of its end_hold_cycles = $(stop.end_hold_cycles)-cycle hold after [run] score_end_s = $(stop.score_end_s) s"
+            ),
+        )
         finish_run(run)
         return run.directory
     finally
