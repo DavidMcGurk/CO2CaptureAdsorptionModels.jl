@@ -424,6 +424,26 @@ Mutation checks for each test; `spec-verifier` for C7b's Haghpanah equations; fa
 - Official-runs plan Sec. 6.3: L (question 7), K4 (question 9), the K3 route (question 28), timing ("28–30 Dec or January" becomes January); Sec. 6.4: B1's cells (question 13).
 - The harness plan's rung table (R2, R3, R5, R7–R10) and row 12's one-day pilot (question 23).
 
+### 6.1 C4: the run-time stop and the end hold (test list agreed with the user 2026-12-31)
+
+**Entries** (recorded 2026-12-31, as Sec. 3.3 proposes): `[run] score_start_s` and `score_end_s` ($`T_0`$, $`T_1`$, s; both or neither) and `end_hold_cycles` (L, an integer ≥ 0; absent: 0; only with `score_end_s`). They are removed from `[run]` before the training reader sees it, as `plant_config` removes `[timing] delay`, so the frozen path's entry list is unchanged. With none of them a run is as before: every cycle up to `[run] cycles`. With them, `[run] cycles` is an upper bound.
+
+**Stop rule.** With L = 0 a run stops at the first cycle that ends at or after `score_end_s`. With L > 0 the hold is the L cycles from the first cycle that starts at or after `score_end_s`, and the run stops after the last of them. The last state file is written at the stopping cycle. The stop is in the run loop, so every rung obeys it.
+
+**Decision (user, 2026-12-31): a run that reaches `[run] cycles` before its stop** fails with an error naming the stop time (s), the upper bound and the last cycle's end (s). It keeps its finished cycles and is not marked finished, so it is listed as a truncated run (Sec. 5.1). The config tool sets the upper bound from the shortest possible cycle, so reaching it is a config error.
+
+**Recorded without asking (2026-12-31).** No new `cycles.csv` columns: whether a cycle is scored or in the hold follows from its `t_run_start_s`, `t_run_end_s` and the config, and the report computes it. `score_start_s` must be at least `warmup_cycles` × the longest possible cycle (t_press + t_ads_max + t_bd + t_evac), so the warm-up always ends before the window. The feed's length against `cycles` × the longest cycle is already checked by the training reader. The table feed's equality with the parametric draw on $`[0, T_1)`$ is a C1 test (its config tool writes the table); the driver already reads table feeds.
+
+| Test | Verifies | Expected | Source | Mutation it must fail |
+|---|---|---|---|---|
+| RS1 | the stop without a hold (`stop_cycle`, pure) | cycle ends 130, 260, 390, 520 s: `score_end_s` 390 s stops after cycle 3 (an end on it counts); 391 s after cycle 4; 0.5 s after cycle 1; no cycle yet at or after it: none | by hand; stop rule | "strictly after"; the first cycle that *starts* after `score_end_s` |
+| RS2 | the stop after the hold (pure) | cycles of 130 s starting at 0, 130, …, 780 s, `score_end_s` 360 s, L = 2: the hold is the cycles starting at 390 and 520 s, stop after the one ending at 650 s; `score_end_s` exactly 390 s: the same; L = 0 as RS1; the hold not yet complete: none | by hand; stop rule | hold counted from the cycle that contains `score_end_s`; L − 1 or L + 1 cycles |
+| RS3 | the stop in a run, fixed nominal rung | the smoke config, nominal rung, `cycles` 6, `score_start_s` the longest cycle, `score_end_s` 2.5 nominal cycles: `cycles.csv` 3 rows, the run finished, the last state file holds cycle 3, the third row ends at or after `score_end_s` and the second before it | the smoke config's step times; stop rule | runs to the upper bound; the last state file written only at the upper bound |
+| RS4 | every rung obeys it | the re-planning smoke run (no correction), `cycles` 3, `score_end_s` inside cycle 2 (after the longest first cycle, before twice the shortest): `cycles.csv` 2 rows, the run finished | the smoke config's bounds; stop rule | the stop applied only to the nominal rung |
+| RS5 | reaching the upper bound first | nominal rung, `cycles` 2, `score_end_s` after cycle 2's end: an error naming `score_end_s`, the upper bound and cycle 2's end; `cycles.csv` 2 rows; not finished (no `end_time`) | the decision above | finishing normally at the upper bound |
+| RS6 | the reader | none of the entries: settings as before, `stop` nothing; `score_end_s` without L: L = 0; refused, naming the entry, its value and unit, before any run directory: `score_start_s` ≥ `score_end_s`; L negative or not an integer; L without `score_end_s`; one of `score_start_s`, `score_end_s` without the other; `score_start_s` before the warm-up's end (`warmup_cycles` × the longest cycle); `score_end_s` beyond the feed's end (table `t_end` or parametric `duration`); a non-finite value | the entries above | each refusal removed |
+| RS7 | the frozen path untouched | a config with the entries gives the same training settings as without them; the training reader's `[run]` entry list unchanged | `plant_config` | the entries passed to the training reader; its entry list widened |
+
 ## 7. Conflicts found in other documents
 
 Reported here and not changed by this plan:

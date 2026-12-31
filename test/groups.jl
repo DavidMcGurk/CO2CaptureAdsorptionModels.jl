@@ -255,6 +255,9 @@ const FAST_GROUPS = [
         # W37 of W21c: the modelled delay in the driver and the script (CL50); (a) reuses
         # closed_loop.jl's smoke run when it exists.
         "closed_loop_delay.jl",
+        # C4 of the January plan (Sec. 6.1, agreed 2026-12-31): the run-time stop and the end
+        # hold (RS1-RS7), on nominal and re-planning smoke runs.
+        "closed_loop_stop.jl",
         # W39 of W21c: the decision-timing report on fabricated batches (CL52).
         "decision_timing_report.jl",
     ],
