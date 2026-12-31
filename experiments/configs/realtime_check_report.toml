@@ -1,0 +1,28 @@
+# Report of the Mac validation of the real-time design (docs/plans/mpc-closed-loop-harness.md,
+# amendment 2 of 2026-12-30, design 7, W44; runs and report agreed with the user on
+# 2026-12-31). Reads finished runs only. The batch IDs are "pending" until the runs exist:
+# the Mac launcher batch of experiments/configs/closed_loop/realtime_check/batch/ and the
+# array check of the twins' manifest in .../cluster/.
+#
+#     julia --project experiments/realtime_check_report.jl experiments/configs/realtime_check_report.toml
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+# The validation set's run list (tools/closed_loop_design_realtime_check.toml).
+run_list = "experiments/configs/closed_loop/realtime_check/run_list.toml"
+# The 12 s decision-timing report: p = its [drawn_delay] overrun_rate_upper_95.
+timing_report = "decision_timing_report_20261230T171844.501Z_8f8cb3c"
+
+[batches]
+mac = "pending"
+cluster = "pending"
+
+# The thresholds of design 7, set before the runs (user, 2026-12-30).
+[criteria]
+mean_tolerance_s = 0.5
+p90_tolerance_s = 1.0
+overrun_tail = 0.05

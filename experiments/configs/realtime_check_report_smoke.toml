@@ -1,0 +1,21 @@
+# Smoke config of experiments/realtime_check_report.jl. The batch IDs and the timing report
+# name directories that test/realtime_check.jl (CL61 (f)) fabricates under mktempdir(); they
+# do not exist in results/. The run list is the committed validation set's.
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+run_list = "experiments/configs/closed_loop/realtime_check/run_list.toml"
+timing_report = "decision_timing_report_20261230T171844.501Z_8f8cb3c"
+
+[batches]
+mac = "batch_rc_smoke"
+cluster = "array_check_rc_smoke"
+
+[criteria]
+mean_tolerance_s = 0.5
+p90_tolerance_s = 1.0
+overrun_tail = 0.05

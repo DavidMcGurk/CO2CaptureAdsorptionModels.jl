@@ -473,6 +473,7 @@ function main(design_path::AbstractString, output::AbstractString; repository::A
     get(design, "kind", nothing) == "w21c" && return w21c_main(design_path, output; repository)
     get(design, "kind", nothing) == "ukf_gate" && return ukf_gate_main(design_path, output; repository)
     get(design, "kind", nothing) == "january" && return january_main(design_path, output; repository)
+    get(design, "kind", nothing) == "realtime_check" && return realtime_check_main(design_path, output; repository)
     (isdir(output) && !isempty(readdir(output))) &&
         throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
     source = "tools/" * basename(design_path)
@@ -1203,6 +1204,142 @@ function ukf_gate_main(design_path::AbstractString, output::AbstractString; repo
         write(path, generated_note(source) * "\n" * "# Array manifest of the UKF gate's runs, set $(g.set) (experiments/cluster/README.md).\n" * manifest)
         push!(written, path)
     end
+    return written
+end
+
+# The Mac validation of the real-time design (closed-loop plan, amendment 2 of 2026-12-30,
+# design 7, W44; its runs agreed with the user on 2026-12-31): a design with `kind =
+# "realtime_check"`, written by `realtime_check_main`, checked by test CL61 of
+# test/realtime_check.jl.
+const REALTIME_CHECK_DESIGN_ENTRIES = (
+    "kind", "set", "january_design", "sources", "cycles", "workers", "cost_key", "provisional", "batch",
+)
+# The [run] entries of the run-time stop (January plan Sec. 6.1), left out of an 8-cycle run.
+const REALTIME_CHECK_STOP_ENTRIES = ("score_start_s", "score_end_s", "end_hold_cycles")
+const REALTIME_CHECK_MODES = ("measured", "drawn")
+
+"""
+    realtime_check_configs(january::AbstractDict, cycles::Integer, workers::Integer) -> NamedTuple{(:measured, :drawn)}
+
+The validation configs of the January config `january` (a drawn-delay re-planning member):
+the drawn twin is `january` with `[run] cycles = cycles`, the run-time stop's entries
+removed, `[controller] workers` and `[execution] julia_threads` = `workers`; the
+measured-delay config is the twin with `[timing] delay = "measured"`. Both are checked by
+`closed_loop_settings`. `ArgumentError` naming the value for a January config whose delay
+is not "drawn" or whose `[delay_model] workers` is not `workers`.
+"""
+function realtime_check_configs(january::AbstractDict, cycles::Integer, workers::Integer)
+    get(january["timing"], "delay", nothing) == "drawn" ||
+        throw(ArgumentError("the source's [timing] delay is $(repr(get(january["timing"], "delay", nothing))), not \"drawn\""))
+    january["delay_model"]["workers"] == workers || throw(
+        ArgumentError("the source's [delay_model] workers is $(january["delay_model"]["workers"]), not the design's $workers"),
+    )
+    drawn = deepcopy(Dict{String, Any}(january))
+    run = Dict{String, Any}(k => v for (k, v) in drawn["run"] if !(k in REALTIME_CHECK_STOP_ENTRIES))
+    run["cycles"] = cycles
+    drawn["run"] = run
+    drawn["controller"]["workers"] = workers
+    drawn["execution"]["julia_threads"] = workers
+    measured = deepcopy(drawn)
+    measured["timing"]["delay"] = "measured"
+    for config in (drawn, measured)
+        Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+    end
+    return (; measured, drawn)
+end
+
+"""
+    realtime_check_main(design_path::AbstractString, output::AbstractString; repository::AbstractString) -> Vector{String}
+
+Write the Mac validation set of the design at `design_path` (`kind = "realtime_check"`)
+into `<output>/<set>/`, empty or absent: per January config of `sources` (repository paths)
+`closed_loop_<set>_<suffix>_measured.toml` and `..._drawn.toml` (`realtime_check_configs`;
+`<suffix>` the source's stem after `closed_loop_january_`), `run_list.toml` (one `[[runs]]`
+per config: `stem`, `name`, `mode`, `machine`, `source`, `config`),
+`batch/closed_loop_<set>.toml` (the measured runs on the Mac, one phase at the design's
+`[batch]` concurrency) and `cluster/closed_loop_<set>.toml` (the drawn twins; memory the
+January design's `[cluster]`, walltime `block_walltime_s` of `cycles` at the cost per cycle
+of `cost_key` in the January design's cost copy, with its factor, spacing and cap).
+Refused, with nothing written: unknown or missing design entries, a source that is not a
+January config, a cost key not in the copy, and a non-empty output directory.
+"""
+function realtime_check_main(design_path::AbstractString, output::AbstractString; repository::AbstractString)
+    design = TOML.parsefile(design_path)
+    CLOSED_LOOP.TRAINING.check_known_entries(design, REALTIME_CHECK_DESIGN_ENTRIES; table_name = "design")
+    for entry in REALTIME_CHECK_DESIGN_ENTRIES
+        haskey(design, entry) || throw(ArgumentError("the design $(repr(design_path)) has no $entry"))
+    end
+    source = "tools/" * basename(design_path)
+    set = String(design["set"])
+    directory = w21c_output(output, set)
+    january = TOML.parsefile(joinpath(repository, design["january_design"]))
+    january_set = "experiments/configs/closed_loop/$(january["set"])/"
+    cost = january["cost"]
+    copy = TOML.parsefile(joinpath(repository, cost["copy"]))
+    keyed = [c for c in copy["costs"] if c["key"] == design["cost_key"]]
+    length(keyed) == 1 ||
+        throw(ArgumentError("the cost copy $(cost["copy"]) has $(length(keyed)) entries with key $(repr(design["cost_key"])), not one"))
+    walltime_s = block_walltime_s(
+        design["cycles"], only(keyed)["cost_per_cycle_s"], cost["replanning_spacing"];
+        walltime_factor = cost["walltime_factor"], max_walltime_s = cost["max_walltime_s"],
+    )
+    job = Dict{String, Any}("memory_bytes" => january["cluster"]["memory_bytes"], "walltime_s" => walltime_s)
+    batch = design_table(design, "batch", BATCH_ENTRIES)
+    config_path = (stem::AbstractString) -> "experiments/configs/closed_loop/$set/$stem.toml"
+    generated = NamedTuple[]
+    for path in design["sources"]
+        (startswith(path, january_set) && endswith(path, ".toml")) ||
+            throw(ArgumentError("the source $(repr(path)) is not a config of the January set $january_set"))
+        suffix = chopprefix(splitext(basename(path))[1], "closed_loop_january_")
+        configs = realtime_check_configs(TOML.parsefile(joinpath(repository, path)), design["cycles"], design["workers"])
+        push!(generated, (; source = String(path), suffix, configs))
+    end
+    header = [
+        "Mac validation of the real-time design (closed-loop plan, amendment 2 of 2026-12-30, design 7, W44; runs agreed",
+        "with the user on 2026-12-31): the January config SOURCE with [run] cycles = $(design["cycles"]), the run-time stop's",
+        "entries removed and $(design["workers"]) workers ([controller] workers, [execution] julia_threads); MODE.",
+        "PROVISIONAL:",
+        ("  - " * item for item in String.(design["provisional"]))...,
+    ]
+    mode_text = Dict(
+        "measured" => "[timing] delay = \"measured\": each plan takes effect after its own measured decision time; idle Mac only",
+        "drawn" => "[timing] delay = \"drawn\", the January delay, as the source",
+    )
+    written = String[]
+    mkpath(directory)
+    runs = Dict{String, Any}[]
+    for g in generated, mode in REALTIME_CHECK_MODES
+        stem = "closed_loop_$(set)_$(g.suffix)_$mode"
+        lines = replace.(header, "SOURCE" => g.source, "MODE" => mode_text[mode])
+        path = joinpath(directory, stem * ".toml")
+        write(path, config_text(getfield(g.configs, Symbol(mode)), lines, source))
+        push!(written, path)
+        push!(
+            runs, Dict{String, Any}(
+                "stem" => stem, "name" => "$(g.suffix)_$mode", "mode" => mode,
+                "machine" => mode == "measured" ? "mac" : "cluster", "source" => g.source, "config" => config_path(stem),
+            ),
+        )
+    end
+    seed = CO2CaptureAdsorptionModels.config_seed(first(generated).configs.drawn)
+    run_list = Dict{String, Any}("set" => set, "seed" => seed, "runs" => runs)
+    path = joinpath(directory, "run_list.toml")
+    write(path, generated_note(source) * "\n" * sprint(io -> TOML.print(io, run_list; sorted = true)))
+    push!(written, path)
+    name = "closed_loop_$set.toml"
+    mac = [(SCRIPT, config_path("closed_loop_$(set)_$(g.suffix)_measured"), 1) for g in generated]
+    path = joinpath(mkpath(joinpath(directory, "batch")), name)
+    write(path, w21c_batch_text(seed, batch, mac, "Launcher batch of the measured-delay runs of set $set, on the idle Mac, one at a time.", source))
+    push!(written, path)
+    cluster = [(SCRIPT, config_path("closed_loop_$(set)_$(g.suffix)_drawn"), 1) for g in generated]
+    manifest = ARRAY.array_manifest_text(seed, job, cluster)
+    Base.invokelatest(ARRAY.job_resources, TOML.parse(manifest))
+    path = joinpath(mkpath(joinpath(directory, "cluster")), name)
+    write(
+        path, generated_note(source) * "\n" * "# Array manifest of the drawn-delay twins of set $set (experiments/cluster/README.md); walltime by " *
+            "decision B of the January plan, Sec. 6.1, from $(cost["copy"]).\n" * manifest,
+    )
+    push!(written, path)
     return written
 end
 
