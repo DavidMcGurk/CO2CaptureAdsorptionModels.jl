@@ -58,6 +58,7 @@ include("plant/estimator.jl")
 include("plant/nomad.jl")
 include("plant/controller.jl")
 include("plant/ukf_estimator.jl")
+include("plant/baseline.jl")
 include("plant/state_io.jl")
 include("gp/data.jl")
 include("gp/sparse.jl")
@@ -133,6 +134,7 @@ export Observation, InputPiece, RecordedPoint, CycleRecord, run_cycle
 export write_states, read_state
 # Item 7a of the official runs: the u_ss(d) map (docs/plans/mpc-official-runs.md, Secs. 3.7, 10).
 export UssMap, read_uss_map, map_lookup
+export BaselinePolicy, read_uss_snapshot, uss_snapshot_text, initial_baseline_state, map_cell, level_span
 
 # Refinement analysis of X1 (W7).
 export refinement_ratios, refinement_differences, apparent_order, extrapolated_value, approximate_relative_error

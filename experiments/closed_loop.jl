@@ -5,7 +5,9 @@
 # readers are not moved; decision A of 2026-12-18). The rung is the fixed nominal plant
 # (`NominalPolicy`), re-planning at the decision points of [timing], or one decision at its
 # start, by the physics-only controller (W26) on the controller model of [controller]
-# (the case's parameters with the run's operating departures, without its mismatch).
+# (the case's parameters with the run's operating departures, without its mismatch), or the
+# baseline: one lookup of the steady-state map of [baseline] per cycle (`BaselinePolicy`;
+# harness plan amendment 3 of 2026-12-30), with no controller model, pool or estimator.
 # The estimator is [estimator] kind: FullState (the plant state through the mapping, W16),
 # NoCorrection, or the unscented filter (filter plan W34, with its [estimator.ukf] table;
 # its per-update diagnostics go to filter_updates.csv). Each starts from the controller model's own
@@ -29,9 +31,10 @@ const LOADED = time()
     CLOSED_LOOP_TABLES -> Tuple
 
 The tables a closed-loop config adds to those of an mpc_training config; `[delay_model]`
-is optional (W37).
+is optional (W37), and `[baseline]` is read with the baseline rung only (harness plan
+amendment 3 of 2026-12-30).
 """
-const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung", "delay_model")
+const CLOSED_LOOP_TABLES = ("estimator", "controller", "rung", "delay_model", "baseline")
 
 """
     RUN_STOP_ENTRIES -> Tuple
@@ -81,12 +84,15 @@ const CONTROLLER_ENTRIES = ("Pu_min", "omega", "t_ads_scale", "P_I_scale", "work
 const SEARCH_ENTRIES = ("max_evaluations", "initial_frame_size", "min_mesh_size", "direction_type", "block_size")
 
 """
-    ESTIMATOR_KINDS, RUNG_KINDS -> Tuple
+    ESTIMATOR_KINDS, RUNG_KINDS, BASELINE_ENTRIES -> Tuple
 
-The values of `[estimator] kind` and `[rung] kind`.
+The values of `[estimator] kind` and `[rung] kind`, and the entries of `[baseline]`: the
+snapshot pair's `map` and `levels` files (paths relative to the repository root;
+tools/uss_map_snapshot.jl) and the `target` (harness plan amendment 3, details 9 (d)).
 """
 const ESTIMATOR_KINDS = ("full_state", "no_correction", "ukf")
-const RUNG_KINDS = ("nominal", "replanning", "single")
+const RUNG_KINDS = ("nominal", "replanning", "single", "baseline")
+const BASELINE_ENTRIES = ("map", "levels", "target")
 
 """
     UKF_ENTRIES, UKF_NOISE_ENTRIES -> Tuple
@@ -307,14 +313,16 @@ kinds), whose decision points `check_ukf_timing` checks and which refuses `[timi
 "modelled"` until the delay model counts the filter's updates (closed-loop plan Sec. 3,
 Row 11a); `state_access`, derived
 (`check_state_access`); `timing`, the rung's (`:nominal` none, `:replanning` the
-[timing] of the training tables, checked by `check_closed_loop_timing`, `:single` one point
-at tau = 0, the start of adsorption); `p_controller`, the case's parameters with the run's operating departures
+[timing] of the training tables, checked by `check_closed_loop_timing`, `:single` and
+`:baseline` one point at tau = 0, the start of adsorption; the baseline rung refuses any
+`[timing] delay` but "fixed"); `p_controller`, the case's parameters with the run's operating departures
 only; `controller_numerics`; `controller_css` (as mpc_training's `css`); `controller`, the
 `ControllerSettings` with a placeholder NOMAD seed (each decision's is `decision_seed`) and
 the extra NOMAD parameters of `[controller.search.extra]`, checked by `NomadSettings`;
 `workers`; `delay_model`, the `DelayModel` of `[delay_model]` under `[timing] delay =
 "modelled"` (`delay_model_settings`), else `nothing`; `stop`, the run-time stop of `[run]`
-(`run_stop_settings`), `nothing` without one. `[timing] delay` and the stop's `[run]`
+(`run_stop_settings`), `nothing` without one; `baseline`, the baseline rung's
+`BaselinePolicy` (`baseline_settings`), else `nothing`. `[timing] delay` and the stop's `[run]`
 entries are removed before the training reader sees its tables (`plant_config`). `ArgumentError` naming the table, entry and value for every violation, before any
 run directory is made, including a temperature position outside the controller grid's
 cell centres (`check_controller_positions`).
@@ -335,13 +343,21 @@ function closed_loop_settings(config::AbstractDict)
     state_access = check_state_access(estimator, estimator === :full_state)
 
     rung = TRAINING.choice(TRAINING.exact_table(config, "rung", ("kind",)), "kind", RUNG_KINDS; table_name = "rung")
+    # The baseline's plan takes effect at tau + t_solve: a lookup has no solve to model
+    # (harness plan amendment 3, change 8 (A) of 2026-12-31).
+    rung === :baseline && delay !== :fixed && throw(
+        ArgumentError(
+            "[timing] delay = \"$delay\" is refused with [rung] kind = \"baseline\": the baseline's plan takes effect " *
+                "at tau + t_solve, the fixed delay",
+        ),
+    )
     t = training.timing
     timing = if rung === :nominal
         no_decision_timing(; min_gap = t.min_gap)
     elseif rung === :replanning
         check_closed_loop_timing(t)
     else
-        # The timing-variant rung decides once, at the start of adsorption (tau = 0; Sec. 2.4).
+        # The timing-variant and baseline rungs decide once, at the start of adsorption (tau = 0; Sec. 2.4).
         single_decision_timing(; start = zero(t.start), t_solve = t.t_solve, min_gap = t.min_gap)
     end
 
@@ -395,10 +411,39 @@ function closed_loop_settings(config::AbstractDict)
     else
         nothing
     end
+    baseline = baseline_settings(config, rung, p_controller.operating)
     return (;
         training, estimator, rung, state_access, timing, p_controller, controller_numerics = numerics, controller_css,
-        controller, workers, delay_model, ukf, stop,
+        controller, workers, delay_model, ukf, stop, baseline,
     )
+end
+
+"""
+    baseline_settings(config::AbstractDict, rung::Symbol, operating::OperatingParameters; repository::AbstractString = CO2CaptureAdsorptionModels.package_root()) -> Union{Nothing, BaselinePolicy}
+
+The baseline rung's `BaselinePolicy` from `[baseline]` (`BASELINE_ENTRIES`): the snapshot
+pair `map` and `levels` (`read_uss_snapshot`, paths relative to `repository`) at `target`,
+with the controller's `operating` parameters, whose v_feed must be the snapshot's
+reference; `nothing` for any other rung. `ArgumentError` naming the table and entry for
+`[baseline]` missing with the baseline rung or given with another, an unknown or missing
+entry, a value that is not text, and the errors of `read_uss_snapshot` and
+`BaselinePolicy` (a body not matching its hash, a pending target, another reference
+v_feed), all before any run directory. Harness plan amendment 3, changes 8, details 9 (b), (d).
+"""
+function baseline_settings(
+        config::AbstractDict, rung::Symbol, operating::OperatingParameters; repository::AbstractString = CO2CaptureAdsorptionModels.package_root(),
+    )
+    if rung !== :baseline
+        haskey(config, "baseline") && throw(ArgumentError("[baseline] is read only with [rung] kind = \"baseline\", got kind = \"$rung\""))
+        return nothing
+    end
+    haskey(config, "baseline") || throw(ArgumentError("[rung] kind = \"baseline\" needs a [baseline] table (map, levels, target)"))
+    table = TRAINING.exact_table(config, "baseline", BASELINE_ENTRIES)
+    for name in BASELINE_ENTRIES
+        table[name] isa AbstractString || throw(ArgumentError("[baseline] $name must be text, got $(repr(table[name]))"))
+    end
+    snapshot = read_uss_snapshot(joinpath(repository, table["map"]), joinpath(repository, table["levels"]))
+    return BaselinePolicy(snapshot, operating; target = table["target"])
 end
 
 """
@@ -682,7 +727,10 @@ The columns of `cycles.csv`, `decisions.csv`, `candidates.csv`, `estimates.csv`,
 y and q are relative, 1). W35's columns follow the earlier ones, which keep their places
 (closed-loop plan Sec. 3, W35), and so do W37's `d_s` (the decision's modelled delay, or
 t_solve under (a′), s) and `early_effect` (`early_effect` of the plan in force at tau) in
-`decisions.csv`.
+`decisions.csv`; and so do the baseline rung's `clamped`, `map_P_I_level_span`,
+`y_feed_hat` and `flow_factor_hat` (the lookup's clamp flag, the P_I level span of its cell,
+its feed y_feed and flow factor, 1; empty for the other rungs; harness plan amendment 3,
+design 6, details 9 (a)).
 """
 const CYCLE_COLUMNS = [
     "cycle", "warmup", "t_run_start_s", "t_run_end_s", "t_ads_s", "P_I_Pa", "source", "upper_bound", "merged",
@@ -691,7 +739,8 @@ const CYCLE_COLUMNS = [
 ]
 const DECISION_COLUMNS = [
     "cycle", "warmup", "point", "tau_s", "status", "reason", "plan_t_ads_s", "plan_P_I_Pa", "Pu", "Re", "beta", "Re_omega",
-    "infeasible", "candidates", "failed", "nomad_status", "causal", "d_s", "early_effect",
+    "infeasible", "candidates", "failed", "nomad_status", "causal", "d_s", "early_effect", "clamped",
+    "map_P_I_level_span", "y_feed_hat", "flow_factor_hat",
 ]
 const CANDIDATE_COLUMNS = ["cycle", "point", "tau_s", "block", "t_ads_s", "P_I_Pa", "ok", "Pu", "Re", "beta", "Re_omega", "reason"]
 const ESTIMATE_COLUMNS = [
@@ -768,7 +817,7 @@ function filter_update_rows(
 end
 
 """
-    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector; diagnostics::AbstractVector = [], last_cycle::Bool = record.cycle == settings.training.cycles) -> Nothing
+    write_closed_loop_cycle(run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel}, record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector, cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real, pending::AbstractVector; diagnostics::AbstractVector = [], last_cycle::Bool = record.cycle == settings.training.cycles, lookups::AbstractVector = []) -> Nothing
 
 Appends the rows of the cycle `record` to the run's tables: its cycle row; per decision
 point its decision row (with the chosen candidate's prediction), candidates, timing
@@ -786,12 +835,17 @@ for the unscented filter, each call's rows of `filter_updates.csv` (`filter_upda
 the estimate and of the plant state at the call, their bed and wall energies summed over
 the cells (J; `bed_energy`, `wall_energy`) and, for `FullState`, whose estimate is
 `restrict_state` of that plant state, `pressure_gap` (Pa; NaN for other estimators).
+`lookups` are the baseline rung's, one per decision point of the cycle (`BaselinePolicy`):
+each fills its decision row's last four columns and writes a decision_timing.csv row whose
+`search_s` is the lookup's wall time (s), the other times empty (harness plan amendment 3,
+details 9 (a), (c)).
 """
 function write_closed_loop_cycle(
         run::CO2CaptureAdsorptionModels.Run, settings::NamedTuple, model::CycleModel, estimator_model::Union{Nothing, CycleModel},
         record::CycleRecord, searches::AbstractVector, controllers::AbstractVector, timings::AbstractVector,
         cycle_end_timing::Union{Nothing, NamedTuple}, wall_s::Real, load_1min_start::Real, load_1min_end::Real,
         pending::AbstractVector; diagnostics::AbstractVector = [], last_cycle::Bool = record.cycle == settings.training.cycles,
+        lookups::AbstractVector = [],
     )
     t, csv_line = settings.training, TRAINING.csv_line
     k, omega = record.cycle, settings.controller.omega
@@ -812,6 +866,7 @@ function write_closed_loop_cycle(
     timing_k = settings.timing
     for (j, plan_record) in enumerate(record.plans)
         search = j <= length(searches) ? searches[j] : nothing
+        lookup = j <= length(lookups) ? lookups[j] : nothing
         chosen = search === nothing ? nothing : chosen_candidate(search)
         plan = plan_record.plan
         d = plan_record.delay === nothing ? timing_k.t_solve : plan_record.delay
@@ -827,10 +882,13 @@ function write_closed_loop_cycle(
                     chosen === nothing ? "" : chosen.beta, chosen === nothing ? "" : chosen.Re_omega,
                     search === nothing ? "" : search.infeasible, search === nothing ? 0 : length(search.rows),
                     search === nothing ? 0 : count(r -> !r.ok, search.rows), search === nothing ? "" : search.status, true, d,
-                    early,
+                    early, (lookup === nothing ? fill("", 4) : Any[lookup.clamped, lookup.span, lookup.y_feed, lookup.flow_factor])...,
                 ],
             ),
         )
+        if lookup !== nothing
+            append_output(run, "decision_timing.csv", csv_line(Any[k, j, "", lookup.wall_s, Threads.nthreads(), "", ""]))
+        end
         search === nothing && continue
         rows = [
             csv_line(Any[k, j, plan_record.tau, r.block, r.t_ads, r.P_I, r.ok, r.Pu, r.Re, r.beta, r.Re_omega, quoted(r.reason)])
@@ -892,7 +950,8 @@ before the run directory is made): the plant's start ([initial]), written to
 the controller model's Newton start (`controller_start`, written to `controller_start.bin`)
 given to the estimator of [estimator] kind (`FullState`, `NoCorrection` or, with the
 policy's own pool, `UnscentedFilter`, on the controller model), a worker pool of
-`workers` controller models and `ClosedLoopPolicy` with the run's seed; then
+`workers` controller models and `ClosedLoopPolicy` with the run's seed; for the baseline
+rung, the settings' `BaselinePolicy` and nothing else; then
 `cycles` cycles of `harness_cycle`, each followed by `end_cycle`, the causality check of
 its decision points (`check_cycle_causal`) and its rows. With a run-time stop (`settings.stop`)
 the run ends after the cycle `stop_cycle` gives, and reaching `cycles` before it is an error
@@ -909,7 +968,9 @@ function main(config_path::AbstractString)
     model = TRAINING.training_model(t)
     plant_process = t.initial === :newton ?
         cycle_process(t.p; ncells = t.ncells, t.numerics.max_dt, t.numerics.first_dt, t.css.keep_step_pattern) : nothing
-    controlled = settings.rung !== :nominal
+    # The baseline rung builds no controller model, worker pool or estimator (harness plan amendment 3, design 1).
+    baseline = settings.rung === :baseline
+    controlled = !(settings.rung in (:nominal, :baseline))
     estimator_model = controlled ? controller_model(settings) : nothing
     pool = nothing
     try
@@ -958,6 +1019,9 @@ function main(config_path::AbstractString)
                 settings.delay_model,
             )
             policy_state = initial_closed_loop_state(policy, start, position)
+        elseif baseline
+            policy = settings.baseline
+            policy_state = initial_baseline_state(policy)
         end
         t_run, pending = 0.0, Tuple[]
         stop, t_starts, t_ends, stopped = settings.stop, Float64[], Float64[], false
@@ -965,10 +1029,11 @@ function main(config_path::AbstractString)
             searches_before = controlled ? length(policy_state.searches) : 0
             controllers_before = controlled ? length(policy_state.controllers) : 0
             diagnostics_before = controlled ? length(policy_state.diagnostics) : 0
+            lookups_before = baseline ? length(policy_state.lookups) : 0
             load_1min_start = Sys.loadavg()[1]
             started = time()
             state, next, policy_state, record = harness_cycle(settings, model, state, position, policy, policy_state; feed = trajectory, t_run)
-            if controlled
+            if controlled || baseline
                 policy_state = end_cycle(policy, policy_state, record, next)
             end
             load_1min_end = Sys.loadavg()[1]
@@ -979,12 +1044,13 @@ function main(config_path::AbstractString)
             timings = controlled ? policy_state.timings[(searches_before + 1):end] : NamedTuple[]
             cycle_end_timing = controlled ? last(policy_state.cycle_end_timings) : nothing
             diagnostics = controlled ? policy_state.diagnostics[(diagnostics_before + 1):end] : Any[]
+            lookups = baseline ? policy_state.lookups[(lookups_before + 1):end] : NamedTuple[]
             push!(t_starts, record.t_run)
             push!(t_ends, record.t_run_end)
             stopped = stop !== nothing && stop_cycle(stop.score_end_s, stop.end_hold_cycles, t_starts, t_ends) !== nothing
             write_closed_loop_cycle(
                 run, settings, model, estimator_model, record, searches, controllers, timings, cycle_end_timing, wall_s,
-                load_1min_start, load_1min_end, pending; diagnostics, last_cycle = stopped || k == t.cycles,
+                load_1min_start, load_1min_end, pending; diagnostics, last_cycle = stopped || k == t.cycles, lookups,
             )
             position, t_run = next, record.t_run_end
             stopped && break
