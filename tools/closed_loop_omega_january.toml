@@ -1,0 +1,6 @@
+# Written by tools/closed_loop_january_inputs.jl from results/omega_report_20261221T164918.024Z_0cea9f0/omega.toml; do not edit.
+# omega of the January configs (Sec. 6.1, decision C).
+form = "constant"
+omega = 0.7581903141550147
+omega_toml_sha256 = "947e17871a2d6d5a96a5905ee244285b70eee9cfa6888e87ce28442ed72049dc"
+run_id = "omega_report_20261221T164918.024Z_0cea9f0"

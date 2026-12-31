@@ -1,0 +1,214 @@
+# Design file of the January closed-loop Monte Carlo (docs/plans/mpc-january-monte-carlo.md,
+# Secs. 3.1-3.3, 3.9, 4 and 6.1; C1 and C5, test list and decisions agreed with the user on
+# 2026-12-31). tools/closed_loop_configs.jl (kind = "january") turns it into one run config
+# of experiments/closed_loop.jl per member, a run list and one cluster array manifest per
+# block in experiments/configs/closed_loop/january/:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_january.toml experiments/configs/closed_loop/january
+#
+# Its two tracked inputs, the omega copy and the cost copy, are written from the kept runs
+# named under [omega] and [cost] by
+#
+#     julia --project tools/closed_loop_january_inputs.jl tools/closed_loop_design_january.toml results
+#
+# Each member is the base (a launch test-class config: the plant's numerics, Newton start,
+# bounds, recording, measurements and the feed family) with its plant's mismatch, its seed
+# slot's seed, the design's [run] and window, t_solve and the drawn delay from the January
+# timing copy, the design's [controller] with its rung's omega, and its rung and estimator.
+# Times in s, pressures in Pa, fractions and factors dimensionless, memory in bytes.
+kind = "january"
+set = "january"
+base = "experiments/configs/mpc_training/launch/mpc_train_launch_test_r23.toml"
+# The launch design, whose [[plants]] stream the new draws continue (question 1 (c)).
+launch_design = "tools/mpc_training_design_launch.toml"
+# The launch run list, whose per-plant factors the seen plants carry (JC1, JC2).
+launch_run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+provisional = [
+    "run.warmup_cycles", "controller.t_ads_scale", "controller.P_I_scale", "controller.numerics", "controller.search",
+    "cluster.memory_bytes",
+]
+# R3 (the map baseline) is added once its pull request has merged (JC7).
+baseline = false
+
+# The new draws (question 1 (c)), appended in memory after the launch's nine plants, in this
+# order; the launch design file is not changed.
+[[new_plants]]
+name = "mild5"
+level = "mild"
+
+[[new_plants]]
+name = "severe5"
+level = "severe"
+
+# The 5 warm-up cycles of the launch (Sec. 2); [run] cycles is the member's cycle limit,
+# written by the tool from the window.
+[run]
+warmup_cycles = 5
+states_cycles_per_file = 10
+
+# Sec. 3.3, questions 2 (b), 5 (a), 6 (a), 7 (a): T_0 = 5 c_max; T_1 = T_0 + W c_nom with
+# W = 150 for the headline members and W = 250 for the objective comparison's members (R1,
+# R4 and R5 on the nominal plant and severe1, and the repeat), which also hold the feed
+# after T_1 for 100 cycles.
+[window]
+start_longest_cycles = 5
+scored_nominal_cycles = 150
+objective_scored_nominal_cycles = 250
+end_hold_cycles = 100
+objective_plants = ["nominal", "severe1"]
+objective_rungs = ["r1", "r4", "r5"]
+
+# t_solve (12 s) and the drawn delay from the January timing copy (harness plan, amendment 2
+# of 2026-12-30).
+[timing]
+t_solve_from = "january_snapshot"
+design = "tools/mpc_training_design_launch.toml"
+snapshot = "tools/closed_loop_t_solve_january.toml"
+
+# Decision C: omega through its tracked copy of the kept item 6 report.
+[omega]
+source_run = "omega_report_20261221T164918.024Z_0cea9f0"
+copy = "tools/closed_loop_omega_january.toml"
+
+# Decision B: the cost per cycle on one cluster core of the matching December member, through
+# its tracked copy; walltime = ceil(walltime_factor x cycle limit x cost x spacing / 3600) h,
+# spacing = replanning_spacing (January decides about every 8 s, phase B every 9 s) for
+# re-planning members and 1 otherwise, at most max_walltime_s (the 72 h QOS limit).
+[cost]
+copy = "tools/closed_loop_cost_january.toml"
+walltime_factor = 1.5
+replanning_spacing = 1.125
+max_walltime_s = 259200
+
+[[cost.sources]]
+key = "replanning_full_state"
+report = "closed_loop_report_20261223T081247.628Z_904dfd4"
+id = "r3"
+rung = "replanning"
+estimator = "full_state"
+
+[[cost.sources]]
+key = "replanning_no_correction"
+report = "closed_loop_report_20261223T081247.628Z_904dfd4"
+id = "r11"
+rung = "replanning"
+estimator = "no_correction"
+
+[[cost.sources]]
+key = "single"
+report = "closed_loop_report_20261223T081247.628Z_904dfd4"
+id = "r4"
+rung = "single"
+estimator = "full_state"
+
+[[cost.sources]]
+key = "nominal"
+report = "closed_loop_report_20261220T093856.525Z_d021d29"
+id = "r5"
+rung = "nominal"
+estimator = "no_correction"
+
+# Sec. 2: the controller of phase B at the January search (current search, block 4, the
+# W21c timing's), one worker per cluster member; omega is set per rung.
+[controller]
+Pu_min = 0.9
+t_ads_scale = 20.0
+P_I_scale = 20000.0
+workers = 1
+
+[controller.numerics]
+ncells = 30
+max_dt = 1.0
+first_dt = 0.05
+min_dt = 0.015625
+nonlinear_tolerance = 1e-6
+simulator = "fresh"
+
+[controller.search]
+max_evaluations = 20
+initial_frame_size = [0.5, 0.5]
+min_mesh_size = [0.01, 0.01]
+direction_type = "ORTHO N+1 QUAD"
+block_size = 4
+
+# Sec. 4: 8 GiB, the pilot's request; walltime per block from [cost].
+[cluster]
+memory_bytes = 8589934592
+
+# Seed slots s1-s4 (questions 3 (a), 4 (b)): slot j tries starts[j] + i, i = 0 to
+# attempts - 1, and takes the first whose parametric feed draw the class range accepts; the
+# four seeds must be none of the seeds of the configs and run lists in clear_of.
+[seeds]
+attempts = 200
+starts = [140001, 141001, 142001, 143001]
+clear_of = [
+    "experiments/configs/mpc_training/launch/run_list.toml",
+    "experiments/configs/closed_loop/pilot",
+    "experiments/configs/closed_loop/phase_b",
+    "experiments/configs/closed_loop/phase_b_check",
+    "experiments/configs/closed_loop/w21c",
+    "experiments/configs/closed_loop/w21c_12s",
+    "experiments/configs/closed_loop/w21c_fallback",
+    "experiments/configs/closed_loop/w21c_smoke",
+    "experiments/configs/closed_loop/ukf_gate",
+    "experiments/configs/closed_loop/ukf_gate_short",
+    "experiments/configs/omega",
+]
+
+# Sec. 3.1: the 18 scenarios, a plant and its seed slots.
+[[scenarios]]
+plant = "nominal"
+slots = [1, 2, 3, 4]
+
+[[scenarios]]
+plant = "mild1"
+slots = [1, 2]
+
+[[scenarios]]
+plant = "mild5"
+slots = [1, 2, 3, 4]
+
+[[scenarios]]
+plant = "severe1"
+slots = [1, 2, 3, 4]
+
+[[scenarios]]
+plant = "severe5"
+slots = [1, 2, 3, 4]
+
+# Sec. 3.2: the rungs of the Mon 4 block. omega = "copy" reads the omega copy; a number is
+# the rung's own (R5: 0, C5). plants = "all" is every scenario.
+[[rungs]]
+name = "r1"
+rung = "nominal"
+estimators = ["no_correction"]
+plants = "all"
+omega = "copy"
+
+[[rungs]]
+name = "r4"
+rung = "replanning"
+estimators = ["full_state", "no_correction"]
+plants = "all"
+omega = "copy"
+
+[[rungs]]
+name = "r5"
+rung = "replanning"
+estimators = ["full_state", "no_correction"]
+plants = ["nominal", "severe1"]
+omega = 0.0
+
+[[rungs]]
+name = "r6"
+rung = "single"
+estimators = ["full_state", "no_correction"]
+plants = ["nominal", "severe1"]
+omega = "copy"
+
+# The repeat (Sec. 2, recorded): R4 on the nominal plant at s1 with NoCorrection.
+[repeat]
+rung = "r4"
+plant = "nominal"
+slot = 1
+estimator = "no_correction"

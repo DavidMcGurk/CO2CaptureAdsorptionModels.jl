@@ -47,6 +47,9 @@ const ARRAY = Module(:ClosedLoopArrayManifest)
 Base.include(ARRAY, joinpath(@__DIR__, "..", "experiments", "common", "array_manifest.jl"))
 const PREDICT_TIMING = Module(:PredictTimingScript)
 Base.include(PREDICT_TIMING, joinpath(@__DIR__, "..", "experiments", "predict_timing.jl"))
+# The launch's config tool, whose mismatch_factors draws the January plants (C1).
+const TRAINING_CONFIGS = Module(:TrainingConfigTool)
+Base.include(TRAINING_CONFIGS, joinpath(@__DIR__, "mpc_training_configs.jl"))
 
 const SCRIPT = "experiments/closed_loop.jl"
 const DESIGN_ENTRIES = ("set", "base", "provisional", "run", "timing", "controller", "decision_timing", "batch", "cluster", "seeds", "runs")
@@ -469,6 +472,7 @@ function main(design_path::AbstractString, output::AbstractString; repository::A
     design = TOML.parsefile(design_path)
     get(design, "kind", nothing) == "w21c" && return w21c_main(design_path, output; repository)
     get(design, "kind", nothing) == "ukf_gate" && return ukf_gate_main(design_path, output; repository)
+    get(design, "kind", nothing) == "january" && return january_main(design_path, output; repository)
     (isdir(output) && !isempty(readdir(output))) &&
         throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
     source = "tools/" * basename(design_path)
@@ -1197,6 +1201,473 @@ function ukf_gate_main(design_path::AbstractString, output::AbstractString; repo
         Base.invokelatest(ARRAY.job_resources, TOML.parse(manifest))
         path = joinpath(mkpath(joinpath(g.directory, "cluster")), "closed_loop_$(g.set).toml")
         write(path, generated_note(source) * "\n" * "# Array manifest of the UKF gate's runs, set $(g.set) (experiments/cluster/README.md).\n" * manifest)
+        push!(written, path)
+    end
+    return written
+end
+
+# January's configs (docs/plans/mpc-january-monte-carlo.md, Secs. 3.1-3.3, 3.9, 4 and 6.1; C1
+# and C5, agreed with the user on 2026-12-31): a design with `kind = "january"`, written by
+# `january_main`, checked by tests JC1-JC15 of test/closed_loop_january_configs.jl.
+const JANUARY_DESIGN_ENTRIES = (
+    "kind", "set", "base", "launch_design", "launch_run_list", "provisional", "baseline", "new_plants", "run", "window",
+    "timing", "omega", "cost", "controller", "cluster", "seeds", "scenarios", "rungs", "repeat",
+)
+const JANUARY_RUN_ENTRIES = ("warmup_cycles", "states_cycles_per_file")
+const JANUARY_WINDOW_ENTRIES = (
+    "start_longest_cycles", "scored_nominal_cycles", "objective_scored_nominal_cycles", "end_hold_cycles", "objective_plants",
+    "objective_rungs",
+)
+const JANUARY_OMEGA_ENTRIES = ("source_run", "copy")
+const JANUARY_COST_ENTRIES = ("copy", "walltime_factor", "replanning_spacing", "max_walltime_s", "sources")
+const JANUARY_CONTROLLER_ENTRIES = ("Pu_min", "t_ads_scale", "P_I_scale", "workers", "numerics", "search")
+const JANUARY_CLUSTER_ENTRIES = ("memory_bytes",)
+const JANUARY_SEEDS_ENTRIES = ("attempts", "starts", "clear_of")
+const JANUARY_SCENARIO_ENTRIES = ("plant", "slots")
+const JANUARY_RUNG_ENTRIES = ("name", "rung", "estimators", "plants", "omega")
+const JANUARY_REPEAT_ENTRIES = ("rung", "plant", "slot", "estimator")
+const JANUARY_ESTIMATOR_SHORT = Dict("full_state" => "fs", "no_correction" => "nc")
+
+"""
+    january_window(c_max::Real, c_min::Real, c_nom::Real; start_longest_cycles::Integer, scored_nominal_cycles::Integer, end_hold_cycles::Integer) -> NamedTuple
+
+`(; score_start, score_end, cycles)`: the scoring window of a member (s) and its cycle limit,
+from the longest, shortest and nominal cycles (s): T_0 = `start_longest_cycles` c_max,
+T_1 = T_0 + `scored_nominal_cycles` c_nom, and the limit ceil(T_1 / c_min) +
+`end_hold_cycles`, which no run can pass before its stop (every cycle lasts at least
+c_min). January plan Sec. 3.3, questions 2, 5 and 7.
+"""
+function january_window(
+        c_max::Real, c_min::Real, c_nom::Real; start_longest_cycles::Integer, scored_nominal_cycles::Integer,
+        end_hold_cycles::Integer,
+    )
+    score_start = start_longest_cycles * c_max
+    score_end = score_start + scored_nominal_cycles * c_nom
+    return (; score_start, score_end, cycles = ceil(Int, score_end / c_min) + end_hold_cycles)
+end
+
+"""
+    january_feed_duration(limits::AbstractVector{<:Integer}, c_max::Real) -> Real
+
+The feed duration (s) every January member carries: the longest cycle limit times the
+longest cycle `c_max` (s), so that every member's feed covers its longest possible run and
+all members of a seed draw the same feed (the draw depends on the duration).
+"""
+january_feed_duration(limits::AbstractVector{<:Integer}, c_max::Real) = maximum(limits) * c_max
+
+"""
+    check_window_in_feed(score_end::Real, duration::Real) -> Nothing
+
+An `ArgumentError` naming both times in s unless the window's end `score_end` lies before
+the feed's end `duration`.
+"""
+function check_window_in_feed(score_end::Real, duration::Real)
+    score_end < duration ||
+        throw(ArgumentError("the scoring window ends at $score_end s, at or beyond the end of the feed, $duration s"))
+    return nothing
+end
+
+"""
+    held_feed_table(trajectory::CO2CaptureAdsorptionModels.FeedTrajectory, hold::Tuple{Real, Real}, score_end::Real) -> NamedTuple
+
+`(; t, y_feed, flow_factor, t_end)`, the `[feed]` table of a member whose feed is held after
+its window (January plan Sec. 3.3, question 6 (a)): the holds of `trajectory` that start
+before `score_end` (s), unchanged, so the hold in force at `score_end` ends there, then
+one hold from `score_end` at `hold` = (y_feed, flow factor) (1, 1) to the trajectory's end.
+"""
+function held_feed_table(trajectory::CO2CaptureAdsorptionModels.FeedTrajectory, hold::Tuple{Real, Real}, score_end::Real)
+    kept = findall(<(score_end), trajectory.t)
+    return (;
+        t = [trajectory.t[kept]; score_end], y_feed = [trajectory.y_feed[kept]; hold[1]],
+        flow_factor = [trajectory.flow_factor[kept]; hold[2]], t_end = trajectory.t_end,
+    )
+end
+
+"""
+    block_walltime_s(cycles::Integer, cost_per_cycle::Real, spacing::Real; walltime_factor::Real, max_walltime_s::Integer) -> Int
+
+The walltime (s) of a member by decision B (January plan Sec. 6.1): `walltime_factor` x
+`cycles` x `cost_per_cycle` (s) x `spacing`, rounded up to whole hours, at most
+`max_walltime_s`.
+"""
+function block_walltime_s(cycles::Integer, cost_per_cycle::Real, spacing::Real; walltime_factor::Real, max_walltime_s::Integer)
+    projected = walltime_factor * cycles * cost_per_cycle * spacing
+    return min(Int(cld(projected, 3600)) * 3600, max_walltime_s)
+end
+
+"""
+    january_plant_factors(launch::AbstractDict, new_plants::AbstractVector) -> Dict{String, Vector{Pair{String, Float64}}}
+
+The mismatch factors of the launch design `launch`'s plants and of `new_plants` (tables of
+`name` and `level`) appended after them, in memory: `mismatch_factors` of the launch's tool,
+so the new draws continue the design seed's stream (question 1 (c)). An `ArgumentError`
+naming a new plant whose name is already used.
+"""
+function january_plant_factors(launch::AbstractDict, new_plants::AbstractVector)
+    design = deepcopy(Dict{String, Any}(launch))
+    design["plants"] = [design["plants"]; [Dict{String, Any}(plant) for plant in new_plants]]
+    return Base.invokelatest(TRAINING_CONFIGS.mismatch_factors, design)
+end
+
+"""
+    january_departures(operating::AbstractDict, factors::AbstractVector) -> Dict{String, Any}
+
+`[departures]` of a member: the base's `operating` table and the plant's isotherm factors
+(`"isotherm.b_0.CO2" => factor`) as nested tables.
+"""
+function january_departures(operating::AbstractDict, factors::AbstractVector)
+    departures = Dict{String, Any}("operating" => deepcopy(Dict{String, Any}(operating)))
+    for (field, factor) in factors
+        parts = split(field, '.')
+        table = departures
+        for part in parts[1:(end - 1)]
+            table = get!(table, String(part), Dict{String, Any}())
+        end
+        table[String(last(parts))] = factor
+    end
+    return departures
+end
+
+"""
+    clear_of_seeds(path::AbstractString) -> Set{Int}
+
+The seeds of a `[seeds] clear_of` entry at the repository path `path`: a run list's
+`[[runs]]` seeds, or the `seed` of every config under a directory.
+"""
+function clear_of_seeds(path::AbstractString)
+    isfile(path) && return Set(run_list_seeds(path))
+    isdir(path) || throw(ArgumentError("[seeds] clear_of entry $(repr(path)) is neither a run list nor a directory"))
+    seeds = Set{Int}()
+    for (directory, _, names) in walkdir(path), name in filter(endswith(".toml"), names)
+        config = TOML.parsefile(joinpath(directory, name))
+        seed = get(config, "seed", nothing)
+        seed isa Integer && push!(seeds, seed)
+    end
+    return seeds
+end
+
+"""
+    january_copy(repository::AbstractString, path::AbstractString, what::AbstractString) -> Dict{String, Any}
+
+The tracked copy at the repository path `path`; an `ArgumentError` naming it (`what`) if it
+is missing.
+"""
+function january_copy(repository::AbstractString, path::AbstractString, what::AbstractString)
+    full = joinpath(repository, path)
+    isfile(full) || throw(ArgumentError("the $what copy $(repr(path)) is not a file of the repository; write it with tools/closed_loop_january_inputs.jl"))
+    return TOML.parsefile(full)
+end
+
+"""
+    january_members(design::AbstractDict, plants::AbstractVector{<:AbstractString}) -> Vector{NamedTuple}
+
+The members of the January design in order: per `[[rungs]]` entry, per scenario of its
+plants (in `[[scenarios]]` order), per slot, per estimator; then the repeat. Each `(; name,
+rung, kind, estimator, plant, slot, omega, repeat)`. `ArgumentError` naming an unknown
+plant, rung kind or estimator, a rung named twice, or a repeat matching no member.
+"""
+function january_members(design::AbstractDict, plants::AbstractVector{<:AbstractString})
+    scenarios = map(enumerate(design["scenarios"])) do (k, scenario)
+        CLOSED_LOOP.TRAINING.exact_table(Dict{String, Any}("s" => scenario), "s", JANUARY_SCENARIO_ENTRIES)
+        scenario["plant"] in plants || throw(ArgumentError("[[scenarios]] $k names the plant $(repr(scenario["plant"])), which is not a launch or new plant"))
+        (; plant = String(scenario["plant"]), slots = Int.(scenario["slots"]))
+    end
+    allunique(s.plant for s in scenarios) || throw(ArgumentError("a plant is given in more than one [[scenarios]] entry"))
+    slot_count = length(design["seeds"]["starts"])
+    for s in scenarios, slot in s.slots
+        1 <= slot <= slot_count || throw(ArgumentError("[[scenarios]] $(s.plant) names the slot $slot; the design has $slot_count seed slots"))
+    end
+    members = NamedTuple[]
+    names = String[]
+    for entry in design["rungs"]
+        CLOSED_LOOP.TRAINING.exact_table(Dict{String, Any}("r" => entry), "r", JANUARY_RUNG_ENTRIES)
+        rung = String(entry["name"])
+        rung in names && throw(ArgumentError("[[rungs]] name $(repr(rung)) is given twice"))
+        push!(names, rung)
+        kind = String(entry["rung"])
+        kind in ("nominal", "replanning", "single") || throw(ArgumentError("[[rungs]] $rung has the rung kind $(repr(kind)); January builds nominal, replanning and single"))
+        estimators = String.(entry["estimators"])
+        all(in(keys(JANUARY_ESTIMATOR_SHORT)), estimators) && allunique(estimators) && !isempty(estimators) ||
+            throw(ArgumentError("[[rungs]] $rung estimators must be distinct among $(join(sort!(collect(keys(JANUARY_ESTIMATOR_SHORT))), ", ")), got $(estimators)"))
+        chosen = entry["plants"] == "all" ? [s.plant for s in scenarios] : String.(entry["plants"])
+        for plant in chosen
+            any(s -> s.plant == plant, scenarios) || throw(ArgumentError("[[rungs]] $rung names the plant $(repr(plant)), which has no [[scenarios]] entry"))
+        end
+        omega = entry["omega"]
+        (omega == "copy" || (omega isa Real && !(omega isa Bool))) ||
+            throw(ArgumentError("[[rungs]] $rung omega must be \"copy\" or a number, got $(repr(omega))"))
+        for s in scenarios
+            s.plant in chosen || continue
+            for slot in s.slots, estimator in estimators
+                suffix = length(estimators) > 1 ? "_" * JANUARY_ESTIMATOR_SHORT[estimator] : ""
+                push!(members, (; name = "$(rung)_$(s.plant)_s$(slot)$suffix", rung, kind, estimator, plant = s.plant, slot, omega, repeat = false))
+            end
+        end
+    end
+    repeat = design["repeat"]
+    CLOSED_LOOP.TRAINING.exact_table(design, "repeat", JANUARY_REPEAT_ENTRIES)
+    matches = [m for m in members if (m.rung, m.plant, m.slot, m.estimator) == (repeat["rung"], repeat["plant"], repeat["slot"], repeat["estimator"])]
+    length(matches) == 1 || throw(ArgumentError("[repeat] matches $(length(matches)) members, not one"))
+    partner = only(matches)
+    push!(members, merge(partner, (; name = partner.name * "_repeat", repeat = true)))
+    return members
+end
+
+"""
+    january_config(base::AbstractDict, design::AbstractDict, member::NamedTuple; departures::AbstractDict, omega::Real, t::NamedTuple, run::AbstractDict, feed::AbstractDict, seed::Integer) -> Dict{String, Any}
+
+The config of a January member: `base` without `[excitation]` and `[layout]`, with `run`,
+fine = coarse = t_solve (`t`) in `[timing]` and, for re-planning and single, the drawn
+delay `[timing] delay = "drawn"` with `t.delay_model`; its estimator and rung kind; the
+design's `[controller]` with `omega` and the base's `[css]`; `departures`, `feed` and
+`seed`.
+"""
+function january_config(
+        base::AbstractDict, design::AbstractDict, member::NamedTuple; departures::AbstractDict, omega::Real, t::NamedTuple,
+        run::AbstractDict, feed::AbstractDict, seed::Integer,
+    )
+    config = deepcopy(Dict{String, Any}(name => value for (name, value) in base if !(name in ("excitation", "layout"))))
+    config["run"] = deepcopy(Dict{String, Any}(run))
+    config["timing"]["fine"] = t.t_solve
+    config["timing"]["coarse"] = t.t_solve
+    config["timing"]["t_solve"] = t.t_solve
+    if member.kind != "nominal"
+        config["timing"]["delay"] = "drawn"
+        config["delay_model"] = deepcopy(Dict{String, Any}(t.delay_model))
+    end
+    config["estimator"] = Dict{String, Any}("kind" => member.estimator)
+    config["rung"] = Dict{String, Any}("kind" => member.kind)
+    controller = deepcopy(Dict{String, Any}(design["controller"]))
+    controller["omega"] = Float64(omega)
+    controller["css"] = deepcopy(base["css"])
+    config["controller"] = controller
+    config["departures"] = deepcopy(Dict{String, Any}(departures))
+    config["feed"] = deepcopy(Dict{String, Any}(feed))
+    config["seed"] = seed
+    return config
+end
+
+"""
+    january_design(design::AbstractDict, repository::AbstractString) -> NamedTuple
+
+The checked January design and its inputs, before anything is written: the base, the plant
+factors, t_solve and the drawn delay (`january_t_solve`), omega and the costs from their
+tracked copies, the cycles, windows and common feed duration, the seed slots, and the
+members. `ArgumentError` for an unknown or missing entry, `baseline = true` (R3 waits for its
+pull request), a copy whose source is not the design's, an omega copy not of the constant
+form, a snapshot without the drawn delay, a seed slot with no accepted candidate, a slot's
+seed in `clear_of` or another slot's, and a window at or beyond the feed's end.
+"""
+function january_design(design::AbstractDict, repository::AbstractString)
+    CLOSED_LOOP.TRAINING.check_known_entries(design, JANUARY_DESIGN_ENTRIES; table_name = "design")
+    missing_entries = [e for e in JANUARY_DESIGN_ENTRIES if !haskey(design, e)]
+    isempty(missing_entries) || throw(ArgumentError("the January design lacks $(join(missing_entries, ", "))"))
+    design["baseline"] === false || throw(ArgumentError("baseline = $(repr(design["baseline"])): R3's configs wait for the baseline rung's pull request"))
+    run_table = design_table(design, "run", JANUARY_RUN_ENTRIES)
+    window = design_table(design, "window", JANUARY_WINDOW_ENTRIES)
+    timing = design_table(design, "timing", TIMING_ENTRIES)
+    timing["t_solve_from"] == "january_snapshot" || throw(ArgumentError("[timing] t_solve_from must be \"january_snapshot\" in a January design"))
+    omega_table = design_table(design, "omega", JANUARY_OMEGA_ENTRIES)
+    cost_table = design_table(design, "cost", JANUARY_COST_ENTRIES)
+    design_table(design, "controller", JANUARY_CONTROLLER_ENTRIES)
+    cluster = design_table(design, "cluster", JANUARY_CLUSTER_ENTRIES)
+    seeds = design_table(design, "seeds", JANUARY_SEEDS_ENTRIES)
+
+    base_path = joinpath(repository, design["base"])
+    isfile(base_path) || throw(ArgumentError("base = $(repr(design["base"])) is not a file of the repository"))
+    base = TOML.parsefile(base_path)
+    launch = TOML.parsefile(joinpath(repository, design["launch_design"]))
+    factors = january_plant_factors(launch, design["new_plants"])
+    levels = Dict(String(p["name"]) => String(p["level"]) for p in [launch["plants"]; design["new_plants"]])
+    plants = [String(p["name"]) for p in [launch["plants"]; design["new_plants"]]]
+
+    check_january_search(timing, repository, design["controller"]["search"])
+    t = january_t_solve(timing, repository, (; timing = base["timing"], plant = base["numerics"], controller = design["controller"]["numerics"]))
+    (t.delay_model !== nothing && haskey(t.delay_model, "residuals")) ||
+        throw(ArgumentError("the January timing copy $(timing["snapshot"]) has no drawn delay; January's configs need it (harness plan amendment 2)"))
+
+    omega_copy = january_copy(repository, omega_table["copy"], "omega")
+    omega_copy["run_id"] == omega_table["source_run"] ||
+        throw(ArgumentError("the omega copy $(omega_table["copy"]) is of $(omega_copy["run_id"]), not [omega] source_run = $(omega_table["source_run"])"))
+    omega_copy["form"] == "constant" || throw(ArgumentError("the omega copy $(omega_table["copy"]) has form $(repr(omega_copy["form"])), not \"constant\""))
+    cost_copy = january_copy(repository, cost_table["copy"], "cost")
+    fields = ("key", "report", "id", "rung", "estimator")
+    [Dict(f => row[f] for f in fields) for row in cost_copy["costs"]] == [Dict(f => s[f] for f in fields) for s in cost_table["sources"]] ||
+        throw(ArgumentError("the cost copy $(cost_table["copy"]) does not hold the design's [[cost.sources]]; rewrite it with tools/closed_loop_january_inputs.jl"))
+    costs = Dict(String(row["key"]) => Float64(row["cost_per_cycle_s"]) for row in cost_copy["costs"])
+
+    members = january_members(design, plants)
+    for member in members
+        key = member.kind == "replanning" ? "replanning_$(member.estimator)" : member.kind
+        haskey(costs, key) || throw(ArgumentError("member $(member.name) needs the cost $(repr(key)), which [[cost.sources]] lacks"))
+    end
+
+    # The cycles from a probe config: the base under the design's controller (the plant
+    # mismatch does not change the step times or bounds).
+    probe_member = (; kind = "nominal", estimator = "no_correction")
+    probe = january_config(
+        base, design, probe_member; departures = base["departures"], omega = 0.0, t, run = base["run"], feed = base["feed"],
+        seed = CO2CaptureAdsorptionModels.config_seed(base),
+    )
+    probe_settings = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, probe)
+    o = probe_settings.training.p.operating
+    bounds = probe_settings.training.bounds
+    # Summed in the training reader's order (its longest run), so that the feed covers it exactly.
+    cycle = (t_ads::Real) -> o.t_press + t_ads + o.t_bd + o.t_evac
+    c_max, c_min, c_nom = cycle(bounds.t_ads_max), cycle(bounds.t_ads_min), cycle(probe_settings.p_controller.operating.t_ads)
+    window_of = (W::Integer, L::Integer) -> january_window(
+        c_max, c_min, c_nom; start_longest_cycles = window["start_longest_cycles"], scored_nominal_cycles = W, end_hold_cycles = L,
+    )
+    headline = window_of(window["scored_nominal_cycles"], 0)
+    objective = window_of(window["objective_scored_nominal_cycles"], window["end_hold_cycles"])
+    duration = january_feed_duration([headline.cycles, objective.cycles], c_max)
+    check_window_in_feed(headline.score_end, duration)
+    check_window_in_feed(objective.score_end, duration)
+
+    # The feed design at the common duration, and the seed of each slot.
+    feed = merge(deepcopy(Dict{String, Any}(base["feed"])), Dict{String, Any}("duration" => duration))
+    feed_probe = merge(probe, Dict{String, Any}("feed" => feed, "run" => merge(deepcopy(base["run"]), Dict{String, Any}("cycles" => objective.cycles))))
+    feed_design = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, feed_probe).training.feed.design
+    stream = (seed::Integer) -> CLOSED_LOOP.TRAINING.training_streams(Dict{String, Any}("seed" => seed)).feed
+    attempts = seeds["attempts"]
+    slots = map(enumerate(seeds["starts"])) do (j, start)
+        candidates = start:(start + attempts - 1)
+        accepted = try
+            accepted_feed_trajectory(stream, candidates, feed_design)
+        catch caught
+            caught isa ArgumentError || rethrow()
+            throw(ArgumentError("seed slot $j: none of the $attempts candidates from $start gives a feed draw inside the class range"))
+        end
+        (; slot = j, start, accepted.seed, accepted.rejections, accepted.trajectory)
+    end
+    allunique(s.seed for s in slots) || throw(ArgumentError("two seed slots take the same seed; change [seeds] starts"))
+    for list in seeds["clear_of"], s in slots
+        s.seed in clear_of_seeds(joinpath(repository, list)) &&
+            throw(ArgumentError("the seed $(s.seed) of slot $(s.slot) is a seed of $list; change [seeds] starts"))
+    end
+    return (;
+        base, factors, levels, t, omega = Float64(omega_copy["omega"]), omega_copy, costs, cost_table, cluster, run_table,
+        window, members, c_max, c_min, c_nom, headline, objective, duration, feed, feed_design, stream, slots,
+    )
+end
+
+"""
+    january_main(design_path::AbstractString, output::AbstractString; repository::AbstractString = CO2CaptureAdsorptionModels.package_root()) -> Vector{String}
+
+Write the January configs of the design at `design_path` into the empty or absent directory
+`output` and return the paths written: one `<stem>.toml` per member, checked by
+`closed_loop_settings`; `run_list.toml` (slots, plants, window, members, blocks); and one
+cluster array manifest `cluster/closed_loop_<set>_<block>.toml` per block, a block being
+the members of one rung and estimator with or without the hold (the repeat with its
+partner), its walltime by decision B. Nothing is written if the design is refused.
+"""
+function january_main(design_path::AbstractString, output::AbstractString; repository::AbstractString = CO2CaptureAdsorptionModels.package_root())
+    (isdir(output) && !isempty(readdir(output))) &&
+        throw(ArgumentError("the output directory $(repr(output)) is not empty; remove it first, so that no stale config is kept"))
+    design = TOML.parsefile(design_path)
+    source = "tools/" * basename(design_path)
+    d = january_design(design, repository)
+    set = String(design["set"])
+    window = d.window
+    provisional = String.(design["provisional"])
+    objective_member = (m::NamedTuple) -> m.repeat || (m.rung in window["objective_rungs"] && m.plant in window["objective_plants"])
+    generated = NamedTuple[]
+    for member in d.members
+        objective = objective_member(member)
+        w = objective ? d.objective : d.headline
+        L = objective ? Int(window["end_hold_cycles"]) : 0
+        run = Dict{String, Any}(
+            "cycles" => w.cycles, "warmup_cycles" => d.run_table["warmup_cycles"],
+            "states_cycles_per_file" => d.run_table["states_cycles_per_file"], "score_start_s" => w.score_start, "score_end_s" => w.score_end,
+        )
+        L > 0 && (run["end_hold_cycles"] = L)
+        slot = d.slots[member.slot]
+        feed = if objective
+            times, loads = CO2CaptureAdsorptionModels.load_schedule(d.stream(slot.seed), d.feed_design)
+            hold = CO2CaptureAdsorptionModels.load_relation(d.feed_design, CO2CaptureAdsorptionModels.load_at(times, loads, w.score_end))
+            table = held_feed_table(slot.trajectory, hold, w.score_end)
+            Dict{String, Any}("kind" => "table", "t" => table.t, "y_feed" => table.y_feed, "flow_factor" => table.flow_factor, "t_end" => table.t_end)
+        else
+            d.feed
+        end
+        omega = member.omega == "copy" ? d.omega : Float64(member.omega)
+        config = january_config(
+            d.base, design, member; departures = january_departures(d.base["departures"]["operating"], d.factors[member.plant]),
+            omega, d.t, run, feed, seed = slot.seed,
+        )
+        settings = Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
+        if member.kind == "replanning"
+            points = decision_points(config["timing"]["start"], d.t.t_solve, settings.p_controller.operating.t_ads)
+            points >= 2 || throw(ArgumentError("t_solve = $(d.t.t_solve) s leaves $points decision points before the nominal stop (Sec. 2.1)"))
+        end
+        header = [
+            "January closed-loop Monte Carlo (docs/plans/mpc-january-monte-carlo.md, Secs. 3.1-3.3 and 6.1), set $set; script $SCRIPT.",
+            "Numerics, Newton start, bounds, recording, measurements and the feed family from $(design["base"]).",
+            "Plant $(member.plant) ($(d.levels[member.plant])); seed slot s$(member.slot), seed $(slot.seed) (candidate $(slot.rejections + 1) from $(slot.start)).",
+            "Rung $(member.rung) ($(member.kind)), estimator $(member.estimator); omega $(member.omega == "copy" ? "from $(design["omega"]["copy"]) ($(d.omega_copy["run_id"]))" : "of the design ($omega)").",
+            "t_solve = $(d.t.t_solve) s ($(d.t.source)), label $(d.t.label)$(member.kind == "nominal" ? "" : "; the drawn delay of that copy").",
+            "Scoring window [$(w.score_start), $(w.score_end)] s; cycle limit $(w.cycles)$(L > 0 ? ", the last $L of them a hold on the feed held from the window's end" : "").",
+            "PROVISIONAL (January plan Sec. 2):",
+            ("  - " * item for item in provisional)...,
+        ]
+        cost_key = member.kind == "replanning" ? "replanning_$(member.estimator)" : member.kind
+        spacing = member.kind == "replanning" ? Float64(d.cost_table["replanning_spacing"]) : 1.0
+        walltime = block_walltime_s(
+            w.cycles, d.costs[cost_key], spacing; walltime_factor = d.cost_table["walltime_factor"], max_walltime_s = Int(d.cost_table["max_walltime_s"]),
+        )
+        rungs_estimators = only(e for e in design["rungs"] if e["name"] == member.rung)["estimators"]
+        block = member.rung * (length(rungs_estimators) > 1 ? "_" * JANUARY_ESTIMATOR_SHORT[member.estimator] : "") * (L > 0 ? "_hold" : "")
+        push!(generated, (; member, stem = "closed_loop_$(set)_$(member.name)", text = config_text(config, header, source), cycles = w.cycles, L, block, walltime, cost_key))
+    end
+    blocks = unique(g.block for g in generated)
+    config_path = (stem::AbstractString) -> "experiments/configs/closed_loop/$set/$stem.toml"
+    manifests = map(blocks) do block
+        mine = [g for g in generated if g.block == block]
+        job = Dict{String, Any}("memory_bytes" => d.cluster["memory_bytes"], "walltime_s" => maximum(g.walltime for g in mine))
+        text = ARRAY.array_manifest_text(CO2CaptureAdsorptionModels.config_seed(d.base), job, [(SCRIPT, config_path(g.stem), 1) for g in mine])
+        Base.invokelatest(ARRAY.job_resources, TOML.parse(text))
+        (; block, job, text, stems = [g.stem for g in mine])
+    end
+    run_list = Dict{String, Any}(
+        "set" => set, "seed" => CO2CaptureAdsorptionModels.config_seed(d.base), "t_solve_s" => d.t.t_solve,
+        "slots" => [Dict{String, Any}("slot" => s.slot, "start" => s.start, "seed" => s.seed, "rejections" => s.rejections) for s in d.slots],
+        "plants" => [
+            Dict{String, Any}("name" => name, "level" => d.levels[name], "departures" => Dict{String, Any}(d.factors[name]))
+                for name in unique(m.plant for m in d.members)
+        ],
+        "window" => Dict{String, Any}(
+            "c_max_s" => d.c_max, "c_min_s" => d.c_min, "c_nom_s" => d.c_nom, "score_start_s" => d.headline.score_start,
+            "headline_score_end_s" => d.headline.score_end, "objective_score_end_s" => d.objective.score_end, "feed_duration_s" => d.duration,
+        ),
+        "runs" => [
+            Dict{String, Any}(
+                "stem" => g.stem, "name" => g.member.name, "rung" => g.member.rung, "kind" => g.member.kind,
+                "estimator" => g.member.estimator, "plant" => g.member.plant, "slot" => g.member.slot, "repeat" => g.member.repeat,
+                "hold" => g.L > 0, "block" => g.block, "cycles" => g.cycles, "config" => config_path(g.stem),
+            ) for g in generated
+        ],
+        "blocks" => [
+            Dict{String, Any}("name" => m.block, "manifest" => "experiments/configs/closed_loop/$set/cluster/closed_loop_$(set)_$(m.block).toml", "walltime_s" => m.job["walltime_s"], "members" => length(m.stems))
+                for m in manifests
+        ],
+    )
+    written = String[]
+    mkpath(output)
+    for g in generated
+        path = joinpath(output, "$(g.stem).toml")
+        write(path, g.text)
+        push!(written, path)
+    end
+    path = joinpath(output, "run_list.toml")
+    write(path, generated_note(source) * "\n" * sprint(io -> TOML.print(io, run_list; sorted = true)))
+    push!(written, path)
+    cluster_directory = mkpath(joinpath(output, "cluster"))
+    for m in manifests
+        path = joinpath(cluster_directory, "closed_loop_$(set)_$(m.block).toml")
+        write(
+            path, generated_note(source) * "\n" * "# Array manifest of block $(m.block) of set $set (experiments/cluster/README.md); walltime by decision B of " *
+                "the January plan, Sec. 6.1, from $(design["cost"]["copy"]).\n" * m.text,
+        )
         push!(written, path)
     end
     return written
