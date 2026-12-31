@@ -834,23 +834,29 @@ end
     prediction_pilot = joinpath("experiments", "configs", "mpc_predictions", "pilot")
     prediction_labels = ["mpc_train_launch_test_r1-r1", "mpc_train_launch_training_r1-r1"]
     prediction_official = joinpath("experiments", "configs", "mpc_predictions", "official")
-    # The no_correction pilot (plan Sec. 4, W19 no-correction pass rows): the pilot's labels.
+    # The no_correction pilot (plan Sec. 4, W19 no-correction pass rows): the pilot's labels;
+    # the no_correction official set (rows of 2026-12-31): the official set's labels.
     prediction_open = joinpath("experiments", "configs", "mpc_predictions", "pilot_no_correction")
+    prediction_official_open = joinpath("experiments", "configs", "mpc_predictions", "official_no_correction")
     launch_manifest = TOML.parsefile(joinpath(root, "experiments", "configs", "mpc_training", "launch", "cluster", "mpc_training_launch.toml"))
     official_labels = ["$(splitext(basename(m["config"]))[1])-r$k" for m in launch_manifest["members"] for k in 1:m["replicates"]]
     @test mpc_prediction_configs == [
         sort!(joinpath.(prediction_official, ["mpc_predictions_official_$label.toml" for label in official_labels]));
+        sort!(joinpath.(prediction_official_open, ["mpc_predictions_official_no_correction_$label.toml" for label in official_labels]));
         joinpath.(prediction_pilot, ["mpc_predictions_pilot_$label.toml" for label in prediction_labels]);
         joinpath.(prediction_open, ["mpc_predictions_pilot_no_correction_$label.toml" for label in prediction_labels]);
         joinpath("experiments", "configs", "mpc_predictions_smoke.toml")
     ]
     @test mpc_prediction_generated["batches"] == [
         sort!(joinpath.(prediction_official, "batch", ["sources_official_$label.toml" for label in official_labels]));
+        sort!(joinpath.(prediction_official_open, "batch", ["sources_official_no_correction_$label.toml" for label in official_labels]));
         joinpath.(prediction_pilot, "batch", ["sources_pilot_$label.toml" for label in prediction_labels]);
         joinpath.(prediction_open, "batch", ["sources_pilot_no_correction_$label.toml" for label in prediction_labels])
     ]
     @test mpc_prediction_generated["manifests"] == [
-        joinpath(prediction_official, "cluster", "mpc_predictions_official.toml"), joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml"),
+        joinpath(prediction_official, "cluster", "mpc_predictions_official.toml"),
+        joinpath(prediction_official_open, "cluster", "mpc_predictions_official_no_correction.toml"),
+        joinpath(prediction_pilot, "cluster", "mpc_predictions_pilot.toml"),
         joinpath(prediction_open, "cluster", "mpc_predictions_pilot_no_correction.toml"),
     ]
     # The boundary effect's six-run config, its smoke config and its sources.toml.
