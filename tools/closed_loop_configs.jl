@@ -1227,6 +1227,19 @@ const JANUARY_SCENARIO_ENTRIES = ("plant", "slots")
 const JANUARY_RUNG_ENTRIES = ("name", "rung", "estimators", "plants", "omega")
 const JANUARY_REPEAT_ENTRIES = ("rung", "plant", "slot", "estimator")
 const JANUARY_ESTIMATOR_SHORT = Dict("full_state" => "fs", "no_correction" => "nc")
+const JANUARY_BASELINE_ENTRIES = ("map", "levels", "target")
+# The rung kinds that decide by a search and so carry the drawn delay; the map baseline's
+# lookup takes effect at the fixed t_solve (harness plan amendment 3, change (A)).
+const JANUARY_DRAWN_KINDS = ("replanning", "single")
+
+"""
+    january_cost_key(member::NamedTuple) -> String
+
+The `[[cost.sources]]` key of a member's cost per cycle (decision B): the re-planning rung by
+its estimator, the map baseline as fixed nominal operation, the others by their rung kind.
+"""
+january_cost_key(member::NamedTuple) =
+    member.kind == "replanning" ? "replanning_$(member.estimator)" : member.kind == "baseline" ? "nominal" : String(member.kind)
 
 """
     january_window(c_max::Real, c_min::Real, c_nom::Real; start_longest_cycles::Integer, scored_nominal_cycles::Integer, end_hold_cycles::Integer) -> NamedTuple
@@ -1385,7 +1398,8 @@ function january_members(design::AbstractDict, plants::AbstractVector{<:Abstract
         rung in names && throw(ArgumentError("[[rungs]] name $(repr(rung)) is given twice"))
         push!(names, rung)
         kind = String(entry["rung"])
-        kind in ("nominal", "replanning", "single") || throw(ArgumentError("[[rungs]] $rung has the rung kind $(repr(kind)); January builds nominal, replanning and single"))
+        kind in ("nominal", "baseline", "replanning", "single") ||
+            throw(ArgumentError("[[rungs]] $rung has the rung kind $(repr(kind)); January builds nominal, baseline, replanning and single"))
         estimators = String.(entry["estimators"])
         all(in(keys(JANUARY_ESTIMATOR_SHORT)), estimators) && allunique(estimators) && !isempty(estimators) ||
             throw(ArgumentError("[[rungs]] $rung estimators must be distinct among $(join(sort!(collect(keys(JANUARY_ESTIMATOR_SHORT))), ", ")), got $(estimators)"))
@@ -1418,7 +1432,8 @@ end
 
 The config of a January member: `base` without `[excitation]` and `[layout]`, with `run`,
 fine = coarse = t_solve (`t`) in `[timing]` and, for re-planning and single, the drawn
-delay `[timing] delay = "drawn"` with `t.delay_model`; its estimator and rung kind; the
+delay `[timing] delay = "drawn"` with `t.delay_model`; for the map baseline, the design's
+`[baseline]`; its estimator and rung kind; the
 design's `[controller]` with `omega` and the base's `[css]`; `departures`, `feed` and
 `seed`.
 """
@@ -1431,10 +1446,11 @@ function january_config(
     config["timing"]["fine"] = t.t_solve
     config["timing"]["coarse"] = t.t_solve
     config["timing"]["t_solve"] = t.t_solve
-    if member.kind != "nominal"
+    if member.kind in JANUARY_DRAWN_KINDS
         config["timing"]["delay"] = "drawn"
         config["delay_model"] = deepcopy(Dict{String, Any}(t.delay_model))
     end
+    member.kind == "baseline" && (config["baseline"] = deepcopy(Dict{String, Any}(design["baseline"])))
     config["estimator"] = Dict{String, Any}("kind" => member.estimator)
     config["rung"] = Dict{String, Any}("kind" => member.kind)
     controller = deepcopy(Dict{String, Any}(design["controller"]))
@@ -1453,8 +1469,8 @@ end
 The checked January design and its inputs, before anything is written: the base, the plant
 factors, t_solve and the drawn delay (`january_t_solve`), omega and the costs from their
 tracked copies, the cycles, windows and common feed duration, the seed slots, and the
-members. `ArgumentError` for an unknown or missing entry, `baseline = true` (R3 waits for its
-pull request), a copy whose source is not the design's, an omega copy not of the constant
+members. `ArgumentError` for an unknown or missing entry, a `[baseline]` table whose entries
+are not `map`, `levels` and `target` or whose files are missing, a copy whose source is not the design's, an omega copy not of the constant
 form, a snapshot without the drawn delay, a seed slot with no accepted candidate, a slot's
 seed in `clear_of` or another slot's, and a window at or beyond the feed's end.
 """
@@ -1462,7 +1478,10 @@ function january_design(design::AbstractDict, repository::AbstractString)
     CLOSED_LOOP.TRAINING.check_known_entries(design, JANUARY_DESIGN_ENTRIES; table_name = "design")
     missing_entries = [e for e in JANUARY_DESIGN_ENTRIES if !haskey(design, e)]
     isempty(missing_entries) || throw(ArgumentError("the January design lacks $(join(missing_entries, ", "))"))
-    design["baseline"] === false || throw(ArgumentError("baseline = $(repr(design["baseline"])): R3's configs wait for the baseline rung's pull request"))
+    baseline = design_table(design, "baseline", JANUARY_BASELINE_ENTRIES)
+    for name in ("map", "levels")
+        isfile(joinpath(repository, baseline[name])) || throw(ArgumentError("[baseline] $name = $(repr(baseline[name])) is not a file of the repository"))
+    end
     run_table = design_table(design, "run", JANUARY_RUN_ENTRIES)
     window = design_table(design, "window", JANUARY_WINDOW_ENTRIES)
     timing = design_table(design, "timing", TIMING_ENTRIES)
@@ -1498,7 +1517,7 @@ function january_design(design::AbstractDict, repository::AbstractString)
 
     members = january_members(design, plants)
     for member in members
-        key = member.kind == "replanning" ? "replanning_$(member.estimator)" : member.kind
+        key = january_cost_key(member)
         haskey(costs, key) || throw(ArgumentError("member $(member.name) needs the cost $(repr(key)), which [[cost.sources]] lacks"))
     end
 
@@ -1605,12 +1624,12 @@ function january_main(design_path::AbstractString, output::AbstractString; repos
             "Numerics, Newton start, bounds, recording, measurements and the feed family from $(design["base"]).",
             "Plant $(member.plant) ($(d.levels[member.plant])); seed slot s$(member.slot), seed $(slot.seed) (candidate $(slot.rejections + 1) from $(slot.start)).",
             "Rung $(member.rung) ($(member.kind)), estimator $(member.estimator); omega $(member.omega == "copy" ? "from $(design["omega"]["copy"]) ($(d.omega_copy["run_id"]))" : "of the design ($omega)").",
-            "t_solve = $(d.t.t_solve) s ($(d.t.source)), label $(d.t.label)$(member.kind == "nominal" ? "" : "; the drawn delay of that copy").",
+            "t_solve = $(d.t.t_solve) s ($(d.t.source)), label $(d.t.label)$(member.kind in JANUARY_DRAWN_KINDS ? "; the drawn delay of that copy" : "").",
             "Scoring window [$(w.score_start), $(w.score_end)] s; cycle limit $(w.cycles)$(L > 0 ? ", the last $L of them a hold on the feed held from the window's end" : "").",
             "PROVISIONAL (January plan Sec. 2):",
             ("  - " * item for item in provisional)...,
         ]
-        cost_key = member.kind == "replanning" ? "replanning_$(member.estimator)" : member.kind
+        cost_key = january_cost_key(member)
         spacing = member.kind == "replanning" ? Float64(d.cost_table["replanning_spacing"]) : 1.0
         walltime = block_walltime_s(
             w.cycles, d.costs[cost_key], spacing; walltime_factor = d.cost_table["walltime_factor"], max_walltime_s = Int(d.cost_table["max_walltime_s"]),
