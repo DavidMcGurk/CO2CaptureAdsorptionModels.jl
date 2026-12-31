@@ -417,3 +417,52 @@ end
     @test occursin("residuals", cld_refusal(() -> read_settings(cld_drawn(w21c_delay_table(; c_0 = 0.25)))))
     @test occursin("residuals", cld_refusal(() -> read_settings(cld_modelled(table))))
 end
+
+@testset "CL68: the drawn delay is read for the one-decision rung (single) as for re-planning, and still refused for fixed operation (nominal) [January plan Sec. 6.1, decision A of 2026-12-31]" begin
+    table = merge(w21c_delay_table(; c_0 = 0.25, c_r = 0.25, workers = 2), Dict{String, Any}("residuals" => [0.5]))
+    read_settings = (path::AbstractString) -> call_sandbox(shared_sandbox(CLD_SCRIPT), :closed_loop_settings, TOML.parsefile(path))
+    with_rung = (rung::AbstractString) -> w21c_config(; base = CLD_SMOKE) do parsed::AbstractDict
+        parsed["timing"]["delay"] = "drawn"
+        parsed["delay_model"] = table
+        parsed["rung"]["kind"] = rung
+    end
+    single = read_settings(with_rung("single"))
+    @test single.rung === :single && single.delay_model.kind === :drawn && single.delay_model.residuals == [0.5]
+    @test single.timing.points === :single
+    refused = cld_refusal(() -> read_settings(with_rung("nominal")))
+    @test occursin("drawn", refused) && occursin("nominal", refused)
+end
+
+@testset "CL69: a one-decision smoke run under the drawn delay: one decision per cycle at tau = 0, its d_s by hand from its rounds, the span t_press and the residual its own stream draws; held as an overrun above t_solve [January plan Sec. 6.1, decision A; amendment 2 of 2026-12-30, designs 2 and 3]" begin
+    # Form (a) with dyadic coefficients and a pool whose 2.5 s entry can pass the smoke config's
+    # 4 s deadline; s, s per round, s per s.
+    c_0, c_r, c_N, w, t_solve_launch = 0.25, 0.25, 2.0^-4, 2, 2.0
+    pool = [-0.5, 0.75, 2.5]
+    table = merge(w21c_delay_table(; c_0, c_r, c_N, workers = w, t_solve_launch), Dict{String, Any}("residuals" => pool))
+    directory = cld_run(
+        "drawn_single", () -> w21c_config(; base = CLD_SMOKE) do parsed::AbstractDict
+            parsed["timing"]["delay"] = "drawn"
+            parsed["delay_model"] = table
+            parsed["rung"]["kind"] = "single"
+        end
+    )
+    @test haskey(TOML.parsefile(joinpath(directory, "provenance.toml")), "end_time")
+    smoke = TOML.parsefile(CLD_SMOKE)
+    t_solve = smoke["timing"]["t_solve"]
+    seed = CO2CaptureAdsorptionModels.config_seed(smoke)
+    settings = call_sandbox(shared_sandbox(CLD_SCRIPT), :closed_loop_settings, TOML.parsefile(joinpath(directory, "config.toml")))
+    t_press = settings.training.p.operating.t_press
+    candidates = w21c_rows(joinpath(directory, "candidates.csv"))
+    cycles = cld_cycles(w21c_rows(joinpath(directory, "decisions.csv")))
+    @test length(cycles) == smoke["run"]["cycles"]
+    for rows in cycles
+        row = only(rows)
+        @test cld_number(row, "tau_s") == 0.0
+        mine = [r for r in candidates if r["cycle"] == row["cycle"] && r["point"] == row["point"]]
+        R = sum((count(r -> r["block"] == b, mine) + w - 1) ÷ w for b in unique(r["block"] for r in mine); init = 0)
+        residual = pool[rand(delay_rng(seed, parse(Int, row["cycle"]), parse(Int, row["point"])), 1:3)]
+        expected = max(t_solve_launch, ceil(c_0 + c_r * R + c_N * t_press + residual))
+        @test cld_number(row, "d_s") == expected
+        @test (row["status"] == "overrun") == (expected > t_solve)
+    end
+end

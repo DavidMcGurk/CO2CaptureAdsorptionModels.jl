@@ -78,6 +78,8 @@ const FAST_GROUPS = [
         "input_authority_report.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
+        # The January configs (January plan Sec. 6.1, C1 and C5: JC1-JC15, no simulation).
+        "closed_loop_january_configs.jl",
         # The UKF gate, PR 2 (filter plan UF27-UF32): the gate sets of
         # tools/closed_loop_design_ukf_gate.toml and the noise snapshot tool (no simulation).
         "ukf_gate_configs.jl",

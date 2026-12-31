@@ -527,7 +527,8 @@ Its grid is the plant's `max_dt` (`[numerics]`) and the controller's
 table, entry and value, before any run directory: a `[delay_model]` under "fixed" or none
 under another kind; an unknown or missing entry; `residuals` missing or not numbers under
 "drawn", or given under "modelled" (ignored under "measured"); a rung other than
-"replanning", or `fine` and `coarse` not both equal to t_solve; the errors of `DelayModel`;
+"replanning" (or "single" under "drawn", January plan Sec. 6.1, decision A), or, for
+re-planning, `fine` and `coarse` not both equal to t_solve; the errors of `DelayModel`;
 and, under "modelled" only, `check_delay_model` at the search's largest round count
 (`worst_case_counts` with the model's workers) and the first decision's span t_press +
 start (s, the plant's). Closed-loop plan Sec. 3, W37; amendment 2 of 2026-12-30.
@@ -542,10 +543,16 @@ function delay_model_settings(
     end
     label = String(delay)
     haskey(config, "delay_model") || throw(ArgumentError("[timing] delay = \"$label\" needs a [delay_model] table"))
-    rung === :replanning ||
-        throw(ArgumentError("[timing] delay = \"$label\" needs [rung] kind = \"replanning\", got \"$rung\""))
+    # The single rung's one decision also takes the drawn delay (January plan Sec. 6.1,
+    # decision A of 2026-12-31); the other kinds stay with re-planning.
+    rung === :replanning || (rung === :single && delay === :drawn) || throw(
+        ArgumentError(
+            "[timing] delay = \"$label\" needs [rung] kind = \"replanning\"" * (delay === :drawn ? " or \"single\"" : "") *
+                ", got \"$rung\"",
+        ),
+    )
     (; fine, coarse, t_solve) = timing
-    fine == coarse == t_solve || throw(
+    rung === :single || fine == coarse == t_solve || throw(
         ArgumentError(
             "[timing] delay = \"$label\" needs fine = coarse = t_solve, got fine = $fine s, coarse = $coarse s " *
                 "and t_solve = $t_solve s",

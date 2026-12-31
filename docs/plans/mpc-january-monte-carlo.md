@@ -45,7 +45,7 @@ Decided earlier, restated here and not asked again.
 | Controller | Maximise predicted $`Re_\omega = Re + \omega\beta`$ subject to predicted $`Pu \ge Pu_{min}`$ = 0.90; MADS through NOMAD 4.5.1, budget 20, block 4; merit (a) | 2026-12-14, 18, 25 | harness Sec. 2.3; questions 6, 7, 12 |
 | Controller numerics | N = 30, `max_dt` 1 s, `first_dt` 0.05 s, `min_dt` 1/64 s; the sign of dRe/dt_ads at 1 s is a stated limitation | 2026-12-27 | harness-state; kept check `controller_step_report_20261227T094940.606Z_3079e01` |
 | t_solve and delay | Revised 2026-12-30: the deadline t_solve = 12 s at 4 workers and the drawn delay, from the January snapshot of the 12 s report (`tools/closed_loop_t_solve_january.toml`) | 2026-12-30 | harness Sec. 2.1, amendments 1 and 2 of 2026-12-30; row 11c |
-| ω | Constant form, exact value read by run ID from `results/omega_report_20261221T164918.024Z_0cea9f0/omega.toml`; refused if `form = "none"` | 2026-12-26 | official-runs plan Sec. 9; decision pack |
+| ω | Constant form, exact value read by run ID from `results/omega_report_20261221T164918.024Z_0cea9f0/omega.toml`, through its tracked copy `tools/closed_loop_omega_january.toml` (Sec. 6.1, decision C, 2026-12-31); refused if `form = "none"` | 2026-12-26 | official-runs plan Sec. 9; decision pack |
 | Map for the baseline rung | `map.csv` of `iso_purity_report_20261223T115157.198Z_2692ee2`, target t2, through `map_lookup` once per cycle. t2 is 0.90 plus item 5 (A)'s bias, so the map aims at plant purity 0.90 at the nominal point. Bilinear interpolation kept; its purity undershoot between nodes on different P_I levels is a stated limitation. | 2026-12-16, 24 | official-runs plan question 4 (b); decision pack |
 | Nominal point | `tools/mpc_nominal_point.toml` (the retune) | 2026-12-15 | parent question 20 |
 | Estimators | Revised 2026-12-30: `FullState` and `NoCorrection`, both built, each on every model-based rung (question 22); the UKF missed its gate on 2026-12-29 | 2026-12-30 | parent question 10; filter plan question 6; question 22 |
@@ -414,6 +414,43 @@ Each item gets its own test list, with expected values and sources, before any c
 C7a of the first draft is no longer needed: the scoring feed is computed in C7b, and B1's configs come from 7b's tool.
 
 Mutation checks for each test; `spec-verifier` for C7b's Haghpanah equations; fast tier before each merge.
+
+### 6.1 C1 and C5: test list and decisions (agreed with the user 2026-12-31)
+
+The January path of `tools/closed_loop_configs.jl` is a design with `kind = "january"` (`tools/closed_loop_design_january.toml`), written into `experiments/configs/closed_loop/january/`. Test prefix JC (`test/closed_loop_january_configs.jl`, fast tier; decision A's tests in `test/closed_loop_delay.jl`). Already built and tested, not repeated: `january_t_solve`, `check_january_search`, the `[seeds]` acceptance (`accepted_feed_trajectory`), the byte-for-byte pattern.
+
+| Test | Verifies | Expected | Mutation it must fail |
+|---|---|---|---|
+| JC1 | The new draws `mild5`, `severe5` | Recomputed in the test from `StableRNG(20261217)`: the launch's 40 draws skipped (8 mismatched plants × 5 fields), then 5 at h = 0.05, then 5 at h = 0.15, in the launch's field order; mild within [0.95, 1.05], severe within [0.85, 1.15]; the first nine plants' factors equal the launch run list's bit for bit; the launch design file unchanged (appended in memory) | a fresh stream; mild and severe swapped; an old plant changed |
+| JC2 | Each member's plant | nominal: the operating departure only; `mild1`, `severe1`: the launch configs' factors; new plants: JC1's | another plant's factors; a nominal member with mismatch |
+| JC3 | Shared seed slots | one seed per slot, the first candidate of its sequence the class range accepts (checked with `accepted_feed_trajectory` on each candidate); every member of a slot has it; the four distinct; none in the launch run list, the earlier closed-loop sets' configs or item 6's configs; sequences 1000 apart | the per-run "seed is another run's" refusal kept; a plant with its own seed; a launch seed reused |
+| JC4 | Window and run length, hand case | $`c_{max}`$ 230 s, $`c_{min}`$ 130 s, $`c_{nom}`$ 180 s, W = 3: $`T_0`$ = 1150 s, $`T_1`$ = 1690 s, cycle limit 13 (exact multiple), with L = 2: 15; feed duration 15 × 230 = 3450 s | $`T_0`$ from nominal cycles; off by one at the exact multiple; a feed shorter than the longest run |
+| JC5 | Windows across a scenario | one $`T_0`$ per scenario; W = 150 for the headline members; W = 250 and L = 100 for R1, R4, R5 on `nominal` and `severe1` and the repeat, no other member with a hold | a window per member; the hold on the wrong members |
+| JC6 | The held-feed members' table | equal to the parametric draw of the same seed and duration piece by piece before $`T_1`$; hand case $`T_1`$ = 1234.5 s off the 10 s grid: the piece from 1230 s keeps its values to 1234.5 s, the hold from 1234.5 s at `load_relation(design, load_at(...))` computed in the test | the hold from the noisy feed; the piece not split; a shift of one piece |
+| JC7 | The member set | R1 18; R4 36 (18 × 2 estimators); the repeat 1; R5 16; R6 16: 87 members; R3's 18 added by a design entry once the baseline PR merges | a missing estimator twin; R6 on all 18 |
+| JC8 | Identical R4 settings | `[controller]` (but `css`), `[controller.search]`, `[timing]`, `[decision_bounds]`, `[delay_model]` identical across every R4 member of both estimators | one member's search or deadline different |
+| JC9 | R5 | each R5 config equals its R4 partner (plant, seed, estimator) but for `[controller] omega`, exactly 0.0 from the design, never from the ω copy | ω read from the copy; another table differing |
+| JC10 | The repeat | byte-identical to R4 on `nominal` s1 with `NoCorrection` | any difference |
+| JC11 | ω | R4's and R6's ω equal the tracked copy's bit for bit, and the copy equals the source `omega.toml`; `form = "none"` refused before anything is written | ω typed; "none" accepted |
+| JC12 | Delay per rung | R4, R5: drawn, the January timing copy's coefficients and pool; R6: drawn (decision A); R1: fixed, no `[delay_model]` | a drawn delay on R1 |
+| JC13 | Manifests | one per block, every member exactly once; walltime by decision B from the tracked cost copy, whole hours, at most 72 h; memory 8 GiB | a member twice; above 72 h; a typed walltime |
+| JC14 | Byte-for-byte | the committed January tree regenerates exactly from the design and the tracked copies; nothing else written | a hand-edited config |
+| JC15 | Refusals | a plant name used twice; a slot with no accepted candidate; a window ending beyond the feed; an unknown design entry: each refused naming it, nothing written | each check removed |
+
+**Decisions (user, 2026-12-31, as recommended).**
+- **A.** R6's single decision takes the drawn delay: the closed-loop reader accepts `[timing] delay = "drawn"` for `[rung] kind = "single"` (fine = coarse = t_solve is required of re-planning only); still refused for `nominal` (and for the baseline rung, harness amendment 3). Tests CL68 (reader) and CL69 (smoke run) in `test/closed_loop_delay.jl`.
+- **B.** Walltime per block = ⌈1.5 × cycle limit × cost per cycle × s / 3600⌉ h, capped at 72 h, with the cost per cycle on one cluster core from `runs.csv` `cost_per_cycle_s` of the matching December member: re-planning `FullState` r3 and re-planning `NoCorrection` r11 of `closed_loop_report_20261223T081247.628Z_904dfd4`, the single decision r4 of the same report, fixed nominal r5 of `closed_loop_report_20261220T093856.525Z_d021d29`; s = 9/8 for re-planning members (January decides about every 8 s against phase B's 9 s), 1 otherwise. Read from a tracked copy (C), never typed.
+- **C.** Tracked copies, as the timing copy: `tools/closed_loop_omega_january.toml` (ω from `omega_report_20261221T164918.024Z_0cea9f0/omega.toml`) and `tools/closed_loop_cost_january.toml` (the four costs), each with the source run ID and the source file's SHA-256, written by `tools/closed_loop_january_inputs.jl` from a clean run on origin/main. This replaces "read by run ID" in Sec. 2, because the byte-for-byte test runs where `results/` is absent.
+
+**Recorded, not asked** (keep-current or already answered).
+- `mild5` and `severe5` are appended in memory to the launch design's `[[plants]]`; the launch design file is unchanged.
+- Question 19: (a), R4 against R6, as the approved member set (JC7) has it.
+- Seed slots s1–s4 start at 140001, 141001, 142001, 143001 (the last used is phase B's 139001), 200 attempts each; `clear_of` holds the launch run list, the earlier closed-loop sets' config directories and item 6's configs (seeds read from every config there).
+- Measurement noise is off throughout January (question 10's fallback: C9 was not merged by Thu 31).
+- R1 carries an `[estimator]` table (`no_correction`) that the fixed policy ignores.
+
+**Settled during the build.** The parametric draw is not prefix-stable in its duration (`feed_trajectory` draws the load levels to the duration before the noise), so every member of a scenario carries the same `[feed] duration`: the longest any January member needs (its cycle limit × $`c_{max}`$). The members' feeds are then identical on every common window, as question 3 (a) requires.
+- **The held-feed tables are committed as written** (user, 2026-12-31). The 41 members with the end hold carry their feed as a `kind = "table"` `[feed]` of about 5,800 holds (about 290 KB per config, 12 MB for the tree), as question 6 (a) has it; the tree packs to about 1.8 MB in git, since the 41 tables are only 4 distinct ones, one per seed slot. Rebuilding the table at run time in `experiments/closed_loop.jl` was considered and not taken.
 
 **C6: known differences between GP training and closed-loop use,** each stated as a limitation in ESCAPE or logged as a deviation entry with C6:
 - The GP was trained on state summaries of the true N = 100 state (`full_state`) or of no-correction states (D024). In closed loop it gets the estimator's N = 30 state.

@@ -1039,7 +1039,15 @@ end
     # a UKF run and its NoCorrection twin, cluster only.
     gate_sets = [joinpath("experiments", "configs", "closed_loop", set) for set in ("ukf_gate", "ukf_gate_short")]
     workers = (1, 2, 4, 8, 10)
+    # The January set (January plan Sec. 6.1, C1 and C5, 2026-12-31): its members are the run
+    # list's (JC7 counts them), one manifest per block.
+    january_set = joinpath("experiments", "configs", "closed_loop", "january")
+    january_runs = TOML.parsefile(joinpath(root, january_set, "run_list.toml"))
+    january_configs = joinpath.(january_set, sort!(["$(run["stem"]).toml" for run in january_runs["runs"]]))
+    @test length(january_configs) == 87
+    january_manifests = joinpath.(january_set, "cluster", sort!(["closed_loop_january_$(block["name"]).toml" for block in january_runs["blocks"]]))
     @test closed_loop_generated["configs"] == [
+        january_configs;
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
         joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
@@ -1059,13 +1067,14 @@ end
         joinpath(smoke_set, "batch", "closed_loop_w21c_smoke.toml")
     ]
     @test closed_loop_generated["manifests"] == [
+        january_manifests;
         joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml");
         joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml");
         joinpath(pilot_set, "cluster", "closed_loop_pilot.toml");
         [joinpath(set, "cluster", "closed_loop_$(basename(set)).toml") for set in gate_sets]
     ]
     @test closed_loop_generated["run_lists"] == joinpath.(
-        [phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, set_12s, fallback_set, smoke_set], "run_list.toml",
+        [january_set, phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, set_12s, fallback_set, smoke_set], "run_list.toml",
     )
     @test sort(map_interpolation_report_configs) ==
         joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])
