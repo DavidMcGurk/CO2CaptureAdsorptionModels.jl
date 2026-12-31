@@ -1,0 +1,86 @@
+# The GP fits under no correction on Myriad (docs/plans/pse-gaussian-processes.md, question 10
+# (amended), Sec. 11.14 NC11 and Sec. 11.17 NS7): M2, M3 and M4 x Pu, Re, beta from scratch,
+# and M3 and M4 again from the full-state M1 and M2 fits' parameters (decision (iv); the fit with
+# the higher bound is kept), one task each (user, 2026-12-30 and 2026-12-31). Their results/
+# inputs are read from RESULTS_ROOT, as in the full-state arrays. [job]: 12 GiB and 72 h (the
+# queue's limit), as the full-state fits; the full-state M2 fits took 42-48 h.
+seed = 20261231
+
+[job]
+memory_bytes = 12884901888
+walltime_s = 259200
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_no_correction_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_no_correction_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M2_no_correction_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_from_M1_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_from_M1_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_no_correction_from_M1_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_from_M2_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_from_M2_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_from_M2_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
