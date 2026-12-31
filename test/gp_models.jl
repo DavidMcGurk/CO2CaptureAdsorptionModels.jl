@@ -9,7 +9,8 @@
 # selection reading its results/ inputs from the results root (RR9) and the static guard
 # over experiments/ (RR10); test list 14 (Sec. 11.14): the scored samples of a fit and the
 # fitting and scored samples of the selection under no correction (NC9) and the refusals of
-# the state source (NC10). Nothing in the repository changes; the smoke runs write under
+# the state source (NC10); test list 15 (Sec. 11.15): the fit experiment's progress log
+# (FP4). Nothing in the repository changes; the smoke runs write under
 # mktempdir().
 #
 # Interfaces these tests fix (test list 6, Files):
@@ -248,6 +249,24 @@ end
         @test samples[1] == "run_id,cycle,point" && length(samples) == 1 + 20
         @test length(split(chomp(read(joinpath(dir, "inducing.csv"), String)), '\n')) == 1 + 4
         @test isfinite(TOML.parsefile(joinpath(dir, "summary.toml"))["mean_nlpd"])
+    end
+end
+
+@testset "FP4: a gp_fit smoke run prints the header and progress lines to its standard output, and its run directory holds exactly GF1's files [PSE GP plan Sec. 11.15, FP4]" begin
+    mktempdir() do parent
+        out = joinpath(parent, "stdout.txt")
+        dir = open(io -> redirect_stdout(() -> gm_smoke("gp_fit.jl", "fit_smoke.toml", parent), io), out, "w")
+        log = fp_progress(read(out, String))
+        @test log.headers == 1 && !isempty(log.lines) && log.lines[1] == FP_HEADER
+        # The smoke config's M1: pass 1 only, one block per start, each from iteration 0.
+        restarts = TOML.parsefile(joinpath(dir, "config.toml"))["fit"]["restarts"]
+        blocks = fp_blocks(log.rows)
+        @test [(b.pass, b.start) for b in blocks] == [(1, k) for k in 1:restarts]
+        @test all(b -> [r.iteration for r in b.rows] == 0:(length(b.rows) - 1), blocks)
+        fit = TOML.parsefile(joinpath(dir, "fit.toml"))
+        @test only(b for b in blocks if b.start == fit["best_start"]).rows[end].iteration == fit["iterations"]
+        # GF1's list of the run's files.
+        @test sort(readdir(dir)) == sort(["provenance.toml", "config.toml", "fit.toml", "samples.csv", "inducing.csv", "scores.csv", "summary.toml"])
     end
 end
 

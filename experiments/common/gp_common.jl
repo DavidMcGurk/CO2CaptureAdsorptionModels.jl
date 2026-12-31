@@ -320,15 +320,17 @@ function gp_score(
 end
 
 """
-    gp_fit_once(settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample}, physics_table::Union{Nothing, AbstractDict}, rng::StableRNG) -> NamedTuple
+    gp_fit_once(settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample}, physics_table::Union{Nothing, AbstractDict}, rng::StableRNG; progress::IO = devnull) -> NamedTuple
 
 Thin `fitting` to `samples_per_cycle` per cycle, draw `m` inducing rows from the thinned
 samples and the optimiser's restart points (all from `rng`, in that order) and fit the configured model with inputs
-`inputs_used`. Returns `fit`, the `thinned` samples and the `inducing` indices.
+`inputs_used`. Returns `fit`, the `thinned` samples and the `inducing` indices. `progress`
+receives `fit_gp`'s progress log (plan Sec. 11.15; nothing with the default `devnull`); it
+does not change the fit.
 """
 function gp_fit_once(
         settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample},
-        physics_table::Union{Nothing, AbstractDict}, rng::StableRNG,
+        physics_table::Union{Nothing, AbstractDict}, rng::StableRNG; progress::IO = devnull,
     )
     thinned = thin_samples(fitting, settings.model["samples_per_cycle"], rng)
     m <= length(thinned) || throw(ArgumentError("$m inducing inputs asked, $(length(thinned)) fitting samples"))
@@ -336,7 +338,7 @@ function gp_fit_once(
     output = settings.model["output"]
     X = gp_input_matrix(thinned, inputs_used)
     f = gp_physics(thinned, physics_table, settings.kind, output)
-    fit = fit_gp(settings.kind, inputs_used, X, f, gp_output(thinned, output), inducing, settings.fit, rng)
+    fit = fit_gp(settings.kind, inputs_used, X, f, gp_output(thinned, output), inducing, settings.fit, rng; progress)
     return (; fit, thinned, inducing)
 end
 

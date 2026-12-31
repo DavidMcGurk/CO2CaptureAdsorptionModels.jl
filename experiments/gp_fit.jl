@@ -4,7 +4,8 @@
 # validation or test runs. Writes fit.toml (parameters, optimiser, rho criterion),
 # samples.csv and inducing.csv (the keys of the thinned samples and of the inducing
 # inputs, run_id,cycle,point), scores.csv (per scored run: n, NLPD, coverage at each
-# level) and summary.toml (the mean per-run NLPD). A relative input path whose first
+# level) and summary.toml (the mean per-run NLPD). The optimiser's progress log goes to
+# standard output, on the cluster the task's log (plan Sec. 11.15). A relative input path whose first
 # component is `results` is read from the results root in use (RESULTS_ROOT, else
 # results/), as experiments/mpc_predictions.jl reads its source runs; other relative paths
 # from the repository (plan Sec. 11.9).
@@ -22,7 +23,8 @@ Base.include(@__MODULE__, joinpath(@__DIR__, "common", "gp_common.jl"))
 
 Run the fit of the config at `config_path` and return its run directory. The config's
 seed feeds one `StableRNG`, drawn from in this order: thinning, the inducing inputs, the
-optimiser's restart points.
+optimiser's restart points. The fit's progress log (`fit_gp`, plan Sec. 11.15) is written
+to standard output; the run directory is unchanged by it.
 
 Input paths of the config's `[inputs]` (`gp_path`): absolute as given; relative with first
 component `results` (batch, runs_root, physics, physics_runs_root) under `root`, the
@@ -43,7 +45,7 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     run = start_run("gp_fit", config_path; root, repository)
     rng = run_rng(config)
     started = time()
-    result = gp_fit_once(settings, settings.model["inputs"], settings.model["inducing"], fitting, table, rng)
+    result = gp_fit_once(settings, settings.model["inputs"], settings.model["inducing"], fitting, table, rng; progress = stdout)
     seconds = time() - started
     output = settings.model["output"]
     score = gp_score(result.fit, scored, gp_physics(scored, table, settings.kind, output), output, settings.coverage_levels)

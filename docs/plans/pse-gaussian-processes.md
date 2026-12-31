@@ -535,6 +535,22 @@ Tests (core and experiments groups; fixture tables written by the tests; nothing
 
 NC8 to NC10 were added on 2026-12-30 (approved by the user) after the mutation run and an independent review: removing the replacement from the scored, learning-curve or selection samples, or either refusal, passed every test, and an evaluation could compare a no-correction fit with the full-state physics reference without notice. Test edits during implementation, with reasons: NC3 matches the replacement's own full refusal text, since a physics refusal also names the run, cycle and point; NC1's missing-column and NC8's refusals are matched on their full text (review: NC8's partial checks passed with the two state sources swapped); the NC9 selection test reads inducing.csv's m with `parse(Float64, ...)`, because the file writes it as a float.
 
+### 11.15 Test list 15: a progress log for the cluster fits (approved 2026-12-30)
+
+The GP fits write nothing until they end (no optimiser trace, no checkpoint), so a fit near the 72 h limit cannot be judged until it is killed (the M2 beta fit, array 789672 task 3, on 30 Dec). `fit_gp` gains a progress output: after each optimiser iteration (Optim's documented callback, which receives the optimisation state), one line with the pass (1, or 2 for the refit with rho fixed at 1 of M3 and M4), the start, the iteration, the current bound, the largest gradient component and the elapsed seconds. `experiments/gp_fit.jl` passes its standard output, which on the cluster is the task's log; other callers (selection, learning curves) stay silent. Nothing is added to the run directory, and the callback never stops the optimiser, so results are unchanged.
+
+Reading it: iterations against the cap and starts against their number, with the time per iteration so far, bound the time left. The estimate is not reliable at first (early iterations and the first starts differ in cost), so a projection above the 72 h limit early in a fit is not a reason to stop it; a task is stopped and resubmitted with a longer limit only once the projection has settled (decided by the user, 2026-12-30).
+
+Tests (core group; fixtures built by the tests):
+
+| ID | What | Expected value | Source |
+|---|---|---|---|
+| FP1 | Line structure | On a small M1 and a small M3 fit (2 starts each), the captured output has one header, then per start, in order, iterations 0 to n without gaps, n the optimiser's iteration count for that start; the M3 fixture with rho poorly determined (GS12's constant-physics case) also gives a pass-2 block | construction |
+| FP2 | Values match the fit | The last bound of each start's block equals that start's recorded final bound exactly; for the chosen start, the last gradient value equals the fit's recorded gradient norm exactly; elapsed seconds are non-negative and never decrease | construction |
+| FP3 | Results unchanged | The same fit with and without the log gives identical parameters, bound, iteration counts, start bounds and rho criterion | construction (regression) |
+| FP4 | `gp_fit` prints it | A `gp_fit` smoke run prints the header and progress lines to its standard output, and its run directory holds exactly the files it holds without the change | construction |
+| FP5 | The tests can fail | Each test fails on wrong code: the callback stops the optimiser; the bound logged with the wrong sign; the start or the iteration counter not reset between starts; the pass-2 block not labelled; `gp_fit` not passing its output | test rules |
+
 ## 12. Open questions
 
 Put one at a time, in this order; answers recorded here.
