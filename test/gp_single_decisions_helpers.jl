@@ -72,6 +72,8 @@ if !@isdefined(SD_FIXTURE)
     const SD_STATES_TOOL_CONFIG = joinpath(SD_ROOT, "tools", "gp_decision_states.toml")
     const SD_STATES_COUNTS = joinpath(SD_CONFIGS, "gp", "decision_states_counts.csv")
     const SD_W21C = joinpath(SD_CONFIGS, "closed_loop", "w21c", "w21c_current_b4_w1.toml")
+    # The same W21c member on 4 workers and 4 Julia threads (test list 16, SD12a).
+    const SD_W21C_W4 = joinpath(SD_CONFIGS, "closed_loop", "w21c", "w21c_current_b4_w4.toml")
     const SD_W19_SMOKE = joinpath(SD_CONFIGS, "mpc_predictions_smoke.toml")
     const SD_TRAINING_SMOKE = joinpath(SD_CONFIGS, "mpc_training_smoke.toml")
     const SD_TRAINING_MISMATCH = joinpath(SD_CONFIGS, "mpc_training_mismatch_smoke.toml")
@@ -781,6 +783,109 @@ function sd_busy(seconds::Real)
     while (time_ns() - t0) / 1.0e9 < seconds
     end
     return nothing
+end
+
+"""
+    sd_stub_physics(recorder::NamedTuple) -> Function
+
+A counting physics hook with `predicted_outcome`'s signature: records the candidate and
+returns a smooth, finite outcome of it, at no simulation cost.
+"""
+function sd_stub_physics(recorder::NamedTuple)
+    return function (model::Any, controller::Any, feed::Any, boundaries::AbstractVector{<:Real}, d::CycleDecision)
+        recorder.push((d.t_ads, d.P_I))
+        return (; Pu = 0.88 + 0.001 * (d.t_ads - 10), Re = 0.9 - 0.001 * (d.t_ads - 10), beta = 1.0e-6 * (d.P_I - 15_000))
+    end
+end
+
+"""
+    sd_timing_probe(config::AbstractString, root::AbstractString, output::AbstractString) -> Nothing
+
+The timing run of the decisions config at `config` (purpose timing) in the results root
+`root` with SD12's recording hooks: a state-loading hook that busy-waits 5 s, a
+restrict_state hook that busy-waits 50 ms, a stub physics hook (`sd_stub_physics`) that
+busy-waits 20 ms per call, a counting plant hook; the restrict and physics hooks record
+the worker model they were given and their own interval [start, stop] (`time_ns`, from
+entry to return). Writes to `output` (TOML) the run `directory`, this process's
+`julia_threads`, the counts `restricts`, `loads` and `plants`, the restrict and physics
+`events` in call order, `controllers`, the number of distinct worker models seen, and
+`calls`, a table per call with `kind` ("restrict" or "physics"), `start` and `stop` (ns).
+Run in a child Julia process by SD12b and SD12c, and in this process by SD12c's one-worker
+case (test list 16).
+"""
+function sd_timing_probe(config::AbstractString, root::AbstractString, output::AbstractString)
+    restricts, loads, plants = Threads.Atomic{Int}(0), Threads.Atomic{Int}(0), Threads.Atomic{Int}(0)
+    events = sd_recorder()
+    seen = sd_recorder()
+    spans = sd_recorder()
+    restrict = function (m::CycleModel, state::PlantState)
+        t0 = time_ns()
+        Threads.atomic_add!(restricts, 1)
+        events.push("restrict")
+        seen.push(objectid(m))
+        sd_busy(0.05)
+        restricted = restrict_state(m, state)
+        stop = Ref(0)
+        spans.push(("restrict", Int(t0), stop))
+        # Read last, after the allocations and the lock above, so that they lie inside the stub's interval.
+        stop[] = Int(time_ns())
+        return restricted
+    end
+    load_state = function (path::AbstractString, record::Integer, ncells::Integer)
+        Threads.atomic_add!(loads, 1)
+        sd_busy(5.0)
+        return read_state(path, record, ncells)
+    end
+    stub = sd_stub_physics(sd_recorder())
+    physics = function (model::Any, controller::Any, feed::Any, boundaries::AbstractVector{<:Real}, d::CycleDecision)
+        t0 = time_ns()
+        events.push("physics")
+        seen.push(objectid(model))
+        sd_busy(0.02)
+        outcome = stub(model, controller, feed, boundaries, d)
+        stop = Ref(0)
+        spans.push(("physics", Int(t0), stop))
+        stop[] = Int(time_ns())
+        return outcome
+    end
+    plant = (args...; kwargs...) -> (Threads.atomic_add!(plants, 1); predict_cycle(args...; kwargs...))
+    directory = sd_main(config, root; hooks = sd_hooks((; restrict, load_state, plant, physics)))
+    record = Dict{String, Any}(
+        "directory" => directory, "julia_threads" => Threads.nthreads(), "restricts" => restricts[], "loads" => loads[],
+        "plants" => plants[], "events" => String.(events.calls), "controllers" => length(unique(seen.calls)),
+        "calls" => Dict{String, Any}[Dict{String, Any}("kind" => kind, "start" => start, "stop" => stop[]) for (kind, start, stop) in spans.calls],
+    )
+    sd_write_toml(output, record)
+    return nothing
+end
+
+"""
+    sd_union_ns(intervals::AbstractVector{<:Tuple{Integer, Integer}}) -> Int
+
+The length (ns) of the union of the intervals [start, stop] in `intervals`: the sum of the
+elementary segments between consecutive distinct end points that lie inside at least one
+interval. Written independently of the script's union (test list 16, SD12c).
+"""
+function sd_union_ns(intervals::AbstractVector{<:Tuple{Integer, Integer}})
+    points = sort(unique(Int[p for iv in intervals for p in iv]))
+    return sum((b - a for (a, b) in zip(points[1:(end - 1)], points[2:end]) if any(iv -> iv[1] <= a && b <= iv[2], intervals)); init = 0)
+end
+
+"""
+    sd_probe_segments(probe::AbstractDict) -> Vector{Vector{NamedTuple}}
+
+The calls of an `sd_timing_probe` record in order of start, split at each restrict_state:
+one segment `(; kind, start, stop)` per timed or warm-up call of a model with physics, its
+restrict_state first. Each call's `run_jobs` returns only when all its jobs have, so no
+call's interval reaches into the next segment (test list 16, SD12c).
+"""
+function sd_probe_segments(probe::AbstractDict)
+    calls = sort([(; kind = c["kind"], start = c["start"], stop = c["stop"]) for c in probe["calls"]]; by = c -> c.start)
+    segments = Vector{NamedTuple}[]
+    for c in calls
+        c.kind == "restrict" ? push!(segments, NamedTuple[c]) : push!(last(segments), c)
+    end
+    return segments
 end
 
 """

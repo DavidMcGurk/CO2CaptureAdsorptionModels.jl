@@ -1,10 +1,12 @@
 # Decision timing of the single decisions on the Mac (PSE GP plan Sec. 9; test list 6, Sec.
 # 11.6, SD12; question 8): one search per state, model and margin on the first 20 states of
-# the committed states file, without plant cycles, with the cache off on one Julia thread,
-# one BLAS thread and one worker. The M1 fits are those of timing_M1.toml (evaluate_M1_*.toml
-# fit_run); the controller numerics those of the W19 pilot (W21c's design); t_solve, Pu_min,
-# omega, the scales and NOMAD from the W21c member config (PROVISIONAL). Paths are relative
-# to the repository root.
+# the committed states file, without plant cycles, with the cache off and one BLAS thread,
+# on the closed-loop config's [delay_model] workers if it has one, else its [controller]
+# workers, with one Julia thread per worker (test list 16, SD12a amended 2026-12-31; workers
+# is read from the closed-loop config, never typed here). The M1 fits are
+# those of timing_M1.toml (evaluate_M1_*.toml fit_run); the controller numerics those of
+# the W19 pilot (W21c's design); t_solve, Pu_min, omega, the scales and NOMAD from the W21c
+# member config (PROVISIONAL). Paths are relative to the repository root.
 seed = 20261227
 purpose = "timing"
 state_source = "full_state"
@@ -24,7 +26,6 @@ beta = "results/gp_fit_20261223T090305.539Z_24d4cb8"
 alphas = [0.05, 0.01, 0.1]   # plan :227, pending confirmation with the MPC session
 
 [decisions]
-workers = 1
 cache = false
 
 [timing]
@@ -32,5 +33,5 @@ states = 20    # the first k states of the slice
 warmup = 2     # untimed searches before each timed one
 
 [execution]
-julia_threads = 1
+julia_threads = 1   # the closed-loop config's [controller] workers
 blas_threads = 1

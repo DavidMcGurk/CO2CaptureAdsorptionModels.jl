@@ -241,9 +241,10 @@ const FAST_GROUPS = [
     ],
     # Test list 6 of the PSE GP plan, in its own process for the Stop hook's time limit
     # (decided 2026-12-28): the single decisions from known states, their report and
-    # member-config tool (SD1, SD3, SD5-SD14). The fixture makes its own TD2 nominal run and
-    # W19 rows; when the whole tier runs in one process it reuses those of mpc_training.jl
-    # and mpc_predictions.jl (group "experiments", which runs first).
+    # member-config tool (SD1, SD3, SD5-SD14; SD12a, SD12b of test list 16). The fixture
+    # makes its own TD2 nominal run and W19 rows; when the whole tier runs in one process it
+    # reuses those of mpc_training.jl and mpc_predictions.jl (group "experiments", which
+    # runs first).
     "gp_decisions" => [
         "gp_single_decisions.jl",
     ],
