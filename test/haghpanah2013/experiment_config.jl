@@ -916,11 +916,18 @@ end
         # the full-state M3 and M4 fits from the M1 and M2 fits (Sec. 11.17, NS7) and the
         # no-correction fits (Sec. 11.14, NC11).
         joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
-        # The single decisions' pilot manifest (test list 6, SD1 PF17 and SD14; B8 of the PR 2 design).
+        # The single decisions' manifests: part 1 of the kept array under full state knowledge,
+        # 100 members (test list 13, K3, amended 2026-12-31), and the pilot's (test list 6, SD1
+        # PF17 and SD14; B8 of the PR 2 design).
+        joinpath("experiments", "configs", "gp", "decisions", "kept_full_state_1", "cluster", "gp_single_decisions_kept_full_state_1.toml");
         joinpath("experiments", "configs", "gp", "decisions", "pilot", "cluster", "gp_single_decisions_pilot.toml");
         joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
         joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml", "omega_c2b_d.toml"])
     ]
+    # Test list 13, K3: the kept part-1 manifest has one task per member config, in member order.
+    kept_1 = joinpath(root, "experiments", "configs", "gp", "decisions", "kept_full_state_1", "cluster", "gp_single_decisions_kept_full_state_1.toml")
+    @test [m["config"] for m in TOML.parsefile(kept_1)["members"]] ==
+        ["experiments/configs/gp/decisions/kept_full_state_1/decisions_kept_full_state_1_$(lpad(k, 3, '0')).toml" for k in 1:100]
     # Item 6: the smoke config, the 280 run configs of C1, the 240 of C2b and the 240 of C2b_d
     # (Option D, plan Sec. 3.6 amended 2026-12-20), and the tool's data.
     @test joinpath("experiments", "configs", "omega_pulse_smoke.toml") in omega_configs
@@ -1007,10 +1014,13 @@ end
     # set with one batch, its manifests and one run list; the report configs, the rehearsal's
     # writing the rehearsal's job from the pilot runs.
     # Test list 6 (Sec. 11.6, Files; B8 of the PR 2 design): the generated pilot set, the
-    # report's smoke config, the smoke and timing configs.
+    # report's smoke config, the smoke and timing configs. Test list 13 (Sec. 11.13, K2,
+    # amended 2026-12-31): part 1 of the kept array, 1000 states in slices of 10, members
+    # numbered to three digits by the member-config tool.
     @test gp_configs == joinpath.(
         "experiments", "configs",
         [
+            [joinpath("gp", "decisions", "kept_full_state_1", "decisions_kept_full_state_1_$(lpad(k, 3, '0')).toml") for k in 1:100]...,
             joinpath("gp", "decisions", "pilot", "decisions_pilot_1.toml"), joinpath("gp", "decisions", "pilot", "decisions_pilot_2.toml"),
             joinpath("gp", "decisions_report_smoke.toml"), joinpath("gp", "decisions_smoke.toml"), joinpath("gp", "decisions_timing.toml"),
             joinpath("gp", "evaluate_M1_Pu.toml"), joinpath("gp", "evaluate_M1_Re.toml"), joinpath("gp", "evaluate_M1_beta.toml"),

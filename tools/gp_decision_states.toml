@@ -11,10 +11,10 @@ batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2
 run_list = "experiments/configs/mpc_training/launch/run_list.toml"
 runs_root = "results"
 split = "experiments/configs/gp/split.toml"
-# The study's t_solve (s). The smoke and pilot config of test list 6 (W21c member, t_solve
-# 5.0 s, PROVISIONAL until W21c confirms it); the kept states use the official January
-# closed-loop config.
-closed_loop = "experiments/configs/closed_loop/w21c/w21c_current_b4_w1.toml"
+# The study's t_solve (s): the official January closed-loop config of the kept array (test
+# list 13, K5, and its amendment of 2026-12-31). The states drawn earlier at the W21c member's
+# t_solve of 5.0 s, on which the pilot ran, are in the git history of the states file.
+closed_loop = "experiments/configs/closed_loop/january/closed_loop_january_r4_nominal_s1_fs.toml"
 # Stratum 2's range: the y_feed range of the fitting samples of these fit runs, the M1 fits
 # of experiments/configs/gp/evaluate_M1_{Pu,Re,beta}.toml (fit_run); refused if they differ.
 fits = [

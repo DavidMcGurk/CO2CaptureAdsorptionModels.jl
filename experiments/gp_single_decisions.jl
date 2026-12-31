@@ -52,6 +52,8 @@ const TOP_ENTRIES = ("seed", "purpose", "state_source", "inputs", "fits", "margi
 const INPUT_ENTRIES = ("states", "slice", "closed_loop", "physics")
 const MARGIN_ENTRIES = ("alphas",)
 const DECISION_ENTRIES = ("workers", "cache")
+# For purpose timing the worker count is the closed-loop config's (test list 16).
+const TIMING_DECISION_ENTRIES = ("cache",)
 const TIMING_ENTRIES = ("states", "warmup")
 const PURPOSES = ("smoke", "pilot", "kept", "timing")
 const STATE_SOURCES = ("full_state", "no_correction")
@@ -85,7 +87,8 @@ with the state key, model and psi, plus the cached mu_Pu, sd_Pu and physics valu
 reproduction.csv (one row per state), timing.csv (wall time, s, and the process's peak
 resident memory so far, `Sys.maxrss()`, bytes, per task: it never decreases, so it is
 not a per-state peak), and in timing mode decision_timing.csv (decision and physics time,
-s, per search) and decision_timing_summary.csv (statistics per model and margin, s).
+s, per search; the physics time is the union of the physics calls' intervals, SD12c) and
+decision_timing_summary.csv (statistics per model and margin, s).
 The GP and physics values reach the outputs only through the cache: with `cache = false`,
 decisions.csv mu_Pu and sd_Pu and candidates.csv mu_Pu, sd_Pu and physics_* are empty
 (plan :227; SD6 compares the other columns). decision_timing.csv `cache_hits` is 0 by
@@ -182,16 +185,22 @@ else (no fit, no states file); its paths are resolved by `config_path` with `res
 - `models` (the configured GP models in output order) and `fit_paths` (model => (Pu, Re,
   beta) fit run directories);
 - `alphas` (config order) and `psis` (0, then `margin` of each alpha in config order);
-- `workers`, `cache`, `timing` (`nothing`, or `(; states, warmup)` for purpose timing) and
-  `execution`.
+- `workers` (`[decisions] workers` as typed; for purpose timing, never typed here, the
+  closed-loop config's `[delay_model] workers` when it has a delay model (the Mac
+  controller whose delays the runs draw, whereas its `[controller] workers` is the
+  cluster's), else its `[controller] workers`, so that the timing run searches with the
+  real-time controller's worker count; test list 16, SD12a amended 2026-12-31), `cache`,
+  `timing` (`nothing`, or `(; states, warmup)` for purpose timing) and `execution`.
 `ArgumentError` naming the table, entry and value for an unknown or missing entry in any
 table (also t_solve, omega, Pu_min or NOMAD settings typed here), an unknown purpose or
 state source, a model outside M1-M4, a fit table without exactly Pu, Re and beta, alphas
-that are not distinct values in (0, 1), workers below 1, `[timing]` with a purpose other
-than timing or missing with it, and for timing a cache on or threads or workers other than
-1; for pilot and kept, physics numerics other than the closed-loop config's controller
-numerics (B2 of the PR 2 design; the fits' physics runs are checked by `fit_runs`). Test
-list 6, SD1.
+that are not distinct values in (0, 1), workers below 1 or missing for smoke, pilot and
+kept, `[timing]` with a purpose other than timing or missing with it, and for timing a
+typed `[decisions] workers` (as a typed omega is refused), a cache on, BLAS threads other
+than 1 or `[execution] julia_threads` other than the worker count; for pilot and kept,
+physics numerics other than the closed-loop config's controller numerics (B2 of the PR 2
+design; the fits' physics runs are checked by `fit_runs`). Test list 6, SD1; test list
+16, SD12a.
 """
 function decisions_settings(config::AbstractDict, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
     purpose_value = get(config, "purpose", nothing)
@@ -245,8 +254,18 @@ function decisions_settings(config::AbstractDict, repository::AbstractString; re
         throw(ArgumentError("config [margins]: alphas must be distinct values in (0, 1), got $(repr(alphas))"))
     alphas = Float64.(alphas)
 
-    decisions = decisions_table(config, "decisions", DECISION_ENTRIES)
-    workers = decisions["workers"]
+    # A timing run times the real-time controller: with a delay model, the Mac controller of
+    # [delay_model] workers whose delays the runs draw (SD12a, amended 2026-12-31).
+    timing_workers, timing_source = cl.delay_model === nothing ? (cl.workers, "[controller]") : (cl.delay_model.workers, "[delay_model]")
+    typed = get(config, "decisions", nothing)
+    (purpose == "timing" && typed isa AbstractDict && haskey(typed, "workers")) && throw(
+        ArgumentError(
+            "config [decisions]: workers is not typed for purpose timing, got workers = $(repr(typed["workers"])); it is " *
+                "read from the closed-loop config's $timing_source workers ($timing_workers in $(inputs["closed_loop"]))",
+        ),
+    )
+    decisions = decisions_table(config, "decisions", purpose == "timing" ? TIMING_DECISION_ENTRIES : DECISION_ENTRIES)
+    workers = purpose == "timing" ? timing_workers : decisions["workers"]
     (workers isa Integer && !(workers isa Bool) && workers >= 1) ||
         throw(ArgumentError("config [decisions]: workers must be an integer >= 1, got $(repr(workers))"))
     cache = decisions["cache"]
@@ -264,11 +283,14 @@ function decisions_settings(config::AbstractDict, repository::AbstractString; re
         (warmup isa Integer && !(warmup isa Bool) && warmup >= 0) ||
             throw(ArgumentError("config [timing]: warmup must be an integer >= 0, got $(repr(warmup))"))
         cache && throw(ArgumentError("config [decisions]: cache must be false for purpose timing (no cache hits in timed calls)"))
-        execution.julia_threads == 1 ||
-            throw(ArgumentError("config [execution]: julia_threads must be 1 for purpose timing, got $(execution.julia_threads)"))
+        execution.julia_threads == workers || throw(
+            ArgumentError(
+                "config [execution]: julia_threads = $(execution.julia_threads) must equal the closed-loop config's " *
+                    "$timing_source workers = $workers for purpose timing (one Julia thread per worker)",
+            ),
+        )
         execution.blas_threads == 1 ||
             throw(ArgumentError("config [execution]: blas_threads must be 1 for purpose timing, got $(execution.blas_threads)"))
-        workers == 1 || throw(ArgumentError("config [decisions]: workers must be 1 for purpose timing, got $workers"))
         timing = (; states = Int(k), warmup = Int(warmup))
     elseif haskey(config, "timing")
         throw(ArgumentError("config: [timing] is read only with purpose = \"timing\", got purpose = $(repr(purpose))"))
@@ -1015,15 +1037,41 @@ function state_step(context::NamedTuple, settings::NamedTuple, fits::AbstractDic
 end
 
 """
+    interval_union_ns(intervals::AbstractVector{<:Tuple{Integer, Integer}}) -> Integer
+
+The length (ns) of the union of the intervals [start, stop] (ns, `time_ns`) in
+`intervals`, 0 for none: the time during which at least one of them is open. Intervals
+that do not overlap add their lengths. Test list 16, SD12c.
+"""
+function interval_union_ns(intervals::AbstractVector{<:Tuple{Integer, Integer}})
+    total = 0
+    isempty(intervals) && return total
+    sorted = sort(intervals)
+    open_start, open_stop = first(sorted)
+    for (start, stop) in sorted[2:end]
+        if start > open_stop
+            total += Int(open_stop - open_start)
+            open_start, open_stop = start, stop
+        else
+            open_stop = max(open_stop, stop)
+        end
+    end
+    return total + Int(open_stop - open_start)
+end
+
+"""
     timed_state(context::NamedTuple, settings::NamedTuple, fits::AbstractDict; hooks::NamedTuple = default_hooks()) -> Vector{Vector{String}}
 
 The decision_timing.csv rows of one state: per GP model of `fits` and margin, then the
 reference at psi = 0, `time_block` of one decision with `warmup` untimed calls before the
 timed one, each call building `fixed`, the restricted state (`hooks.restrict`, models with
 physics only) and the controller state, then one `search_decision` with the cache off.
-The physics share is the sum of `time_ns` around `hooks.restrict` and each physics call
-(s); M1's is 0, labelled none. Loading the state is outside the timed region; no plant
-cycle is run. Plan Sec. 9; test list 6, SD12.
+The physics time is the wall-clock time during which at least one physics call
+(`hooks.restrict` or `hooks.physics`) is running: `interval_union_ns` of the calls'
+`time_ns` intervals (s), so that calls overlapping on different workers count once; on one
+worker it is the sum of their durations. M1's is 0, labelled none. Loading the state is
+outside the timed region; no plant cycle is run. Plan Sec. 9; test list 6, SD12; test list
+16, SD12c.
 """
 function timed_state(context::NamedTuple, settings::NamedTuple, fits::AbstractDict; hooks::NamedTuple = default_hooks())
     warmup, t_solve = settings.timing.warmup, settings.closed_loop.t_solve
@@ -1035,28 +1083,31 @@ function timed_state(context::NamedTuple, settings::NamedTuple, fits::AbstractDi
         push!(cases, (REFERENCE, "", 0.0))
         for (m, alpha, psi) in cases
             call = function ()
-                physics_ns, calls = Threads.Atomic{Int}(0), Threads.Atomic{Int}(0)
+                spans, spans_lock, calls = Tuple{UInt64, UInt64}[], ReentrantLock(), Threads.Atomic{Int}(0)
                 fixed = gp_fixed(context.state.sample)
                 physics = nothing
                 if m != "M1"
                     started = time_ns()
                     restricted = only(CO2CaptureAdsorptionModels.run_jobs(pool, (worker::Any, _::Any) -> hooks.restrict(worker.controller, context.full_state), [nothing]))
                     restricted isa CapturedException && throw(restricted.ex)
-                    Threads.atomic_add!(physics_ns, Int(time_ns() - started))
+                    stopped = time_ns()
+                    Base.@lock spans_lock push!(spans, (started, stopped))
                     controller = ControllerState(restricted, context.position, context.head)
                     physics = function (worker::Any, d::CycleDecision)
                         t0 = time_ns()
                         try
                             return hooks.physics(worker.controller, controller, context.feed_held, Float64[], d)
                         finally
-                            Threads.atomic_add!(physics_ns, Int(time_ns() - t0))
+                            t1 = time_ns()
+                            Base.@lock spans_lock push!(spans, (t0, t1))
                             Threads.atomic_add!(calls, 1)
                         end
                     end
                 end
                 evaluate = m == REFERENCE ? physics : gp_evaluator(fits[m], fixed, psi, physics)
                 search = search_decision(pool, search_settings, evaluate, context.tau, t_solve, context.committed, context.bounds, context.o)
-                return (; search, physics_s = physics_ns[] / 1.0e9, physics_calls = calls[])
+                physics_ns = Base.@lock spans_lock interval_union_ns(spans)
+                return (; search, physics_s = physics_ns / 1.0e9, physics_calls = calls[])
             end
             timed = GP_TIMING.time_block(call, warmup, 1)
             result = timed.result

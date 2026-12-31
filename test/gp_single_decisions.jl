@@ -1,7 +1,9 @@
 # Test list 6 of docs/plans/pse-gaussian-processes.md (Sec. 11.6, approved 2026-12-27):
 # the single decisions from known states, experiments/gp_single_decisions.jl with its
 # configs, its report experiments/gp_single_decisions_report.jl and the member-config tool
-# tools/gp_single_decisions_configs.jl; rows SD1, SD3, SD5 (the physics call), SD6-SD14.
+# tools/gp_single_decisions_configs.jl; rows SD1, SD3, SD5 (the physics call), SD6-SD14, and
+# SD12a, SD12b, SD12c of test list 16 (Sec. 11.16; SD12b and SD12c run their timing in a 2-thread
+# child Julia).
 # SD2, SD4 and SD5's evaluator rows are in test/gp_data.jl, test/gp_models.jl. Test list 8
 # (Sec. 11.8): check_fit_physics with a W19 physics batch (PB5, without the fixture). Test list
 # 10 (Sec. 11.10): the fits and their inputs read from the results root in use (RR5). The fixture
@@ -33,7 +35,8 @@
 #   (`states`, `slice` = [first, last] rows, `closed_loop`, `physics` (an mpc_predictions
 #   config whose [controller.numerics] is the controller model's; B2 of the design)),
 #   `[fits.<model>]` (`Pu`, `Re`, `beta`: fit run directories), `[margins] alphas`,
-#   `[decisions]` (`workers`, `cache`), `[timing]` (`states`, `warmup`; timing only) and
+#   `[decisions]` (`workers`, `cache`; for timing `cache` only, the worker count being the
+#   closed-loop config's, test list 16), `[timing]` (`states`, `warmup`; timing only) and
 #   `[execution]`.
 # - Outputs: decisions.csv, candidates.csv, reproduction.csv, timing.csv (columns
 #   `SD_*_COLUMNS` of the helpers; decisions.csv tells predicted and realised values apart
@@ -78,19 +81,6 @@ function sd_expected_keys(states::AbstractVector, models::Tuple, alphas::Abstrac
         push!(keys, (run, string(cycle), string(point), SD_REFERENCE, ""))
     end
     return keys
-end
-
-"""
-    sd_stub_physics(recorder::NamedTuple) -> Function
-
-A counting physics hook with `predicted_outcome`'s signature: records the candidate and
-returns a smooth, finite outcome of it, at no simulation cost.
-"""
-function sd_stub_physics(recorder::NamedTuple)
-    return function (model::Any, controller::Any, feed::Any, boundaries::AbstractVector{<:Real}, d::CycleDecision)
-        recorder.push((d.t_ads, d.P_I))
-        return (; Pu = 0.88 + 0.001 * (d.t_ads - 10), Re = 0.9 - 0.001 * (d.t_ads - 10), beta = 1.0e-6 * (d.P_I - 15_000))
-    end
 end
 
 """
@@ -178,11 +168,11 @@ end
         ("state_source no_correction (W19's pass not implemented)", c -> c["state_source"] = "no_correction", ["no_correction", "not implemented"]),
         ("unknown state_source", c -> c["state_source"] = "estimated", ["state_source", "estimated"]),
         ("[timing] with purpose smoke", c -> c["timing"] = Dict("states" => 1, "warmup" => 1), ["timing"]),
-        ("purpose timing without [timing]", c -> (c["purpose"] = "timing"; c["decisions"]["cache"] = false), ["timing"]),
-        ("timing with the cache on", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = true), ["cache"]),
-        ("timing with two Julia threads", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; c["execution"]["julia_threads"] = 2), ["julia_threads"]),
-        ("timing with two BLAS threads", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; c["execution"]["blas_threads"] = 2), ["blas_threads"]),
-        ("timing with two workers", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; c["decisions"]["workers"] = 2), ["workers"]),
+        ("purpose timing without [timing]", c -> (c["purpose"] = "timing"; c["decisions"]["cache"] = false; delete!(c["decisions"], "workers")), ["timing"]),
+        ("timing with the cache on", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = true; delete!(c["decisions"], "workers")), ["cache"]),
+        ("timing with two Julia threads (one closed-loop worker)", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; delete!(c["decisions"], "workers"); c["execution"]["julia_threads"] = 2), ["julia_threads"]),
+        ("timing with two BLAS threads", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; delete!(c["decisions"], "workers"); c["execution"]["blas_threads"] = 2), ["blas_threads"]),
+        ("timing with workers typed (read from the closed-loop config, SD12a)", c -> (c["purpose"] = "timing"; c["timing"] = Dict("states" => 1, "warmup" => 1); c["decisions"]["cache"] = false; c["decisions"]["workers"] = 2), ["workers"]),
         ("closed-loop config missing", c -> c["inputs"]["closed_loop"] = "experiments/configs/closed_loop/no_such.toml", ["no_such.toml"]),
         # B2: the smoke physics config's [controller.numerics] (ncells 5) are not W21c's (ncells 30).
         ("pilot with physics numerics other than the closed loop's (B2)", c -> c["purpose"] = "pilot", ["[controller.numerics]", "pilot"]),
@@ -1209,7 +1199,7 @@ end
     warmup = 1
     config = sd_config(;
         models = ("M1", "M2"), closed_loop = fixture.closed_loop_8,
-        change = c -> (c["purpose"] = "timing"; c["decisions"]["cache"] = false; c["decisions"]["workers"] = 1; c["timing"] = Dict("states" => 1, "warmup" => warmup); c["inputs"]["slice"] = [1, 2]),
+        change = c -> (c["purpose"] = "timing"; c["decisions"]["cache"] = false; delete!(c["decisions"], "workers"); c["timing"] = Dict("states" => 1, "warmup" => warmup); c["inputs"]["slice"] = [1, 2]),
     )
     directory = sd_main(config, mktempdir(); hooks = sd_hooks((; restrict, load_state, plant, physics)))
     path = joinpath(directory, "decision_timing.csv")
@@ -1263,6 +1253,259 @@ end
     @test all(k -> haskey(hardware, k), ("cpu_model", "cpu_threads", "julia_version", "blas_config", "blas_threads", "julia_threads", "warmup"))
     @test (hardware["julia_threads"], hardware["blas_threads"], hardware["warmup"]) == (1, 1, warmup)
     @test !isfile(joinpath(directory, "decisions.csv")) && !isfile(joinpath(directory, "reproduction.csv"))
+end
+
+@testset "SD12a: a timing run's workers are the closed-loop config's [delay_model] workers when it has a delay model (the January _fs config: 4, not its [controller] workers 1), else its [controller] workers (the W21c configs: 1 and 4); a typed workers is refused naming the entry, julia_threads other than the worker count is refused naming both values; smoke, pilot and kept still need a typed workers [PSE GP plan test list 16 SD12a, amended 2026-12-31; question 16 (c); as SD1's typed-omega refusal]" begin
+    timing_config = function (closed_loop::AbstractString, julia_threads::Integer)
+        c = TOML.parsefile(SD_SMOKE)
+        c["purpose"] = "timing"
+        c["timing"] = Dict("states" => 1, "warmup" => 1)
+        c["decisions"]["cache"] = false
+        delete!(c["decisions"], "workers")
+        c["inputs"]["closed_loop"] = closed_loop
+        c["execution"]["julia_threads"] = julia_threads
+        return c
+    end
+    refusal = function (config::AbstractDict)
+        caught = try
+            sd_call(:decisions_settings, config, SD_ROOT)
+            nothing
+        catch error
+            error
+        end
+        return (; error = caught, message = caught === nothing ? "" : sprint(showerror, caught))
+    end
+    # The worker counts as the committed closed-loop configs type them: the W21c configs have
+    # no [delay_model] and give [controller] workers; the January _fs config runs its
+    # controller on 1 worker on the cluster and draws the delays of the Mac controller of
+    # [delay_model] workers = 4, which the timing run times (MPC session, 2026-12-31).
+    january = joinpath(SD_CONFIGS, "closed_loop", "january", "closed_loop_january_r4_nominal_s1_fs.toml")
+    counts = map((SD_W21C, SD_W21C_W4, january)) do path
+        typed = TOML.parsefile(path)
+        delay = haskey(typed, "delay_model")
+        return (; path, delay, controller = typed["controller"]["workers"], n = delay ? typed["delay_model"]["workers"] : typed["controller"]["workers"])
+    end
+    @test [(c.delay, c.controller, c.n) for c in counts] == [(false, 1, 1), (false, 4, 4), (true, 1, 4)]
+    for c in counts
+        (; path, delay, controller, n) = c
+        @testset "$(basename(path)): $n workers$(delay ? " from [delay_model]" : "")" begin
+            settings = sd_call(:decisions_settings, timing_config(path, n), SD_ROOT)
+            @test settings.workers === n
+            @test settings.closed_loop.settings.workers == controller
+            if delay
+                @test settings.closed_loop.settings.delay_model.workers == n
+            else
+                @test settings.closed_loop.settings.delay_model === nothing
+            end
+            @test settings.timing == (; states = 1, warmup = 1)
+            # A typed workers is refused, even one equal to the closed loop's.
+            for typed in unique([n, 1, 2])
+                config = timing_config(path, n)
+                config["decisions"]["workers"] = typed
+                refused = refusal(config)
+                @test refused.error isa ArgumentError
+                @test occursin("[decisions]", refused.message) && occursin("workers", refused.message)
+            end
+            # julia_threads other than the worker count, naming both values (for the January
+            # config, 1 is its [controller] workers).
+            for threads in (n + 1, n == 1 ? 3 : 1)
+                refused = refusal(timing_config(path, threads))
+                @test refused.error isa ArgumentError
+                @test occursin("julia_threads = $threads", refused.message) && occursin("workers = $n", refused.message)
+            end
+        end
+    end
+    @testset "$purpose still needs a typed workers, and uses it" for purpose in ("smoke", "pilot", "kept")
+        base = TOML.parsefile(SD_SMOKE)
+        base["purpose"] = purpose
+        # Pilot and kept: the closed loop's controller numerics (B2).
+        purpose == "smoke" || (base["inputs"]["physics"] = sd_physics_config(TOML.parsefile(SD_W21C)["controller"]["numerics"]))
+        base["inputs"]["closed_loop"] = SD_W21C_W4
+        typed = deepcopy(base)
+        typed["decisions"]["workers"] = 3
+        settings = sd_call(:decisions_settings, typed, SD_ROOT)
+        # 3 as typed, not the closed loop's 4.
+        @test settings.workers === 3
+        untyped = deepcopy(base)
+        delete!(untyped["decisions"], "workers")
+        refused = refusal(untyped)
+        @test refused.error isa ArgumentError && occursin("workers", refused.message)
+    end
+end
+
+@testset "SD12b: a timing run with a 2-worker closed-loop config, in a 2-thread Julia process, searches on a pool of 2 workers and SD12's checks hold (timed region, physics <= decision, warm-up count, zero cache hits), the physics lower bound being 0.05 + 0.02 n / w s with w workers [PSE GP plan test list 16 SD12b, amended 2026-12-31; test list 6 SD12; question 16 (c)]" begin
+    fixture = sd_fixture()
+    nominal_config = joinpath(fixture.runs.nominal, "config.toml")
+    workers = 2
+    closed_loop = sd_closed_loop(
+        joinpath(mktempdir(), "closed_loop_fixture_8_w2.toml"), nominal_config; max_evaluations = 8,
+        change = c -> (c["controller"]["workers"] = workers; c["execution"]["julia_threads"] = workers),
+    )
+    warmup = 1
+    config = sd_config(;
+        models = ("M1", "M2"), closed_loop,
+        change = c -> (c["purpose"] = "timing"; c["decisions"]["cache"] = false; delete!(c["decisions"], "workers"); c["timing"] = Dict("states" => 1, "warmup" => warmup); c["inputs"]["slice"] = [1, 2]; c["execution"]["julia_threads"] = workers),
+    )
+    root = mktempdir()
+    output = joinpath(mktempdir(), "probe.toml")
+    helpers = joinpath(SD_ROOT, "test", "gp_single_decisions_helpers.jl")
+    code = "using CO2CaptureAdsorptionModels, Test, TOML; include($(repr(helpers))); sd_timing_probe(ARGS[1], ARGS[2], ARGS[3])"
+    child = `$(Base.julia_cmd()) --startup-file=no --threads=$workers --project=$(Base.active_project()) -e $code $config $root $output`
+    finished = success(pipeline(child; stdout = devnull, stderr = joinpath(dirname(output), "stderr.txt")))
+    finished || print(read(joinpath(dirname(output), "stderr.txt"), String))
+    @test finished
+    if finished
+        probe = TOML.parsefile(output)
+        directory = probe["directory"]
+        @test probe["julia_threads"] == workers
+        # Both workers of the pool were handed calls: each worker owns one controller model.
+        @test probe["controllers"] == workers
+        hardware = TOML.parsefile(joinpath(directory, "hardware.toml"))
+        @test (hardware["julia_threads"], hardware["blas_threads"], hardware["warmup"]) == (workers, 1, warmup)
+        path = joinpath(directory, "decision_timing.csv")
+        @test sd_header(path) == SD_DECISION_TIMING_COLUMNS
+        rows = sd_table(path)
+        run, _, _, _ = fixture.state_keys[1]
+        @test [(r["run_id"], r["model"], r["alpha"]) for r in rows] ==
+            [(run, "M1", ""), (run, "M1", "0.05"), (run, "M2", ""), (run, "M2", "0.05"), (run, SD_REFERENCE, "")]
+        @test probe["plants"] == 0
+        @test probe["loads"] == 1
+        with_physics = filter(r -> r["model"] != "M1", rows)
+        @test probe["restricts"] == (warmup + 1) * length(with_physics)
+        # run_jobs returns only when all its jobs have, so the calls still split at each
+        # restrict_state, one segment per call, warm-up first.
+        events = probe["events"]
+        @test !isempty(events) && first(events) == "restrict"
+        segments = Vector{String}[]
+        for e in events
+            e == "restrict" ? push!(segments, String[]) : push!(last(segments), e)
+        end
+        @test length(segments) == (warmup + 1) * length(with_physics)
+        timed_calls = Dict(r["model"] * " " * r["alpha"] => count(==("physics"), segments[(warmup + 1) * j]) for (j, r) in enumerate(with_physics))
+        for r in rows
+            decision_s, physics_s = parse(Float64, r["decision_s"]), parse(Float64, r["physics_s"])
+            @test 0 <= physics_s <= decision_s
+            @test r["warmup"] == string(warmup) && r["cache_hits"] == "0"
+            @test r["label"] == SD_LABEL
+            @test decision_s < 5.0
+            if r["model"] == "M1"
+                @test physics_s == 0 && r["physics"] == "none"
+            else
+                n_calls = timed_calls[r["model"] * " " * r["alpha"]]
+                @test n_calls >= 1
+                # restrict_state (50 ms) runs alone; the physics calls (20 ms each) run at most
+                # `workers` at a time, so the union of their intervals (SD12c) is at least this.
+                @test physics_s >= 0.05 + 0.02 * n_calls / workers
+                @test parse(Int, r["physics_calls"]) == n_calls
+                @test r["physics"] == "predicted_outcome"
+            end
+        end
+    end
+end
+
+@testset "SD12c: the physics time of a timed search is the length of the union of its restrict_state and physics calls' intervals, not the sum of their durations: on 2 workers with overlapping and disjoint stub calls it equals the union to the timer's resolution and is at most the decision time; on 1 worker it equals the sum [PSE GP plan test list 16 SD12c, decided 2026-12-31; review of test list 16]" begin
+    @testset "union of hand-made intervals (ns), lengths by hand" begin
+        cases = [
+            ("none", Tuple{Int, Int}[], 0),
+            ("one", [(3, 10)], 7),
+            ("disjoint, one worker: the sum", [(0, 10), (20, 25)], 15),
+            ("overlapping (sum 25)", [(0, 10), (5, 20)], 20),
+            ("started together on two workers (sum 20)", [(0, 10), (0, 10)], 10),
+            ("nested (sum 110)", [(0, 100), (10, 20)], 100),
+            ("touching", [(0, 10), (10, 15)], 15),
+            ("unsorted, overlapping and disjoint (sum 42)", [(30, 40), (0, 10), (5, 12), (35, 50)], 32),
+            ("time_ns values", [(UInt64(1_000_000_005), UInt64(1_000_000_009)), (UInt64(1_000_000_007), UInt64(1_000_000_012))], 7),
+        ]
+        @testset "$name" for (name, intervals, expected) in cases
+            @test sd_call(:interval_union_ns, intervals) == expected
+            # The test's own union, used on the stub calls below, agrees.
+            @test sd_union_ns(intervals) == expected
+        end
+    end
+    fixture = sd_fixture()
+    warmup = 1
+    timing_change = (workers::Union{Nothing, Integer}) -> function (c::AbstractDict)
+        c["purpose"] = "timing"
+        c["decisions"]["cache"] = false
+        delete!(c["decisions"], "workers")
+        c["timing"] = Dict("states" => 1, "warmup" => warmup)
+        c["inputs"]["slice"] = [1, 2]
+        workers === nothing || (c["execution"]["julia_threads"] = workers)
+        return c
+    end
+    # Per timed search of a model with physics: the stub calls' union U and sum S (ns), and
+    # the tolerance. The script's interval of a call encloses the stub's (its time_ns is read
+    # before the hook is entered and after it returns), so physics_s >= U / 1e9 exactly; it is
+    # longer only by the wrappers' overhead, bounded by 5 ms for restrict_state (handed to a
+    # worker task through the pool's channel and back) and 1 ms per physics call (a closure
+    # call, try/finally and a lock around the hook).
+    searches = function (probe::AbstractDict)
+        rows = sd_table(joinpath(probe["directory"], "decision_timing.csv"))
+        with_physics = filter(r -> r["model"] != "M1", rows)
+        segments = sd_probe_segments(probe)
+        @test first(probe["events"]) == "restrict"
+        @test length(segments) == (warmup + 1) * length(with_physics)
+        out = NamedTuple[]
+        for (j, r) in enumerate(with_physics)
+            segment = segments[(warmup + 1) * j]
+            restrict, calls = first(segment), segment[2:end]
+            @test restrict.kind == "restrict" && all(c -> c.kind == "physics", calls)
+            n = length(calls)
+            @test n >= 1 && parse(Int, r["physics_calls"]) == n
+            # restrict_state's interval is disjoint from the physics calls' (it returns before the search).
+            @test all(c -> restrict.stop <= c.start, calls)
+            U = sd_union_ns([(c.start, c.stop) for c in segment])
+            S = sum(c.stop - c.start for c in segment)
+            tolerance = 5_000_000 + 1_000_000 * n
+            push!(out, (; model = r["model"], alpha = r["alpha"], U, S, tolerance, physics_s = parse(Float64, r["physics_s"]), decision_s = parse(Float64, r["decision_s"])))
+        end
+        return out
+    end
+    @testset "2 workers in a 2-thread Julia process: the union of overlapping and disjoint calls" begin
+        workers = 2
+        closed_loop = sd_closed_loop(
+            joinpath(mktempdir(), "closed_loop_fixture_8_w2.toml"), joinpath(fixture.runs.nominal, "config.toml"); max_evaluations = 8,
+            change = c -> (c["controller"]["workers"] = workers; c["execution"]["julia_threads"] = workers),
+        )
+        config = sd_config(; models = ("M1", "M2"), closed_loop, change = timing_change(workers))
+        root = mktempdir()
+        output = joinpath(mktempdir(), "probe.toml")
+        helpers = joinpath(SD_ROOT, "test", "gp_single_decisions_helpers.jl")
+        code = "using CO2CaptureAdsorptionModels, Test, TOML; include($(repr(helpers))); sd_timing_probe(ARGS[1], ARGS[2], ARGS[3])"
+        child = `$(Base.julia_cmd()) --startup-file=no --threads=$workers --project=$(Base.active_project()) -e $code $config $root $output`
+        finished = success(pipeline(child; stdout = devnull, stderr = joinpath(dirname(output), "stderr.txt")))
+        finished || print(read(joinpath(dirname(output), "stderr.txt"), String))
+        @test finished
+        if finished
+            probe = TOML.parsefile(output)
+            @test probe["julia_threads"] == workers && probe["controllers"] == workers
+            timed = searches(probe)
+            @test length(timed) == 3
+            for t in timed
+                @test t.U / 1.0e9 <= t.physics_s <= (t.U + t.tolerance) / 1.0e9
+                @test t.physics_s <= t.decision_s
+            end
+            # The calls overlapped by more than the tolerance in some timed search, so the sum
+            # of durations lies outside the range above there.
+            @test any(t -> t.S - t.U > t.tolerance, timed)
+        end
+    end
+    @testset "1 worker in this 1-thread process: the union is the sum" begin
+        @test Threads.nthreads() == 1
+        config = sd_config(; models = ("M1", "M2"), closed_loop = fixture.closed_loop_8, change = timing_change(nothing))
+        output = joinpath(mktempdir(), "probe.toml")
+        sd_timing_probe(config, mktempdir(), output)
+        probe = TOML.parsefile(output)
+        @test probe["controllers"] == 1
+        timed = searches(probe)
+        @test length(timed) == 3
+        for t in timed
+            # Calls on one worker run one after another: their union is their sum.
+            @test t.U == t.S
+            @test t.S / 1.0e9 <= t.physics_s <= (t.S + t.tolerance) / 1.0e9
+            @test t.physics_s <= t.decision_s
+        end
+    end
 end
 
 @testset "SD13: the smoke run writes exactly the listed columns, 4 (1 + n_alpha) + 1 rows per state in the stated order, the state_source and label on every row and in the provenance, leaves the repository unchanged, and reruns byte for byte [experiment rules; plan :233-234; test list 6 SD13; B3, B5 of the design]" begin
