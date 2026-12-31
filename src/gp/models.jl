@@ -343,6 +343,10 @@ earlier fit's, `gp_start_params`, plan Sec. 11.17), otherwise `settings.initial`
 D025). For M3, M4 the rho criterion is evaluated at the best start; if rho is poorly
 determined the model is refitted from the same starts with rho fixed at 1 (recorded in
 `rho_criterion.fixed`).
+Each start, in both passes, ends at the better of its own start and Optim's returned point
+(`gp_better_point`, plan Sec. 11.17 NS9): Optim 2.3.2 returns its last iterate and allows
+steps that raise -F_V, so a kept start is reported as not converged, with Optim's
+iteration count and a recorded bound equal to that start's iteration-0 log line.
 
 `progress` receives a progress log (plan Sec. 11.15): the header line
 `progress,pass,start,iteration,bound,gradient_norm,elapsed_s`, then after the start of each
