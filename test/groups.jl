@@ -84,6 +84,10 @@ const FAST_GROUPS = [
         "closed_loop_configs.jl",
         # The January configs (January plan Sec. 6.1, C1 and C5: JC1-JC15, no simulation).
         "closed_loop_january_configs.jl",
+        # The Mac validation of the real-time design (closed-loop plan amendment 2, W44; CL61):
+        # its configs, the comparison on fabricated delays and the report's smoke run on
+        # fabricated runs (no simulation).
+        "realtime_check.jl",
         # The UKF gate, PR 2 (filter plan UF27-UF32): the gate sets of
         # tools/closed_loop_design_ukf_gate.toml and the noise snapshot tool (no simulation).
         "ukf_gate_configs.jl",

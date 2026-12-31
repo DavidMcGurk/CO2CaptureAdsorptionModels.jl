@@ -351,6 +351,9 @@ end
     # The interpolation check's report (official-runs plan Sec. 3.7; user, 2026-12-23) by its own settings.
     map_interpolation_report = Module(gensym(:map_interpolation_report))
     Base.include(map_interpolation_report, joinpath(root, "experiments", "map_interpolation_report.jl"))
+    # The Mac validation's report (closed-loop plan amendment 2, W44; 2026-12-31) by its own settings.
+    realtime_check_report = Module(gensym(:realtime_check_report))
+    Base.include(realtime_check_report, joinpath(root, "experiments", "realtime_check_report.jl"))
     pr2_reports = Dict(
         name => (report_module = Module(gensym(Symbol(name))); Base.include(report_module, joinpath(root, "experiments", name * ".jl")); report_module)
             for name in ("omega_report", "iso_purity_report", "controller_model_report")
@@ -409,6 +412,7 @@ end
     controller_step_report_configs = String[]
     onecycle_configs = String[]
     map_interpolation_report_configs = String[]
+    realtime_check_report_configs = String[]
     gp_configs = String[]
     mpc_prediction_configs = String[]
     mpc_prediction_generated = Dict("batches" => String[], "manifests" => String[])
@@ -643,6 +647,19 @@ end
             name = collect(keys(pr2_reports))[pr2_name]
             push!(pr2_report_configs, relpath(file, root))
             @test call_sandbox(pr2_reports[name], :report_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "realtime_check_report")
+            push!(realtime_check_report_configs, relpath(file, root))
+            # The kept config names its batches once the runs exist; until then they are
+            # "pending", refused, and the rest of the config is checked with named IDs.
+            if "pending" in values(config["batches"])
+                @test_throws ArgumentError call_sandbox(realtime_check_report, :report_settings, config)
+                named = merge(config, Dict("batches" => Dict("mac" => "batch_named", "cluster" => "array_check_named")))
+                @test call_sandbox(realtime_check_report, :report_settings, named) isa NamedTuple
+            else
+                @test call_sandbox(realtime_check_report, :report_settings, config) isa NamedTuple
+            end
             continue
         end
         if startswith(basename(file), "map_interpolation_report")
@@ -1025,6 +1042,12 @@ end
     # W21b's config), phase B (PR B item B10; cluster runs only, so no batch file) and phase B's
     # check run r12 (user, 2026-12-23; cluster only).
     pilot_set = joinpath("experiments", "configs", "closed_loop", "pilot")
+    # The Mac validation of the real-time design (amendment 2, W44; 2026-12-31): each of two
+    # January draws measured on the Mac and drawn on the cluster.
+    realtime_set = joinpath("experiments", "configs", "closed_loop", "realtime_check")
+    realtime_configs = joinpath.(
+        realtime_set, sort(["closed_loop_realtime_check_r4_$(d)_fs_$m.toml" for d in ("nominal_s1", "severe5_s2") for m in ("drawn", "measured")]),
+    )
     phase_b_set = joinpath("experiments", "configs", "closed_loop", "phase_b")
     check_set = joinpath("experiments", "configs", "closed_loop", "phase_b_check")
     # W38 of the closed-loop plan: W21c's timing batch (fifteen configurations, the UKF members
@@ -1051,6 +1074,7 @@ end
         joinpath.(phase_b_set, sort(["closed_loop_phase_b_$r.toml" for r in ("r1", "r3", "r4", "r8", "r9", "r10", "r11")]));
         joinpath(check_set, "closed_loop_phase_b_check_r12.toml");
         joinpath.(pilot_set, ["closed_loop_pilot_$r.toml" for r in ("r2", "r5", "r6", "r7")]);
+        realtime_configs;
         [joinpath(set, "closed_loop_$(basename(set))_$e.toml") for set in gate_sets for e in ("no_correction", "ukf")];
         joinpath.(w21c_set, sort(["w21c_$(s)_w$w.toml" for s in ("current_b4", "current_b8", "ukf_b4", "variant_b10") for w in workers]));
         joinpath.(set_12s, ["w21c_12s_current_b4_w1.toml", "w21c_12s_current_b4_w4.toml"]);
@@ -1061,6 +1085,7 @@ end
     @test closed_loop_generated["predict_timing"] == [joinpath(w21c_set, "w21c_profile.toml")]
     @test closed_loop_generated["batches"] == [
         joinpath(pilot_set, "batch", "closed_loop_pilot.toml");
+        joinpath(realtime_set, "batch", "closed_loop_realtime_check.toml");
         joinpath(w21c_set, "batch", "closed_loop_w21c.toml");
         joinpath(set_12s, "batch", "closed_loop_w21c_12s.toml");
         joinpath.(fallback_set, "batch", sort(["closed_loop_w21c_fallback_w$w.toml" for w in workers]));
@@ -1071,11 +1096,14 @@ end
         joinpath(phase_b_set, "cluster", "closed_loop_phase_b.toml");
         joinpath(check_set, "cluster", "closed_loop_phase_b_check.toml");
         joinpath(pilot_set, "cluster", "closed_loop_pilot.toml");
+        joinpath(realtime_set, "cluster", "closed_loop_realtime_check.toml");
         [joinpath(set, "cluster", "closed_loop_$(basename(set)).toml") for set in gate_sets]
     ]
     @test closed_loop_generated["run_lists"] == joinpath.(
-        [january_set, phase_b_set, check_set, pilot_set, gate_sets..., w21c_set, set_12s, fallback_set, smoke_set], "run_list.toml",
+        [january_set, phase_b_set, check_set, pilot_set, realtime_set, gate_sets..., w21c_set, set_12s, fallback_set, smoke_set], "run_list.toml",
     )
+    @test sort(realtime_check_report_configs) ==
+        joinpath.("experiments", "configs", ["realtime_check_report.toml", "realtime_check_report_smoke.toml"])
     @test sort(map_interpolation_report_configs) ==
         joinpath.("experiments", "configs", ["map_interpolation_report.toml", "map_interpolation_report_smoke.toml"])
     @test sort(pr2_report_configs) == joinpath.(

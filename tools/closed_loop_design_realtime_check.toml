@@ -1,0 +1,28 @@
+# Design of the Mac validation of the real-time design (docs/plans/mpc-closed-loop-harness.md,
+# amendment 2 of 2026-12-30, design 7, W44; its runs agreed with the user on 2026-12-31).
+# tools/closed_loop_configs.jl writes the set into experiments/configs/closed_loop/<set>/:
+#
+#     julia --project tools/closed_loop_configs.jl tools/closed_loop_design_realtime_check.toml experiments/configs/closed_loop
+kind = "realtime_check"
+set = "realtime_check"
+# The January design: its set's directory, its [cluster] memory and its cost copy and rule.
+january_design = "tools/closed_loop_design_january.toml"
+# The two draws (the user's choice, 2026-12-31): the re-planning physics MPC at the January
+# weight with full state, nominal plant at seed slot 1 and new severe plant at slot 2.
+sources = [
+    "experiments/configs/closed_loop/january/closed_loop_january_r4_nominal_s1_fs.toml",
+    "experiments/configs/closed_loop/january/closed_loop_january_r4_severe5_s2_fs.toml",
+]
+# Design 7: 8 cycles each, at 4 workers.
+cycles = 8
+workers = 4
+# The cost-copy entry of the January walltime rule for the drawn twins: the full-state
+# re-planning member.
+cost_key = "replanning_full_state"
+provisional = ["batch.member_timeout"]
+
+# The measured runs on the idle Mac, one at a time (about 45 min each, design 7).
+[batch]
+concurrency = 1
+member_timeout = 7200.0
+prepare = true
