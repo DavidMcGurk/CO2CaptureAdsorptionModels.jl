@@ -59,6 +59,10 @@ const FAST_GROUPS = [
         # item 7a and item 5 reports on fabricated runs (no Mocca, no simulation).
         "report_inputs.jl",
         "uss_map.jl",
+        # The baseline rung (harness plan amendment 3 of 2026-12-30): its policy on hand maps and
+        # observations (CL62, CL63, CL65) and the map snapshot tool and reader (CL66); no simulation.
+        "baseline_policy.jl",
+        "uss_map_snapshot.jl",
         "iso_purity_report.jl",
         # The map's diagnostics (amendment 2026-12-22 of the plan's Sec. 3.7; IP9).
         "iso_purity_diagnostics.jl",
@@ -249,6 +253,9 @@ const FAST_GROUPS = [
         # the decision timing (W21b; CL22) and the pilot report (W29; CL21, CL47 (e)), whose
         # smoke run reuses closed_loop.jl's when it exists.
         "closed_loop.jl",
+        # The baseline rung through the script (CL64, CL65, CL66 (e), CL67); reuses closed_loop.jl's
+        # smoke run for the re-planning rung's columns when it exists.
+        "closed_loop_baseline.jl",
         "decision_timing.jl",
         "closed_loop_report.jl",
         # CL55 of the UKF gate (PR 1): the gate criterion of the report on fabricated UKF and
