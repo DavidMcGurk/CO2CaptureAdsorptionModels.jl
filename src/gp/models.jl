@@ -343,6 +343,10 @@ earlier fit's, `gp_start_params`, plan Sec. 11.17), otherwise `settings.initial`
 D025). For M3, M4 the rho criterion is evaluated at the best start; if rho is poorly
 determined the model is refitted from the same starts with rho fixed at 1 (recorded in
 `rho_criterion.fixed`).
+Each start, in both passes, ends at the better of its own start and Optim's returned point
+(`gp_better_point`, plan Sec. 11.17 NS9): Optim 2.3.2 returns its last iterate and allows
+steps that raise -F_V, so a kept start is reported as not converged, with Optim's
+iteration count and a recorded bound equal to that start's iteration-0 log line.
 
 `progress` receives a progress log (plan Sec. 11.15): the header line
 `progress,pass,start,iteration,bound,gradient_norm,elapsed_s`, then after the start of each
@@ -411,11 +415,14 @@ function fit_gp(
             fill!(g, NaN)
         end
         result = Optim.optimize(guarded, gradient!, start[free], Optim.LBFGS(), options)
-        x = Optim.minimizer(result)
-        value = guarded(x)
+        # Optim 2.3.2 allows steps that raise -F_V (Options allow_f_increases = true) and returns
+        # its last iterate, so the result can end below the start; the start is then kept
+        # (PSE GP plan Sec. 11.17, NS9; D029).
+        chosen = gp_better_point(start[free], guarded(start[free]), Optim.minimizer(result), guarded(Optim.minimizer(result)))
+        x, value = chosen.point, chosen.value
         isfinite(value) || return (; params = full(x), converged = false, iterations = Optim.iterations(result), gradient_norm = NaN, bound = -Inf)
         g = gp_objective_gradient(kind, full(x), Xstd, fstd, ystd, Zm; settings.jitter).gradient[free]
-        return (; params = full(x), converged = Optim.converged(result), iterations = Optim.iterations(result), gradient_norm = maximum(abs, g), bound = -value)
+        return (; params = full(x), converged = Optim.converged(result) && !chosen.kept_start, iterations = Optim.iterations(result), gradient_norm = maximum(abs, g), bound = -value)
     end
     best_of = function (free::AbstractVector{Bool}, candidates::AbstractVector, pass::Integer)
         runs = [run_fit(free, start, pass, k) for (k, start) in enumerate(candidates)]
@@ -440,6 +447,22 @@ function fit_gp(
         kind, inputs, s, fit.params, settings.jitter, X, f, y, inducing;
         fit.converged, fit.iterations, fit.gradient_norm, start_bounds = fit.bounds, best_start = fit.best, rho_criterion = criterion,
     )
+end
+
+"""
+    gp_better_point(start::AbstractVector{<:Real}, start_value::Real, point::AbstractVector{<:Real}, value::Real) -> NamedTuple
+
+Of an optimiser's `start` and its returned `point`, with minimised objective values
+`start_value` and `value` (-F_V, dimensionless), the one with the lower finite value:
+`point` unless it is higher than `start_value` or not finite while `start_value` is.
+Returns `point`, `value` and `kept_start` (true when the start is kept). Optim 2.3.2
+returns its last iterate and by default allows steps that raise the objective
+(`allow_f_increases = true`), so without this a fit could end below its start (PSE GP plan
+Sec. 11.17, NS9; D029).
+"""
+function gp_better_point(start::AbstractVector{<:Real}, start_value::Real, point::AbstractVector{<:Real}, value::Real)
+    keep = isfinite(start_value) && (!isfinite(value) || value > start_value)
+    return keep ? (; point = collect(start), value = start_value, kept_start = true) : (; point = collect(point), value, kept_start = false)
 end
 
 """

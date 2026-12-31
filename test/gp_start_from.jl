@@ -26,10 +26,6 @@ using TOML
 # The 1e-9 relative tolerance of NS1-NS3 (plan Sec. 11.17): the bound at the same point
 # evaluated by the same code twice, so only rounding separates the two.
 const NS_RTOL = 1.0e-9
-# Optim's L-BFGS line search (Hager-Zhang, LineSearches 7.8.2 hagerzhang.jl: epsilon = 1e-6,
-# phi_lim = phi_0 + epsilon * abs(phi_0)) accepts steps that raise -F by up to 1e-6 relative,
-# and Optim returns its last iterate, so a fit ends at or above its start only to this tolerance.
-const NS_LINESEARCH_RTOL = 1.0e-6
 
 # Inputs of every smoke fit here: the smoke config's four and the state summaries, so that
 # a no-correction fit (NS4) has inputs that differ from the full-state ones.
@@ -65,10 +61,10 @@ end
 """
     ns_at_or_above(a::Real, b::Real) -> Bool
 
-Whether `a` >= `b` within `NS_LINESEARCH_RTOL` relative (the line search's approximate
-Wolfe tolerance; the start's own bound is checked to `NS_RTOL`).
+Whether `a` >= `b` within `NS_RTOL` relative (fit_gp keeps a start whose optimiser ends
+lower, `gp_better_point`, so a fit ends at or above its start up to the bound's rounding).
 """
-ns_at_or_above(a::Real, b::Real) = a >= b - NS_LINESEARCH_RTOL * abs(b)
+ns_at_or_above(a::Real, b::Real) = a >= b - NS_RTOL * abs(b)
 
 """
     ns_fit(parent::AbstractString, name::AbstractString, fixture::NamedTuple; kind::AbstractString = "M1", start_from::Union{Nothing, AbstractString} = nothing, change::Function = identity) -> NamedTuple
@@ -222,6 +218,28 @@ end
         @test isapprox(ns_first_row(fp_progress(String(take!(io)))).bound, recorded; rtol = NS_RTOL)
         @test ns_at_or_above(ns_final(again.start_bounds), recorded)
     end
+end
+
+@testset "NS9: gp_better_point keeps the optimiser's start when its returned point has a higher objective or a non-finite one while the start's is finite, and otherwise returns the point [PSE GP plan Sec. 11.17, NS9; D029]" begin
+    better = CO2CaptureAdsorptionModels.gp_better_point
+    start, point = [1.0, 2.0], [3.0, 4.0]
+    lower = better(start, 5.0, point, 4.0)
+    @test lower.point == point && lower.value == 4.0 && !lower.kept_start
+    equal = better(start, 5.0, point, 5.0)
+    @test equal.point == point && equal.value == 5.0 && !equal.kept_start
+    higher = better(start, 5.0, point, 5.0 + 1.0e-12)
+    @test higher.point == start && higher.value == 5.0 && higher.kept_start
+    for bad in (Inf, NaN)
+        kept = better(start, 5.0, point, bad)
+        @test kept.point == start && kept.value == 5.0 && kept.kept_start
+    end
+    neither = better(start, Inf, point, Inf)
+    @test neither.point == point && !isfinite(neither.value) && !neither.kept_start
+    from_infinite = better(start, Inf, point, 4.0)
+    @test from_infinite.point == point && from_infinite.value == 4.0 && !from_infinite.kept_start
+    # The returned point is a copy: changing it leaves the inputs unchanged.
+    higher.point[1] = 0.0
+    @test start == [1.0, 2.0]
 end
 
 @testset "NS4: gp_start_params refuses every pairing other than the same kind, M1 to M3 and M2 to M4, with its full message [PSE GP plan Sec. 11.17, NS4]" begin
