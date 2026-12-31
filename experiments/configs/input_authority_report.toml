@@ -1,0 +1,34 @@
+# Report config of experiments/input_authority_report.jl (item 2, plan Sec. 6.2): the kept
+# launcher batch batch_batch_20261231T091815.562Z_1bbc1a6 at 1bbc1a6 (Mac, 2026-12-31).
+# Run IDs written by a script from that batch's batch.toml; [criteria] copied verbatim from
+# experiments/configs/input_authority/input_authority_steady.toml (the report refuses any difference).
+seed = 20261230   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+design = "tools/input_authority_design.toml"
+nominal_point = "tools/mpc_nominal_point.toml"
+steady_run = "input_authority_steady_20261231T091834.754Z_1bbc1a6"
+b_batch = "batch_batch_20261231T091815.562Z_1bbc1a6"
+
+[criteria]
+sizes = [0.05, 0.1]   # 1
+s_star = 0.5   # 1
+f_star = 2.0   # 1
+
+[b_runs]
+reference = "omega_pulse_20261231T091845.827Z_1bbc1a6"
+floor_reference = "omega_pulse_20261231T102430.861Z_1bbc1a6"
+pulse_tads_s_p = "omega_pulse_20261231T091845.909Z_1bbc1a6"
+pulse_tads_s_m = "omega_pulse_20261231T093258.955Z_1bbc1a6"
+pulse_tads_l_p = "omega_pulse_20261231T093302.030Z_1bbc1a6"
+pulse_tads_l_m = "omega_pulse_20261231T095155.277Z_1bbc1a6"
+pulse_pi_s_p = "omega_pulse_20261231T095203.331Z_1bbc1a6"
+pulse_pi_s_m = "omega_pulse_20261231T100721.474Z_1bbc1a6"
+pulse_pi_l_p = "omega_pulse_20261231T100733.428Z_1bbc1a6"
+pulse_pi_l_m = "omega_pulse_20261231T102422.151Z_1bbc1a6"
+floor_pulse_tads_l_p = "omega_pulse_20261231T103830.629Z_1bbc1a6"
+floor_pulse_pi_l_p = "omega_pulse_20261231T104018.935Z_1bbc1a6"

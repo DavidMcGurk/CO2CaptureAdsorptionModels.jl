@@ -913,7 +913,7 @@ end
     @test count(file -> occursin(joinpath("input_authority", "b", ""), file), omega_configs) == 12
     @test sort(input_authority_steady_configs) ==
         sort([joinpath(input_authority, "input_authority_steady.toml"), joinpath("experiments", "configs", "input_authority_steady_smoke.toml")])
-    @test input_authority_report_configs == [joinpath("experiments", "configs", "input_authority_report_smoke.toml")]
+    @test input_authority_report_configs == joinpath.("experiments", "configs", ["input_authority_report.toml", "input_authority_report_smoke.toml"])
     @test joinpath(input_authority, "batch.toml") in batch_configs
     # The iso-purity cells: the smoke config, the 7a cells of C2a and item 5 (B)'s.
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
