@@ -15,7 +15,7 @@ batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2
 run_list = "experiments/configs/mpc_training/launch/run_list.toml"
 runs_root = "results"
 split = "experiments/configs/gp/split.toml"
-physics = "results/PENDING_array_check_mpc_predictions_no_correction/batch.toml"  # PENDING: the 138-run no-correction tables' array check, written when they are in results/
+physics = "results/array_check_mpc_predictions_official_no_correction_20261231T124439.787Z_1f0a719/batch.toml"
 physics_runs_root = "results"
 state_source = "no_correction"
 
