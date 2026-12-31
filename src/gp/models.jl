@@ -126,6 +126,39 @@ function gp_initial_params(kind::Symbol, d::Integer, initial::AbstractDict)
 end
 
 """
+    gp_start_sources(kind::Symbol) -> Tuple{Vararg{Symbol}}
+
+The kinds of fit whose parameters can be the first start of a fit of model `kind` (PSE GP
+plan Sec. 11.17): the same kind (a continuation) and, for M3 and M4, the model without the
+physics mean that they extend by rho and beta_2 (M1 and M2: M3 with rho = 0 and beta_2 = 0
+is M1, M4 so is M2, by `gp_unpack`, `gp_design` and `gp_target`).
+"""
+function gp_start_sources(kind::Symbol)
+    kind in GP_KINDS || throw(ArgumentError("unknown model $kind; one of $GP_KINDS"))
+    return kind == :M3 ? (:M3, :M1) : kind == :M4 ? (:M4, :M2) : (kind,)
+end
+
+"""
+    gp_start_params(source::Symbol, kind::Symbol, params::AbstractVector{<:Real}, d::Integer) -> Vector{<:Real}
+
+The first start of a fit of model `kind` with `d` inputs from the fitted unconstrained
+parameters `params` of a fit of model `source` (standardised units, layout of
+`gp_parameter_count`; PSE GP plan Sec. 11.17): `params` for the same kind, `params` with
+rho = 0 and beta_2 = 0 appended for M1 to M3 and M2 to M4, where the bound at the start is
+the source's. Refuses any other pairing (`gp_start_sources`) and a vector of the wrong length.
+"""
+function gp_start_params(source::Symbol, kind::Symbol, params::AbstractVector{<:Real}, d::Integer)
+    sources = gp_start_sources(kind)
+    source in sources || throw(ArgumentError("a fit of model $kind starts from a fit of model $(join(sources, " or ")) only, not $source"))
+    length(params) == gp_parameter_count(source, d) ||
+        throw(ArgumentError("model $source with $d inputs has $(gp_parameter_count(source, d)) parameters, got $(length(params))"))
+    T = float(eltype(params))
+    start = collect(T, params)
+    source == kind || append!(start, zeros(T, 2))
+    return start
+end
+
+"""
     gp_design(kind::Symbol, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}) -> AbstractMatrix
 
 The kernel's input matrix of model `kind`: `X`, with the physics prediction `f` appended
@@ -302,7 +335,8 @@ M3, M4, rho and beta_2, with Optim's L-BFGS from `settings.restarts` starts and 
 analytical gradient of `gp_objective_gradient` (titsias2009 M2, perdikaris2017 M1 as resolved; D029), keeping the
 start with the highest bound. The first start is `start` if given (unconstrained
 parameters in standardised units, layout of `gp_parameter_count`; the learning curves
-start from the nominal fit's, plan Sec. 7), otherwise `settings.initial` (see
+start from the nominal fit's, plan Sec. 7; a fit config's `[fit] start_from` from an
+earlier fit's, `gp_start_params`, plan Sec. 11.17), otherwise `settings.initial` (see
 `gp_initial_params`); the others are drawn from `rng` around the first. `settings`: `initial`,
 `restarts`, `start_spread`, `g_abstol`, `iterations`, `rho_threshold`,
 `flat_tolerance`, `flat_share` (plan question 13), `jitter` (relative jitter on K_mm,

@@ -4,7 +4,8 @@
 # synthetic batch records under mktempdir(). PF3 and PF17 come from
 # docs/plans/haghpanah2013-reproduction-a2b-performance.md (W7, W12; decision 2). RR3 is
 # test list 9 of docs/plans/pse-gaussian-processes.md (Sec. 11.9): the M2-M4 headline fit
-# array manifest; HF5 is test list 12 (Sec. 11.11): the M3 and M4 rerun manifest.
+# array manifest; HF5 is test list 12 (Sec. 11.11): the M3 and M4 rerun manifest; NS7 is
+# test list 17 (Sec. 11.17): the full-state M3 fits started from the M1 fits and their manifest.
 #
 # Interfaces these tests fix, where the plan names none: experiments/css_cost_probe.jl
 # defines `probe_settings(config)`, the checks of its `[discretisation]`, and
@@ -893,8 +894,9 @@ end
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
     # mpc_training_report_rehearsal_runs.toml (decision of 2026-12-16).
     @test array_manifests == [
-        # The M2-M4 headline fits (PSE GP plan Sec. 11.9, RR3) and the M3, M4 reruns (Sec. 11.11, HF5).
-        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m34_full_state.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
+        # The M2-M4 headline fits (PSE GP plan Sec. 11.9, RR3), the M3, M4 reruns (Sec. 11.11, HF5)
+        # and the full-state M3 and M4 fits from the M1 and M2 fits (Sec. 11.17, NS7).
+        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
         # The single decisions' pilot manifest (test list 6, SD1 PF17 and SD14; B8 of the PR 2 design).
         joinpath("experiments", "configs", "gp", "decisions", "pilot", "cluster", "gp_single_decisions_pilot.toml");
         joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
@@ -994,7 +996,8 @@ end
             joinpath("gp", "decisions_report_smoke.toml"), joinpath("gp", "decisions_smoke.toml"), joinpath("gp", "decisions_timing.toml"),
             joinpath("gp", "evaluate_M1_Pu.toml"), joinpath("gp", "evaluate_M1_Re.toml"), joinpath("gp", "evaluate_M1_beta.toml"),
             joinpath("gp", "evaluate_smoke.toml"), joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
-            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"),
+            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"),
+            joinpath("gp", "fit_M3_from_M1_Pu.toml"), joinpath("gp", "fit_M3_from_M1_Re.toml"), joinpath("gp", "fit_M3_from_M1_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"), joinpath("gp", "fit_M4_from_M2_Pu.toml"), joinpath("gp", "fit_M4_from_M2_Re.toml"), joinpath("gp", "fit_M4_from_M2_beta.toml"),
             joinpath("gp", "fit_smoke.toml"), joinpath("gp", "learning_M1_Pu.toml"), joinpath("gp", "learning_M1_Re.toml"),
             joinpath("gp", "learning_M1_beta.toml"), joinpath("gp", "learning_check_cold_M1_Pu.toml"),
             joinpath("gp", "learning_check_cold_M1_Re.toml"), joinpath("gp", "learning_check_cold_M1_beta.toml"),
@@ -1140,4 +1143,41 @@ end
     @test all(m -> m.script == normpath(joinpath(root, "experiments", "gp_fit.jl")) && m.replicate == 1, manifest.members)
     @test all(m -> m.julia_threads == 1 && m.blas_threads == 1, manifest.members)
     @test all(m -> m["replicates"] == 1, TOML.parsefile(path)["members"])
+end
+
+@testset "NS7: each fit_M3_from_M1_<output>.toml equals fit_M3_<output>.toml except [fit] start_from, the M1 fit run of evaluate_M1_<output>.toml, and each fit_M4_from_M2_<output>.toml equals fit_M4_<output>.toml except start_from, an M2 fit run of array 789672; the manifest runs exactly the six, each once with one Julia and one BLAS thread, 12 GiB and 72 h [PSE GP plan test list 17, NS7]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    gp = joinpath(root, "experiments", "configs", "gp")
+    # No committed file names the M2 fits (array 789672 of gp_fit_m234_full_state.toml, commit
+    # 4558006) and the fast tier reads no results/, so M4's source is checked by form: a fit run
+    # of that array's commit, one per output.
+    m2_sources = String[]
+    for (m, s) in (("M3", "M1"), ("M4", "M2")), output in ("Pu", "Re", "beta")
+        started = TOML.parsefile(joinpath(gp, "fit_$(m)_from_$(s)_$(output).toml"))
+        base = TOML.parsefile(joinpath(gp, "fit_$(m)_$(output).toml"))
+        @test !haskey(base["fit"], "start_from")
+        if s == "M1"
+            @test started["fit"]["start_from"] == TOML.parsefile(joinpath(gp, "evaluate_M1_$(output).toml"))["inputs"]["fit_run"]
+        else
+            @test occursin(r"^results/gp_fit_\d{8}T\d{6}\.\d{3}Z_4558006$", started["fit"]["start_from"])
+            push!(m2_sources, started["fit"]["start_from"])
+        end
+        without = deepcopy(started)
+        delete!(without["fit"], "start_from")
+        @test without == base
+    end
+    @test allunique(m2_sources)
+    array = Module(gensym(:array_check))
+    Base.include(array, joinpath(root, "experiments", "array_check.jl"))
+    path = joinpath(root, "experiments", "configs", "cluster", "gp_fit_m34_nested_full_state.toml")
+    # The array-manifest checks of read_array_manifest, in the isolated git environment, as RR3.
+    manifest = withenv(() -> call_sandbox(array, :read_array_manifest, path, root), TEST_GIT_ENV...)
+    expected = [normpath(joinpath(gp, "fit_$(m)_from_$(s)_$(o).toml")) for (m, s) in (("M3", "M1"), ("M4", "M2")) for o in ("Pu", "Re", "beta")]
+    @test length(manifest.members) == 6
+    @test sort([normpath(m.config) for m in manifest.members]) == sort(expected)
+    @test all(m -> m.script == normpath(joinpath(root, "experiments", "gp_fit.jl")) && m.replicate == 1, manifest.members)
+    @test all(m -> m.julia_threads == 1 && m.blas_threads == 1, manifest.members)
+    @test all(m -> m["replicates"] == 1, TOML.parsefile(path)["members"])
+    # Plan Sec. 11.17: 12 GiB and 72 h per task.
+    @test manifest.job == (; memory_bytes = 12 * 2^30, walltime_s = 72 * 3600)
 end

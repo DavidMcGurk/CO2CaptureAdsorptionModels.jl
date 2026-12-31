@@ -19,6 +19,10 @@ const GP_INPUTS_OPTIONAL = ("physics_runs_root",)
 const GP_MODEL = ("kind", "output", "inputs", "inducing", "samples_per_cycle", "optimise_inducing", "fit_runs", "score_runs")
 const GP_FIT = ("g_abstol", "iterations", "jitter", "rho_threshold", "flat_tolerance", "flat_share", "restarts", "start_spread", "coverage_levels")
 const GP_INITIAL = ("variance", "weight", "noise_variance", "rho", "beta_2")
+# Optional [fit] entry of a gp_fit config: an earlier fit run as the first start (plan Sec. 11.17).
+const GP_FIT_OPTIONAL = ("start_from",)
+# The relative tolerance on the source fit's recorded standardisation (plan Sec. 11.17).
+const GP_START_RTOL = 1.0e-12
 
 """
     gp_table(config::AbstractDict, name::AbstractString, entries::Tuple{Vararg{AbstractString}}; optional::Tuple{Vararg{AbstractString}} = ()) -> AbstractDict
@@ -44,7 +48,10 @@ The checked config of a fit: `inputs`, `model`, `fit` (with the initial values a
 unknown model kind or output, `optimise_inducing = true` (plan question 11: the joint
 optimisation is not implemented), `samples_per_cycle` below 1, `fit_runs` other than
 fitting or training and `score_runs` other than validation or test, and a physics table
-missing for M2-M4. `[inputs] physics_runs_root` is optional (`gp_physics_table`).
+missing for M2-M4. `[inputs] physics_runs_root` is optional (`gp_physics_table`). `[fit]
+start_from` is optional in a gp_fit config (no `extra`), a non-empty path of an earlier
+fit run (plan Sec. 11.17; `start_from`, `nothing` without it), and refused in the configs
+of the other experiments (with `extra`), which do not read it.
 """
 function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractString}} = ())
     unknown = setdiff(keys(config), (GP_TOP..., extra...))
@@ -52,7 +59,12 @@ function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractStrin
     CO2CaptureAdsorptionModels.config_seed(config)
     inputs = gp_table(config, "inputs", GP_INPUTS_TABLE; optional = GP_INPUTS_OPTIONAL)
     model = gp_table(config, "model", GP_MODEL)
-    fit = gp_table(config, "fit", GP_FIT)
+    fit = gp_table(config, "fit", GP_FIT; optional = GP_FIT_OPTIONAL)
+    start_from = get(fit, "start_from", nothing)
+    start_from === nothing || isempty(extra) ||
+        throw(ArgumentError("config [fit]: start_from is read by experiments/gp_fit.jl only, not with [$(join(extra, "], ["))]"))
+    start_from === nothing || (start_from isa AbstractString && !isempty(start_from)) ||
+        throw(ArgumentError("config [fit]: start_from must name a fit run directory, got $(repr(start_from))"))
     initial = gp_table(config, "initial", GP_INITIAL)
     kind = Symbol(model["kind"])
     kind in CO2CaptureAdsorptionModels.GP_KINDS || throw(ArgumentError("config [model]: kind $(model["kind"]) unknown"))
@@ -69,7 +81,10 @@ function gp_fit_settings(config::AbstractDict; extra::Tuple{Vararg{AbstractStrin
         flat_tolerance = Float64(fit["flat_tolerance"]), flat_share = Float64(fit["flat_share"]),
         restarts = Int(fit["restarts"]), start_spread = Float64(fit["start_spread"]),
     )
-    return (; inputs, model, kind, fit = settings, coverage_levels = Float64.(fit["coverage_levels"]), execution = execution_settings(config))
+    return (;
+        inputs, model, kind, fit = settings, coverage_levels = Float64.(fit["coverage_levels"]), execution = execution_settings(config),
+        start_from,
+    )
 end
 
 """
@@ -324,7 +339,7 @@ end
 
 Thin `fitting` to `samples_per_cycle` per cycle, draw `m` inducing rows from the thinned
 samples and the optimiser's restart points (all from `rng`, in that order) and fit the configured model with inputs
-`inputs_used`. Returns `fit`, the `thinned` samples and the `inducing` indices. `progress`
+`inputs_used` (`gp_draw_fit_samples`, then `gp_fit_drawn`). Returns `fit`, the `thinned` samples and the `inducing` indices. `progress`
 receives `fit_gp`'s progress log (plan Sec. 11.15; nothing with the default `devnull`); it
 does not change the fit.
 """
@@ -332,14 +347,133 @@ function gp_fit_once(
         settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, m::Integer, fitting::AbstractVector{<:GPSample},
         physics_table::Union{Nothing, AbstractDict}, rng::StableRNG; progress::IO = devnull,
     )
+    return gp_fit_drawn(settings, inputs_used, gp_draw_fit_samples(settings, m, fitting, rng), physics_table, rng; progress)
+end
+
+"""
+    gp_draw_fit_samples(settings::NamedTuple, m::Integer, fitting::AbstractVector{<:GPSample}, rng::StableRNG) -> NamedTuple
+
+The first two draws of `gp_fit_once` from `rng`: `fitting` thinned to `samples_per_cycle`
+per cycle (`thinned`), then `m` inducing rows of the thinned samples (`inducing`, sorted).
+"""
+function gp_draw_fit_samples(settings::NamedTuple, m::Integer, fitting::AbstractVector{<:GPSample}, rng::StableRNG)
     thinned = thin_samples(fitting, settings.model["samples_per_cycle"], rng)
     m <= length(thinned) || throw(ArgumentError("$m inducing inputs asked, $(length(thinned)) fitting samples"))
     inducing = sort!(CO2CaptureAdsorptionModels.shuffled_indices(length(thinned), rng)[1:m])
+    return (; thinned, inducing)
+end
+
+"""
+    gp_fit_drawn(settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, drawn::NamedTuple, physics_table::Union{Nothing, AbstractDict}, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull) -> NamedTuple
+
+The fit of `gp_fit_once` on the samples and inducing rows `drawn` by
+`gp_draw_fit_samples`, the optimiser's restart points drawn from `rng` (the third draw),
+around `start` if given (unconstrained, standardised; `fit_gp`), otherwise around the
+configured initial values. Returns `fit`, the `thinned` samples and the `inducing` indices.
+"""
+function gp_fit_drawn(
+        settings::NamedTuple, inputs_used::AbstractVector{<:AbstractString}, drawn::NamedTuple,
+        physics_table::Union{Nothing, AbstractDict}, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing,
+        progress::IO = devnull,
+    )
     output = settings.model["output"]
-    X = gp_input_matrix(thinned, inputs_used)
-    f = gp_physics(thinned, physics_table, settings.kind, output)
-    fit = fit_gp(settings.kind, inputs_used, X, f, gp_output(thinned, output), inducing, settings.fit, rng; progress)
-    return (; fit, thinned, inducing)
+    X = gp_input_matrix(drawn.thinned, inputs_used)
+    f = gp_physics(drawn.thinned, physics_table, settings.kind, output)
+    fit = fit_gp(settings.kind, inputs_used, X, f, gp_output(drawn.thinned, output), drawn.inducing, settings.fit, rng; start, progress)
+    return (; fit, drawn.thinned, drawn.inducing)
+end
+
+"""
+    gp_start_source(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing) -> Union{Nothing, NamedTuple}
+
+The fit run that the fit config's `[fit] start_from` names (plan Sec. 11.17), `nothing`
+without it: its `name` (as the config gives it), `directory` (resolved by `gp_path` with
+`results_root`), `config` (its config.toml), `record` (its fit.toml) and `kind`. Refuses
+a missing run directory, a run without config.toml, fit.toml, samples.csv or
+inducing.csv, and a fit of a model that the configured model cannot start from
+(`gp_start_sources`).
+"""
+function gp_start_source(settings::NamedTuple, repository::AbstractString; results_root::Union{Nothing, AbstractString} = nothing)
+    name = settings.start_from
+    name === nothing && return nothing
+    what = "config [fit]: start_from $name"
+    directory = gp_path(name, repository; results_root)
+    isdir(directory) || throw(ArgumentError("$what: no run directory $directory"))
+    for file in ("config.toml", "fit.toml", "samples.csv", "inducing.csv")
+        isfile(joinpath(directory, file)) || throw(ArgumentError("$what: no $file in $directory"))
+    end
+    record = TOML.parsefile(joinpath(directory, "fit.toml"))
+    kind = Symbol(record["kind"])
+    sources = CO2CaptureAdsorptionModels.gp_start_sources(settings.kind)
+    kind in sources ||
+        throw(ArgumentError("$what is a fit of model $kind; a fit of model $(settings.kind) starts from a fit of model $(join(sources, " or ")) only"))
+    return (; name, directory, config = TOML.parsefile(joinpath(directory, "config.toml")), record, kind)
+end
+
+"""
+    gp_start_checked(source::NamedTuple, settings::NamedTuple, config::AbstractDict, drawn::NamedTuple) -> NamedTuple
+
+The first start of the fit of `config` (checked `settings`, samples and inducing rows
+`drawn` by `gp_draw_fit_samples`) from the earlier fit `source` (`gp_start_source`), after
+the checks of plan Sec. 11.17, each refused with a message naming the source: the same
+inputs in the same order, inducing count, seed, output and jitter; unless the two state
+sources differ and when both models use the physics (M2, M3, M4), the same physics table
+(`[inputs] physics` and `physics_runs_root`); then, unless the state sources differ, the
+same samples (samples.csv equal to the thinned samples' keys, in order); the
+same inducing inputs (inducing.csv); then, unless the state sources differ, every input
+and output mean and standard deviation of the thinned samples within `GP_START_RTOL`
+relative of the recorded ones. Returns `params` (`gp_start_params`), the source's `name`
+and `heuristic` (true when the source's `state_source` differs from the config's: a start
+from another state source, whose samples and standardisation are not checked).
+"""
+function gp_start_checked(source::NamedTuple, settings::NamedTuple, config::AbstractDict, drawn::NamedTuple)
+    what = "config [fit]: start_from $(source.name)"
+    record, inputs = source.record, settings.model["inputs"]
+    recorded_inputs = String.(record["inputs"])
+    recorded_inputs == inputs ||
+        throw(ArgumentError("$what has inputs $(repr(recorded_inputs)), this fit $(repr(String.(inputs))); they must be the same, in the same order"))
+    record["inducing"] == settings.model["inducing"] ||
+        throw(ArgumentError("$what has $(record["inducing"]) inducing inputs, this fit $(settings.model["inducing"])"))
+    seeds = (CO2CaptureAdsorptionModels.config_seed(source.config), CO2CaptureAdsorptionModels.config_seed(config))
+    seeds[1] == seeds[2] || throw(ArgumentError("$what has seed $(seeds[1]), this fit $(seeds[2])"))
+    output = settings.model["output"]
+    record["output"] == output || throw(ArgumentError("$what is a fit of output $(record["output"]), this fit $output"))
+    record["jitter"] == settings.fit.jitter || throw(ArgumentError("$what has jitter $(record["jitter"]), this fit $(settings.fit.jitter)"))
+    heuristic = source.config["inputs"]["state_source"] != settings.inputs["state_source"]
+    # The physics prediction enters M2 and M4 as a kernel input and M3 and M4 through the mean, so a
+    # start equals its source only on the same physics table; an M1 source uses none, and across
+    # state sources the table differs by design.
+    uses_physics = (kind::Symbol) -> CO2CaptureAdsorptionModels.gp_uses_physics_input(kind) || CO2CaptureAdsorptionModels.gp_uses_physics_mean(kind)
+    if !heuristic && uses_physics(source.kind) && uses_physics(settings.kind)
+        recorded, current = source.config["inputs"], settings.inputs
+        table = (i::AbstractDict) -> (i["physics"], get(i, "physics_runs_root", nothing))
+        table(recorded) == table(current) || throw(
+            ArgumentError(
+                "$what used the physics table $(repr(recorded["physics"])) (physics_runs_root $(repr(get(recorded, "physics_runs_root", nothing)))), " *
+                    "this fit $(repr(current["physics"])) (physics_runs_root $(repr(get(current, "physics_runs_root", nothing)))); " *
+                    "a fit that uses the physics starts from a fit on the same table",
+            ),
+        )
+    end
+    recorded_samples = read(joinpath(source.directory, "samples.csv"), String)
+    heuristic || recorded_samples == sample_keys_csv(drawn.thinned) || throw(
+        ArgumentError(
+            "$what was fitted on other samples than this fit (its samples.csv, $(countlines(IOBuffer(recorded_samples)) - 1) samples, " *
+                "differs from this fit's thinned samples)",
+        ),
+    )
+    read(joinpath(source.directory, "inducing.csv"), String) == sample_keys_csv(drawn.thinned[drawn.inducing]) ||
+        throw(ArgumentError("$what has other inducing inputs than this fit (its inducing.csv differs from this fit's)"))
+    if !heuristic
+        s = CO2CaptureAdsorptionModels.gp_standardisation(gp_input_matrix(drawn.thinned, inputs), gp_output(drawn.thinned, output))
+        for (field, value) in (("x_mean", s.x_mean), ("x_std", s.x_std), ("y_mean", s.y_mean), ("y_std", s.y_std))
+            all(isapprox.(value, Float64.(record[field]); rtol = GP_START_RTOL, atol = 0)) || throw(
+                ArgumentError("$what has a standardisation differing from this fit's by more than $GP_START_RTOL relative ($field)"),
+            )
+        end
+    end
+    params = CO2CaptureAdsorptionModels.gp_start_params(source.kind, settings.kind, Float64.(record["params"]), length(inputs))
+    return (; params, source.name, heuristic)
 end
 
 """
@@ -351,14 +485,16 @@ gp_csv(header::AbstractVector{<:AbstractString}, rows::AbstractVector) =
     join(vcat([join(header, ",")], [join(string.(r), ",") for r in rows]), "\n") * "\n"
 
 """
-    gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real) -> Dict{String, Any}
+    gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real; start::Union{Nothing, NamedTuple} = nothing) -> Dict{String, Any}
 
 The TOML record of a fit: model, output, inputs, standardisation, the unconstrained and
 named parameters (beta_2 in the output's units, as kennedy2001's; also standardised), the
 optimiser's outcome, the rho criterion (M3, M4), the jitter and the
-fit time in s.
+fit time in s (`seconds`; experiments/gp_fit.jl times `gp_fit_drawn`, after the thinning
+and the inducing draw). With `start` (`gp_start_checked`), also `start_from`, the source fit run
+as the config names it, and `start_heuristic` (plan Sec. 11.17); without it neither.
 """
-function gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real)
+function gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real; start::Union{Nothing, NamedTuple} = nothing)
     p, s = fit.parameters, fit.standardisation
     record = Dict{String, Any}(
         "kind" => string(fit.kind), "output" => settings.model["output"], "inputs" => fit.inputs, "jitter" => fit.jitter,
@@ -375,6 +511,10 @@ function gp_fit_record(fit::GPFit, settings::NamedTuple, seconds::Real)
             "rho_in_flat" => c.rho_in_flat, "not_maximum" => c.not_maximum, "se_rho" => isnan(c.se_rho) ? "NaN" : c.se_rho,
             "poorly_determined" => c.poorly_determined, "fixed" => c.fixed,
         )
+    end
+    if start !== nothing
+        record["start_from"] = start.name
+        record["start_heuristic"] = start.heuristic
     end
     return record
 end

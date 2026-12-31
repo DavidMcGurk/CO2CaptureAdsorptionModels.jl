@@ -8,7 +8,9 @@
 # standard output, on the cluster the task's log (plan Sec. 11.15). A relative input path whose first
 # component is `results` is read from the results root in use (RESULTS_ROOT, else
 # results/), as experiments/mpc_predictions.jl reads its source runs; other relative paths
-# from the repository (plan Sec. 11.9).
+# from the repository (plan Sec. 11.9). With `[fit] start_from`, the first start is the
+# parameters of that earlier fit run (plan Sec. 11.17), checked before the run directory is
+# made, and fit.toml names it.
 #
 #     julia --project experiments/gp_fit.jl experiments/configs/gp/fit_<name>.toml
 using CO2CaptureAdsorptionModels
@@ -26,6 +28,13 @@ seed feeds one `StableRNG`, drawn from in this order: thinning, the inducing inp
 optimiser's restart points. The fit's progress log (`fit_gp`, plan Sec. 11.15) is written
 to standard output; the run directory is unchanged by it.
 
+With `[fit] start_from` (plan Sec. 11.17), the fit's first start is the parameters of that
+earlier fit run (`gp_start_source`, `gp_start_checked`: the same kind, or M1 to M3 and M2
+to M4 with rho = 0 and beta_2 = 0), the other starts drawn around it; the source is read
+and checked after the thinning and the inducing inputs are drawn and before the run
+directory is made, so a refused source leaves none. fit.toml then records `start_from`
+and `start_heuristic`.
+
 Input paths of the config's `[inputs]` (`gp_path`): absolute as given; relative with first
 component `results` (batch, runs_root, physics, physics_runs_root) under `root`, the
 results root the run is written to (`RESULTS_ROOT`, else the repository's `results/`), so
@@ -42,14 +51,21 @@ function main(config_path::AbstractString; root::AbstractString = results_root()
     fitting = gp_run_samples(runs.infos, fit_stems, runs.summaries)
     scored = gp_run_samples(runs.infos, score_stems, runs.summaries)
     table = settings.kind == :M1 ? nothing : gp_physics_table(settings.inputs, repository; results_root = root)
-    run = start_run("gp_fit", config_path; root, repository)
+    source = gp_start_source(settings, repository; results_root = root)
+    # The thinning and the inducing rows are drawn before the run directory, so that the
+    # source can be checked against them; the generator then goes on to the restart points,
+    # in the order of gp_fit_once.
     rng = run_rng(config)
+    drawn = gp_draw_fit_samples(settings, settings.model["inducing"], fitting, rng)
+    start = source === nothing ? nothing : gp_start_checked(source, settings, config, drawn)
+    run = start_run("gp_fit", config_path; root, repository)
     started = time()
-    result = gp_fit_once(settings, settings.model["inputs"], settings.model["inducing"], fitting, table, rng; progress = stdout)
+    params0 = start === nothing ? nothing : start.params
+    result = gp_fit_drawn(settings, settings.model["inputs"], drawn, table, rng; start = params0, progress = stdout)
     seconds = time() - started
     output = settings.model["output"]
     score = gp_score(result.fit, scored, gp_physics(scored, table, settings.kind, output), output, settings.coverage_levels)
-    write_output(run, "fit.toml", sprint(TOML.print, gp_fit_record(result.fit, settings, seconds)))
+    write_output(run, "fit.toml", sprint(TOML.print, gp_fit_record(result.fit, settings, seconds; start)))
     write_output(run, "samples.csv", sample_keys_csv(result.thinned))
     write_output(run, "inducing.csv", sample_keys_csv(result.thinned[result.inducing]))
     header = vcat(["run_id", "n", "nlpd"], ["coverage_$(c)" for c in settings.coverage_levels])
