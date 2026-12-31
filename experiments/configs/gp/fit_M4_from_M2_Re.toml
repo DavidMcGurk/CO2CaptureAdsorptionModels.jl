@@ -1,0 +1,54 @@
+# Full-state M4 fit of output Re started from the M2 fit of the same output
+# (docs/plans/pse-gaussian-processes.md, Sec. 11.17; added by the user, 2026-12-31): fit_M4_Re.toml
+# with [fit] start_from naming the M2 headline fit run (array 789672); the first start is its
+# parameters with rho = 0 and beta_2 = 0, the other starts drawn around it ([initial] is not used).
+# Headline M4 fit of output Re (docs/plans/pse-gaussian-processes.md, question 4 (a) and Sec. 6):
+# refitted on all 104 training runs, scored on the 34 test runs. Inputs and inducing count
+# from the kept selection run results/gp_selection_20261222T082003.541Z_4136e91/chosen.toml (questions 12 to 14).
+# Settings as fit_M1_Re.toml except the model kind and the physics table: the W19
+# official full_state predictions (all 138 launch runs; plan Sec. 5, test list 8).
+# Paths are relative to the repository root, except those under results/, which are read
+# from the results root in use (RESULTS_ROOT, else results/; plan Sec. 11.9).
+seed = 20261223
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+batch = "results/array_check_mpc_training_launch_sized_20261217T104641.999Z_1ec2d8c/batch.toml"
+run_list = "experiments/configs/mpc_training/launch/run_list.toml"
+runs_root = "results"
+split = "experiments/configs/gp/split.toml"
+physics = "results/array_check_mpc_predictions_official_20261228T121419.756Z_3504ad6/batch.toml"
+physics_runs_root = "results"
+state_source = "full_state"
+
+[model]
+kind = "M4"
+output = "Re"
+inputs = ["t_ads_s", "P_I_Pa", "tau_s", "y_feed", "v_feed_m_s", "t_ads_previous_s", "P_I_previous_Pa", "Pu_previous", "N_bed_CO2_mol", "T_w_mean_K", "T_mean_K"]
+inducing = 1000
+samples_per_cycle = 1
+optimise_inducing = false
+fit_runs = "training"
+score_runs = "test"
+
+[fit]
+g_abstol = 1.0e-6
+iterations = 2000         # L-BFGS cap; raised from 500 by the user, 2026-12-23 (Re and Pu reached 500 unconverged)
+jitter = 1.0e-8           # relative to the kernel variance (D025)
+rho_threshold = 0.1       # plan question 13
+flat_tolerance = 1.0e-8   # plan question 13
+flat_share = 0.01         # plan question 13
+restarts = 3              # L-BFGS starts (D029); 3 chosen by the user, 2026-12-22
+start_spread = 2.0        # uniform offsets of the other starts, unconstrained scale (D029)
+coverage_levels = [0.5, 0.9, 0.95, 0.99]  # plan Sec. 6: 0.5, 0.9, 0.95 and 1 - alpha for alpha = 0.01, 0.05, 0.10
+start_from = "results/gp_fit_20261228T185832.742Z_4558006"  # the M2 fit of Re (plan Sec. 11.17)
+
+[initial]                 # standardised units
+variance = 1.0
+weight = 1.0
+noise_variance = 0.1
+rho = 1.0
+beta_2 = 0.0

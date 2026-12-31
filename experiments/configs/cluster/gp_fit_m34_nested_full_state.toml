@@ -1,0 +1,42 @@
+# Full-state M3 and M4 refits started from the M1 and M2 fits on Myriad
+# (docs/plans/pse-gaussian-processes.md, Sec. 11.17): fit_M3_from_M1_{Pu,Re,beta}.toml and,
+# added by the user on 2026-12-31, fit_M4_from_M2_{Pu,Re,beta}.toml, one task each, each started
+# from the nested fit of the same output (rho = 0, beta_2 = 0), so that the bound does not end
+# below the nested model's (to the line search's 1e-6 relative) unless the rho refit is triggered. Their results/ inputs and source
+# fit runs are read from RESULTS_ROOT, as in gp_fit_m34_full_state.toml.
+# [job]: 12 GiB and 72 h (the queue's limit), as gp_fit_m34_full_state.toml.
+seed = 20261231
+
+[job]
+memory_bytes = 12884901888
+walltime_s = 259200
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_from_M1_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_from_M1_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M3_from_M1_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_from_M2_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_from_M2_Re.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_from_M2_beta.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
