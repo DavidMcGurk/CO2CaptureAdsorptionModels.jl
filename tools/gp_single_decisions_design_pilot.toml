@@ -13,7 +13,9 @@ seed = 20261227
 set = "pilot"
 purpose = "pilot"
 state_source = "full_state"
-# The committed states file (tools/gp_decision_states.jl at the smoke t_solve of 5.0 s).
+# The committed states file (tools/gp_decision_states.jl). The pilot ran on the file drawn at the
+# smoke t_solve of 5.0 s; on 2026-12-31 it was regenerated at the January t_solve of 12 s
+# (test list 13, K5), so rerunning the pilot at a later commit uses other states than its runs.
 states = "experiments/configs/gp/decision_states.csv"
 # Five states of each stratum: the first rows of stratum 1 (rows 1-500) and of stratum 2
 # (rows 501-1000), one member per range.
