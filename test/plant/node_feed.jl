@@ -2,8 +2,10 @@
 # changed feed, `cycle_process(p, feed::FeedInput; …)`. FO1 is the frozen-path check run
 # between the PR's base and head (tools/frozen_path_check.jl), reported with the PR; FO6
 # (refusal of a node outside the bounds) is with the scripts that read a node from a
-# config (test/haghpanah2013/feed_node.jl). On N = 10 models of the plant fixture; nothing
-# is written.
+# config (test/haghpanah2013/feed_node.jl). Test IA5 (B) of
+# docs/plans/mpc-official-runs-tests.md (item 2): the molar basis at a departed P_H through
+# a FeedInput is the override's model. On N = 10 models of the plant fixture; nothing is
+# written.
 using CO2CaptureAdsorptionModels
 using Mocca: Mocca
 using Test
@@ -191,4 +193,50 @@ end
     end
     design_series = call(:bed_end_series, steps, node, p, :ads, FEED_DEVICE)
     @test design_series.y != series.y
+end
+
+@testset "IA5 (B): molar basis at a departed P_H through FeedInput(y, v P_H,nom/P_H): each whole-step segment stage is the compiled stage of cycle_process(p_dep, FeedInput), D_L the design value [plan Sec. 6.2 B, Needed later; D012; FO4]" begin
+    (; p) = plant_fixtures()
+    (; ncells, max_dt, first_dt, min_dt, nonlinear_tolerance) = PLANT_NUMERICS
+    # P_H factors (test inputs): 2.0, dyadic, so v' = v/2 and the interface's
+    # rate (v'/v) equals Mocca's eps v' A bitwise; 1.05, the FO4 comparison.
+    @testset "P_H factor $factor" for (factor, rtol) in ((2.0, 0.0), (1.05, 4 * eps(Float64)))
+        p_dep, _ = apply_departures(p, [(:operating, :P_H) => factor])
+        o = p_dep.operating
+        # The nominal molar rate at the feed pressure held: v' = v (P_H,nom / P_H), ratio first (ID6).
+        feed = FeedInput(o.y_feed, o.v_feed * (p.operating.P_H / o.P_H))
+        model = cycle_model(
+            p_dep; ncells, max_dt, first_dt, min_dt, nonlinear_tolerance, simulator = :fresh, bounds = plant_bounds(p_dep),
+        )
+        node = fo_process(p_dep; feed)
+        @test node.parameters[BED][:AxialDispersion] == fo_process(p_dep).parameters[BED][:AxialDispersion]
+        @test node.parameters[BED][:AxialDispersion] == fo_process(p).parameters[BED][:AxialDispersion]
+        @test model.process.parameters[BED][:AxialDispersion] == node.parameters[BED][:AxialDispersion]
+        @test node.flowsheet.feed.composition == fo_process(p_dep).flowsheet.feed.composition
+        decision = nominal_decision(p_dep)
+        for (k, step) in enumerate(CYCLE_STEPS)
+            compiled = Mocca.stages(node)[k]
+            duration = step_duration(o, step, decision)
+            segment = segment_stage(model, CyclePosition(1, step, 0.0), duration, decision, feed)
+            @test segment.name == compiled.name && segment.duration == compiled.duration
+            @test Set(keys(segment.settings)) == Set(keys(compiled.settings))
+            for (device, settings) in compiled.settings
+                s = segment.settings[device]
+                @test typeof(s.law) == typeof(settings.law)
+                if settings.law isa Mocca.VolumetricFlow
+                    if iszero(rtol)
+                        @test s.law.rate === settings.law.rate
+                    else
+                        @test s.law.rate ≈ settings.law.rate rtol = rtol
+                    end
+                else
+                    @test s.law == settings.law
+                end
+                for port in (:inlet, :outlet)
+                    haskey(settings, port) || continue
+                    @test fo_port_fields(s[port]) == fo_port_fields(settings[port])
+                end
+            end
+        end
+    end
 end

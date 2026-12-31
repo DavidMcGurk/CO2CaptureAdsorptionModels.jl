@@ -1,0 +1,35 @@
+# Smoke config of experiments/input_authority_report.jl (item 2, plan Sec. 6.2). The batch,
+# the steady run and the B runs are fixtures that test/input_authority_report_helpers.jl
+# fabricates under mktempdir(), and the [inputs] files are copies committed to a throwaway
+# repository; none of these runs exists in results/. The sizes are dyadic so that S = Delta/s
+# and phi_A/s are exact; the fixture's steady run carries the same [criteria].
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+design = "tools/input_authority_design.toml"
+nominal_point = "tools/mpc_nominal_point.toml"
+steady_run = "input_authority_steady_report_smoke_fixture"
+b_batch = "ia_report_smoke_batch"
+
+[criteria]
+sizes = [0.0625, 0.125]   # 1
+s_star = 0.5   # 1
+f_star = 2.0   # 1
+
+[b_runs]
+reference = "omega_pulse_ia_reference_fixture"
+floor_reference = "omega_pulse_ia_floor_reference_fixture"
+pulse_tads_s_p = "omega_pulse_ia_pulse_tads_s_p_fixture"
+pulse_tads_s_m = "omega_pulse_ia_pulse_tads_s_m_fixture"
+pulse_tads_l_p = "omega_pulse_ia_pulse_tads_l_p_fixture"
+pulse_tads_l_m = "omega_pulse_ia_pulse_tads_l_m_fixture"
+pulse_pi_s_p = "omega_pulse_ia_pulse_pi_s_p_fixture"
+pulse_pi_s_m = "omega_pulse_ia_pulse_pi_s_m_fixture"
+pulse_pi_l_p = "omega_pulse_ia_pulse_pi_l_p_fixture"
+pulse_pi_l_m = "omega_pulse_ia_pulse_pi_l_m_fixture"
+floor_pulse_tads_l_p = "omega_pulse_ia_floor_pulse_tads_l_p_fixture"
+floor_pulse_pi_l_p = "omega_pulse_ia_floor_pulse_pi_l_p_fixture"

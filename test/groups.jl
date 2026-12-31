@@ -44,6 +44,9 @@ const FAST_GROUPS = [
         "mpc_nominal_point.jl",
         # Item 6 of the official runs: the configs and manifests of C1 and C2b (OM8).
         "omega_configs.jl",
+        # Item 2 of the official runs: the config tool of input authority, its design file and
+        # generated configs (IA1 (b)-(g), IA2 (b); no simulation).
+        "input_authority_configs.jl",
         # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
         "iso_purity_configs.jl",
         # The configs of the steady-state gain check across controller max_dt (SG1-SG3,
@@ -70,6 +73,9 @@ const FAST_GROUPS = [
         "omega_report.jl",
         # Option D of item 6 (Sec. 17.4): the report's optional C2b_d input on fabricated runs.
         "omega_option_d_report.jl",
+        # Item 2 of the official runs: the input-authority report on fabricated runs (IA2 (c),
+        # IA12-IA17; no Mocca).
+        "input_authority_report.jl",
         # The closed-loop pilot's generated configs (W28; CL20, no simulation).
         "closed_loop_configs.jl",
         # The UKF gate, PR 2 (filter plan UF27-UF32): the gate sets of
@@ -227,6 +233,12 @@ const FAST_GROUPS = [
     # and mpc_predictions.jl (group "experiments", which runs first).
     "gp_decisions" => [
         "gp_single_decisions.jl",
+    ],
+    # Item 2 of the official runs, method A, in its own process for the Stop hook's time limit
+    # (user, 2026-12-30): the steady sensitivities script on its N = 10 / N = 5 smoke run and
+    # its refusals (IA1 (a), IA2 (a), IA3 (A), IA5 (A), IA7-IA10).
+    "input_authority" => [
+        "input_authority_steady.jl",
     ],
     # The closed-loop script and its reports, on the closed-loop smoke runs.
     "closed_loop" => [

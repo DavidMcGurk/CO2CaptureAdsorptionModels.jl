@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [core, haghpanah2013, experiments, gp_decisions, closed_loop, ukf, ukf_noise]
+        group: [core, haghpanah2013, experiments, gp_decisions, input_authority, closed_loop, ukf, ukf_noise]
     env:
       # Hosted runners have different CPUs (AMD and Intel). Package images are compiled
       # for the "native" CPU unless this is set, so a cache saved on one CPU is rejected

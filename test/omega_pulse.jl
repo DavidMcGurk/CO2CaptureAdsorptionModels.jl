@@ -1,13 +1,16 @@
 # Tests OM5-OM7 and OM9 of docs/plans/mpc-official-runs.md, Sec. 3.6: the pulse, held,
 # reference and floor runs of experiments/omega_pulse.jl on its smoke config, and the
 # per-cycle quantities of omega_cycles.csv on a synthetic ledger [omega derivation, OD-3,
-# OD-4]. Seven smoke runs share one sandbox, each a Newton start at N = 10 and three cycles:
-# the committed pulse config (P), and copies of it as reference (R), held (H), floor of the
-# reference (F), zero pulse (Z), reference at the design feed (D), and D as an
-# mpc_training config (M). Every run writes under mktempdir() with RESULTS_ROOT. Expected
-# values come from the plan's construction (bitwise identity of shared computations), the
-# derivation's closed forms and the package's verified balance bound, never from the output
-# under test itself.
+# OD-4]; and tests IA3 (B) and IA11 of docs/plans/mpc-official-runs-tests.md (item 2,
+# plan Sec. 6.2 B): the paired effects of experiments/input_authority_report.jl at a zero
+# perturbation, and identical timing within a pair. Eight smoke runs share one sandbox,
+# each a Newton start at N = 10 and three cycles: the committed pulse config (P), and
+# copies of it as reference (R), held (H), floor of the reference (F), zero pulse (Z),
+# reference at the design feed (D), D as an mpc_training config (M), and a P_I pulse (Q)
+# whose delta is a tenth of the smoke's own nominal P_I. Every run writes under
+# mktempdir() with RESULTS_ROOT. Expected values come from the plan's construction
+# (bitwise identity of shared computations), the derivation's closed forms and the
+# package's verified balance bound, never from the output under test itself.
 using CO2CaptureAdsorptionModels
 using Test
 using TOML
@@ -19,6 +22,10 @@ if !@isdefined(OM_RUNS)
     const OM_REPOSITORY = pkgdir(CO2CaptureAdsorptionModels)
     const OM_SCRIPT = joinpath(OM_REPOSITORY, "experiments", "omega_pulse.jl")
     const OM_TRAINING_SCRIPT = joinpath(OM_REPOSITORY, "experiments", "mpc_training.jl")
+    # Item 2's report, whose pure paired-effects function IA3 (B) calls, and the reader
+    # of run tables it uses.
+    const OM_IA_REPORT = joinpath(OM_REPOSITORY, "experiments", "input_authority_report.jl")
+    const OM_REPORT_INPUTS = joinpath(OM_REPOSITORY, "experiments", "common", "report_inputs.jl")
     const OM_SMOKE = joinpath(OM_REPOSITORY, "experiments", "configs", "omega_pulse_smoke.toml")
     # Rounding term of the balance bound, mol (plant-interface derivation Sec. 6, question
     # 2 (a); A2 plan Sec. 6, decision Q5), as PI18 and TD10 add it.
@@ -76,7 +83,7 @@ end
 """
     om_run(name::AbstractString) -> NamedTuple
 
-The shared smoke run `name` (P, R, H, F, Z, D, M of the file header), run on first use;
+The shared smoke run `name` (P, R, H, F, Z, D, M, Q of the file header), run on first use;
 P also records the repository's files before and after it.
 """
 function om_run(name::AbstractString)
@@ -103,6 +110,11 @@ function om_run(name::AbstractString)
         path = joinpath(mktempdir(), "mpc_training_design_feed.toml")
         open(io -> TOML.print(io, d), path, "w")
         om_main(OM_TRAINING_SCRIPT, path)
+    elseif name == "Q"
+        # A P_I pulse of a tenth of the config's own nominal P_I (a test input), inside the
+        # smoke's [decision_bounds].
+        P_I_nominal = call_sandbox(shared_sandbox(OM_SCRIPT), :omega_settings, TOML.parsefile(OM_SMOKE)).nominal.P_I
+        om_main(OM_SCRIPT, om_config(parsed::AbstractDict -> (parsed["omega"]["lever"] = "P_I"; parsed["omega"]["delta"] = 0.1 * P_I_nominal)))
     else
         throw(ArgumentError("no shared run $(repr(name))"))
     end
@@ -345,4 +357,105 @@ end
     @test isequal(om_record(om_state(d.directory, 1, "cycle_start", OM_NCELLS)), om_record(om_state(m.directory, 1, "cycle_start", OM_NCELLS)))
     # The cycles are the same code too: the nominal runs' cycle rows are equal.
     @test read(joinpath(d.directory, "cycles.csv")) == read(joinpath(m.directory, "cycles.csv"))
+end
+
+"""
+    om_numbers(directory::AbstractString, file::AbstractString, name::AbstractString) -> Vector{Float64}
+
+The column `name` of the CSV `file` of a run directory, parsed as numbers.
+"""
+om_numbers(directory::AbstractString, file::AbstractString, name::AbstractString) = parse.(Float64, om_column(directory, file, name))
+
+"""
+    om_points(directory::AbstractString, cycles::AbstractVector{<:Integer}; step::Union{Nothing, AbstractString} = nothing) -> Vector{NTuple{4, String}}
+
+The (cycle, step, elapsed_s, label) of the points of `cycles` in points.csv, in order;
+only those in `step` if it is given.
+"""
+function om_points(directory::AbstractString, cycles::AbstractVector{<:Integer}; step::Union{Nothing, AbstractString} = nothing)
+    table = om_table(directory, "points.csv")
+    j = (name::AbstractString) -> findfirst(==(name), table.header)
+    rows = [
+        (String(r[j("cycle")]), String(r[j("step")]), String(r[j("elapsed_s")]), String(r[j("label")]))
+            for r in table.rows if parse(Int, r[j("cycle")]) in cycles
+    ]
+    return step === nothing ? rows : filter(r -> r[2] == step, rows)
+end
+
+"""
+    om_cycle_values(directory::AbstractString, file::AbstractString, name::AbstractString, cycles::AbstractVector{<:Integer}) -> Vector{String}
+
+The column `name` of the per-cycle CSV `file` (first column the cycle) at `cycles`, as text.
+"""
+function om_cycle_values(directory::AbstractString, file::AbstractString, name::AbstractString, cycles::AbstractVector{<:Integer})
+    table = om_table(directory, file)
+    j = findfirst(==(name), table.header)
+    j === nothing && throw(ArgumentError("$file has no column $name"))
+    return [String(r[j]) for r in table.rows if parse(Int, first(r)) in cycles]
+end
+
+const OM_REALISED = ("t_press_realised_s", "t_ads_realised_s", "t_bd_realised_s", "t_evac_realised_s")
+const OM_DURATIONS = ("duration_press_s", "duration_ads_s", "duration_bd_s", "duration_evac_s")
+
+@testset "IA3 (B): a zero perturbation gives bitwise-zero paired effects at every k: dPu, dRe, dbeta, dE_T, dproductivity [plan Sec. 6.2 B; construction; OM5]" begin
+    z, r = om_run("Z"), om_run("R")
+    rows_z = call_sandbox(shared_sandbox(OM_REPORT_INPUTS), :read_table, joinpath(z.directory, "cycles.csv"))
+    rows_r = call_sandbox(shared_sandbox(OM_REPORT_INPUTS), :read_table, joinpath(r.directory, "cycles.csv"))
+    p = call_sandbox(shared_sandbox(OM_SCRIPT), :omega_settings, TOML.parsefile(z.config)).p
+    W = om_warmup(r.directory)
+    effects = call_sandbox(shared_sandbox(OM_IA_REPORT), :paired_effects, rows_z, rows_r, p, p, W)
+    K = TOML.parsefile(joinpath(r.directory, "omega.toml"))["K"]
+    @test [e.k for e in effects] == collect(1:K)
+    @testset "k = $(e.k)" for e in effects
+        @test e.dPu === 0.0
+        @test e.dRe === 0.0
+        @test e.dbeta === 0.0
+        @test e.dE_T === 0.0
+        @test e.dproductivity === 0.0
+    end
+end
+
+@testset "IA11: identical timing within a pair: the t_ads pair (P, R) from k = 2 and in cycle 1 outside adsorption, the P_I pair (Q, R) in every cycle [plan Sec. 6.2 B; timing.jl next_decision_time, resolve_stop]" begin
+    p, q, r = om_run("P"), om_run("Q"), om_run("R")
+    W = om_warmup(r.directory)
+    config_p, config_q = TOML.parsefile(p.config), TOML.parsefile(q.config)
+    cycles = config_p["run"]["cycles"]
+    later, first_changed, every = (W + 2):cycles, [W + 1], 1:cycles
+    @test !isempty(later)
+
+    @testset "t_ads pair, k >= 2" begin
+        for name in (OM_REALISED..., OM_DURATIONS..., "t_ads_committed_s", "P_I_committed_Pa")
+            @test om_cycle_values(p.directory, "cycles.csv", name, later) == om_cycle_values(r.directory, "cycles.csv", name, later)
+        end
+        @test om_points(p.directory, later) == om_points(r.directory, later)
+        @test om_cycle_values(p.directory, "timing.csv", "segments", later) == om_cycle_values(r.directory, "timing.csv", "segments", later)
+    end
+
+    @testset "t_ads pair, k = 1" begin
+        for name in ("t_press_realised_s", "t_bd_realised_s", "t_evac_realised_s")
+            @test om_cycle_values(p.directory, "cycles.csv", name, first_changed) == om_cycle_values(r.directory, "cycles.csv", name, first_changed)
+        end
+        @test om_points(p.directory, first_changed; step = "press") == om_points(r.directory, first_changed; step = "press")
+        @test !isempty(om_points(r.directory, first_changed; step = "press"))
+        # The committed stop, base t_ads + delta read from the config, is not merged.
+        settings = call_sandbox(shared_sandbox(OM_SCRIPT), :omega_settings, config_p)
+        @test om_cycle_values(p.directory, "cycles.csv", "merged", first_changed) == ["false"]
+        @test parse.(Float64, om_cycle_values(p.directory, "cycles.csv", "t_ads_realised_s", first_changed)) ==
+            [settings.p.operating.t_ads + config_p["omega"]["delta"]]
+    end
+
+    @testset "P_I pair, every cycle" begin
+        @test TOML.parsefile(joinpath(q.directory, "omega.toml"))["lever"] == "P_I"
+        for name in (OM_REALISED..., OM_DURATIONS..., "t_ads_committed_s", "t_run_start_s", "t_run_end_s")
+            @test om_cycle_values(q.directory, "cycles.csv", name, every) == om_cycle_values(r.directory, "cycles.csv", name, every)
+        end
+        @test om_points(q.directory, every) == om_points(r.directory, every)
+        @test om_column(q.directory, "points.csv", "t_run_s") == om_column(r.directory, "points.csv", "t_run_s")
+        @test om_cycle_values(q.directory, "timing.csv", "segments", every) == om_cycle_values(r.directory, "timing.csv", "segments", every)
+        P_I_q = parse.(Float64, om_cycle_values(q.directory, "cycles.csv", "P_I_committed_Pa", every))
+        P_I_r = parse.(Float64, om_cycle_values(r.directory, "cycles.csv", "P_I_committed_Pa", every))
+        delta = config_q["omega"]["delta"]
+        @test delta != 0
+        @test P_I_q == [c == W + 1 ? P_I_r[c] + delta : P_I_r[c] for c in every]
+    end
 end

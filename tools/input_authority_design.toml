@@ -1,0 +1,93 @@
+# Design file of item 2, input authority at the nominal point (docs/plans/mpc-official-runs.md,
+# Sec. 6.2 with its amendment of 2026-12-23; test list docs/plans/mpc-official-runs-tests.md,
+# item 2, decision 1 of 2026-12-30). tools/input_authority_configs.jl turns it into the steady
+# (A) config of experiments/input_authority_steady.jl, the 12 one-cycle (B) configs of
+# experiments/omega_pulse.jl and their launcher batch:
+#
+#     julia --project tools/input_authority_configs.jl tools/input_authority_design.toml experiments/configs/input_authority
+#
+# Everything else is read from the launch design: the nominal point ([case] nominal, the
+# snapshot tools/mpc_nominal_point.toml), the plant ([numerics]), the Newton start ([css]),
+# the warm-up ([run] warmup_cycles), the decision box ([decision_offsets]), [timing] and
+# [measurements]. Times in s, pressures in Pa, fractions dimensionless.
+
+# Written into each config and the batch for traceability; no run draws from it.
+seed = 20261230
+launch = "tools/mpc_training_design_launch.toml"
+
+# The item 2 point (test list, item 2, Scope): the Table 6 row at P_L = 7000 Pa. The tool
+# refuses a launch design whose [case] is another.
+[case]
+parameter_set = "table6"
+P_L = 7000.0   # Pa
+
+# Plan Sec. 7 question 6 (a), decided 2026-12-16 (provisionally, fixed from item 2's first
+# run): relative sizes ±5 % and ±10 % of each nominal value, s* = 0.5, f* = 2. Carried by the
+# A config only (decision 1 of 2026-12-30); the B configs pin the sizes through delta.
+[criteria]
+sizes = [0.05, 0.1]   # 1
+s_star = 0.5          # 1
+f_star = 2.0          # 1
+
+# The N = 30 column of A, the controller model of plan Sec. 2.1 (max_dt decided 2026-12-27):
+# first_dt = first_dt_factor × max_dt, the plant's T* and keep_step_pattern.
+[controller]
+ncells = 30
+max_dt = 1.0              # s
+first_dt_factor = 0.05
+
+# B (plan Sec. 6.2, amended 2026-12-23, decision 3 (a)): K cycles after the launch's warm-up,
+# the pulse in cycle 1; the floor members (reference and the larger + pulse of each lever) at
+# this nonlinear tolerance, item 6's floor (D016 construction).
+[b]
+K = 100
+floor_nonlinear_tolerance = 1.0e-8
+
+# A (plan Sec. 6.2, amended 2026-12-23, decision 5 (a)): the inputs, P_H on both bases; the
+# floor solves are the nominal and the larger + perturbation of each floor member, per
+# column, with [numerics] nonlinear_tolerance and [css] confirm_nonlinear_tolerance at this
+# value (D016 construction).
+[a]
+floor_nonlinear_tolerance = 1.0e-8
+
+[[a.inputs]]
+name = "t_ads"
+
+[[a.inputs]]
+name = "P_I"
+
+[[a.inputs]]
+name = "P_L"
+
+[[a.inputs]]
+name = "P_H"
+basis = "fixed_v"
+
+[[a.inputs]]
+name = "P_H"
+basis = "molar"
+
+[[a.inputs]]
+name = "t_press"
+
+[[a.inputs]]
+name = "t_bd"
+
+[[a.inputs]]
+name = "t_evac"
+
+[[a.floor_members]]
+name = "t_ads"
+
+[[a.floor_members]]
+name = "P_I"
+
+[[a.floor_members]]
+name = "P_H"
+basis = "molar"
+
+# The launcher batch (plan item 2 run plan: one phase on the Mac, the A run first, then the
+# 12 B members).
+[batch]
+concurrency = 3
+prepare = true
