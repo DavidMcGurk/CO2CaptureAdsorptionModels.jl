@@ -26,7 +26,9 @@ if !@isdefined(JC_TOOL)
     # Mismatch half-widths of the launch design's [mismatch.levels].
     const JC_H = (mild = 0.05, severe = 0.15)
     # The approved member set (JC7).
-    const JC_COUNTS = Dict("r1" => 18, "r4" => 36, "r5" => 16, "r6" => 16)
+    const JC_COUNTS = Dict("r1" => 18, "r3" => 18, "r4" => 36, "r5" => 16, "r6" => 16)
+    # The map baseline's [baseline] table (harness plan amendment 3, details agreed 2026-12-31).
+    const JC_BASELINE = Dict("map" => "tools/uss_map_january.csv", "levels" => "tools/uss_map_january_levels.csv", "target" => "t2")
     const JC_REPEATS = 1
 end
 
@@ -348,7 +350,7 @@ end
         end
     end
 
-    @testset "JC7: the member set: R1 18, R4 36, R5 16, R6 16 and one repeat" begin
+    @testset "JC7: the member set: R1 18, R3 18, R4 36, R5 16, R6 16 and one repeat" begin
         counts = Dict(rung => count(run -> run["rung"] == rung && !run["repeat"], runs) for rung in keys(JC_COUNTS))
         @test counts == JC_COUNTS
         @test count(run -> run["repeat"], runs) == JC_REPEATS
@@ -360,6 +362,21 @@ end
         end
         @test Set(run["plant"] for run in runs if run["rung"] in ("r5", "r6")) == Set(["nominal", "severe1"])
         @test length(Set((run["plant"], run["slot"]) for run in runs)) == 18
+    end
+
+    @testset "JC7 (b): the 18 map-baseline members: one per scenario, [rung] kind baseline, the design's [baseline] (the January map copy at t2), R1's estimator, read by closed_loop_settings as the baseline rung" begin
+        @test design["baseline"] == JC_BASELINE
+        r3 = [run for run in runs if run["rung"] == "r3"]
+        @test Set((run["plant"], run["slot"]) for run in r3) == Set((run["plant"], run["slot"]) for run in runs if run["rung"] == "r1")
+        for run in r3
+            config = configs[run["stem"]]
+            @test run["kind"] == "baseline" && !run["hold"]
+            @test config["rung"] == Dict("kind" => "baseline")
+            @test config["baseline"] == JC_BASELINE
+            @test config["estimator"] == Dict("kind" => "no_correction")
+            @test settings[run["stem"]].rung === :baseline && settings[run["stem"]].baseline !== nothing
+        end
+        @test all(!haskey(configs[run["stem"]], "baseline") for run in runs if run["rung"] != "r3")
     end
 
     r4 = [stem for stem in keys(configs) if by_stem[stem]["rung"] == "r4"]
@@ -402,11 +419,11 @@ end
         end
     end
 
-    @testset "JC12: drawn delay for R4, R5, R6 from the January timing copy; fixed for R1" begin
+    @testset "JC12: drawn delay for R4, R5, R6 from the January timing copy; fixed for R1 and the map baseline R3" begin
         snapshot = TOML.parsefile(joinpath(JC_ROOT, design["timing"]["snapshot"]))["timing"]["drawn_delay"]
         for run in runs
             config = configs[run["stem"]]
-            if run["rung"] == "r1"
+            if run["rung"] in ("r1", "r3")
                 @test get(config["timing"], "delay", "fixed") == "fixed" && !haskey(config, "delay_model")
                 @test settings[run["stem"]].delay_model === nothing
             else
@@ -430,7 +447,8 @@ end
             append!(listed, stems)
             expected = map(stems) do stem
                 run = by_stem[stem]
-                key = run["kind"] == "replanning" ? "replanning_$(run["estimator"])" : run["kind"]
+                # Decision B: the map baseline is costed as fixed nominal operation (r5 of the December pilot).
+                key = run["kind"] == "replanning" ? "replanning_$(run["estimator"])" : run["kind"] == "baseline" ? "nominal" : run["kind"]
                 spacing = run["kind"] == "replanning" ? 9 / 8 : 1.0
                 projected = 1.5 * configs[stem]["run"]["cycles"] * cost[key]["cost_per_cycle_s"] * spacing
                 min(cld(projected, 3600) * 3600, 259200)

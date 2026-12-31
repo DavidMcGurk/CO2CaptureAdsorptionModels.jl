@@ -1044,7 +1044,7 @@ end
     january_set = joinpath("experiments", "configs", "closed_loop", "january")
     january_runs = TOML.parsefile(joinpath(root, january_set, "run_list.toml"))
     january_configs = joinpath.(january_set, sort!(["$(run["stem"]).toml" for run in january_runs["runs"]]))
-    @test length(january_configs) == 87
+    @test length(january_configs) == 105
     january_manifests = joinpath.(january_set, "cluster", sort!(["closed_loop_january_$(block["name"]).toml" for block in january_runs["blocks"]]))
     @test closed_loop_generated["configs"] == [
         january_configs;
