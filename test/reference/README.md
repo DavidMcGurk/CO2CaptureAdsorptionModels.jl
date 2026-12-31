@@ -20,6 +20,7 @@ quantity = "what is measured"
 conditions = "operating point, process step, or the spec's validation-target ID"
 value = 0.0                       # SI value of the published result
 bound = "lower"                   # optional: the source gives the value only as a minimum
+pressure_Pa = 0.0                 # optional: the pressure (Pa) at which a pressure-dependent value is evaluated
 unit = "SI unit, or 1 if dimensionless"
 rtol = 0.0                        # relative tolerance, justified in tolerance_basis
 atol = 0.0                        # absolute tolerance, if needed
