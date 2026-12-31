@@ -6,7 +6,8 @@
 # the fit without start_from (NS6). NS7 (the configs) is in
 # test/haghpanah2013/experiment_config.jl; NS8 (each test fails on wrong code) is shown by
 # runs against altered code, not by a test set. Nothing in the repository changes; the
-# smoke runs write under mktempdir().
+# smoke runs write under mktempdir(). NS9b checks that fit_gp applies the keep-start rule
+# of NS9 with a stand-in optimiser.
 #
 # Interfaces these tests fix (plan Sec. 11.17, Change): `gp_start_sources(kind)`, the kinds
 # a fit of `kind` may start from; `gp_start_params(source, kind, params, d)`, the first
@@ -240,6 +241,63 @@ end
     # The returned point is a copy: changing it leaves the inputs unchanged.
     higher.point[1] = 0.0
     @test start == [1.0, 2.0]
+end
+
+"""
+    ns_stand_in(calls::AbstractVector) -> Function
+
+A stand-in for `Optim.optimize` with the call shape fit_gp uses (objective, gradient!,
+start, method, options) whose result ends below its start: the start shifted by the first
+of +1, -1, +2, -2 in every component where the objective (-F_V) is finite and higher than
+at the start. The result is genuine: Optim's L-BFGS on sum((t - point)^2) from that point,
+with its gradient, which is zero there, so Optim stops at iteration 0, converged, at the
+point. Each call is recorded in `calls`: the start, the objective there, the point, the
+objective there, and the result's minimiser and convergence flag.
+"""
+function ns_stand_in(calls::AbstractVector)
+    Optim = CO2CaptureAdsorptionModels.Optim
+    return function (objective, gradient!, start, method, options)
+        value = objective(start)
+        shifted = (start .+ shift for shift in (1.0, -1.0, 2.0, -2.0))
+        point = first(Iterators.filter(t -> (v = objective(t); isfinite(v) && v > value), shifted))
+        result = Optim.optimize(t -> sum(abs2, t .- point), (g, t) -> (g .= 2 .* (t .- point)), point, Optim.LBFGS())
+        push!(calls, (; start = copy(start), value, point, point_value = objective(point), minimizer = Optim.minimizer(result), converged = Optim.converged(result)))
+        return result
+    end
+end
+
+@testset "NS9b: fit_gp applies gp_better_point to every start: with a stand-in optimiser that ends below each start, every start of pass 1 (M1) and of pass 2 (M3 with rho poorly determined) ends at its start, the start bounds are the starts' own (1e-9 relative), the parameters are the best start's and the fit is not converged [PSE GP plan Sec. 11.17, NS9b; NS9]" begin
+    settings = merge(gp_settings(), (; restarts = 2))
+    # FP1-FP3's M1 case (GS15's data) and flat M3 case (GS12's constant-physics data).
+    rng = StableRNG(15)
+    X15 = rand(rng, 150, 2) .* 3
+    y15 = gp_draw(rng, SEKernel(1.0, [0.5, 2.0]), 0.05, X15)
+    rng12 = StableRNG(12)
+    X12 = rand(rng12, 200, 1) .* 4
+    y12 = 1.5 .* sin.(2 .* vec(X12)) .+ 0.2 .+ 0.05 .* randn(rng12, 200)
+    for (kind, X, f, y, m, seed) in ((:M1, X15, nothing, y15, 15, 7), (:M3, X12, fill(0.7, 200), y12, 20, 100))
+        calls = NamedTuple[]
+        fit = fit_gp(kind, ["x$j" for j in axes(X, 2)], X, f, y, 1:m, settings, StableRNG(seed); optimise = ns_stand_in(calls))
+        Xstd, fstd = CO2CaptureAdsorptionModels.standardised(fit.standardisation, X, f)
+        ystd = (y .- fit.standardisation.y_mean) ./ fit.standardisation.y_std
+        Zm = CO2CaptureAdsorptionModels.gp_design(kind, Xstd, fstd)[1:m, :]
+        bound = p -> CO2CaptureAdsorptionModels.gp_objective(kind, p, Xstd, fstd, ystd, Zm; settings.jitter)
+        starts = fp_starts(kind, size(X, 2), settings, seed)
+        refit = kind == :M3
+        # Pass 2 starts from the same starts with rho (second to last) fixed at 1 and not optimised.
+        final = refit ? [(u = copy(st); u[end - 1] = 1.0; u) for st in starts] : starts
+        free = [!(refit && j == length(starts[1]) - 1) for j in eachindex(starts[1])]
+        @test [c.start for c in calls] == (refit ? vcat(starts, [u[free] for u in final]) : starts)
+        # The stand-in's every point is below its start and Optim's result ends there, converged.
+        @test all(c.point_value > c.value && c.minimizer == c.point && c.converged for c in calls)
+        @test all(isapprox(-c.value, bound(st); rtol = NS_RTOL) for (c, st) in zip(calls, starts))
+        own = bound.(final)
+        @test length(fit.start_bounds) == length(own) && all(isapprox.(fit.start_bounds, own; rtol = NS_RTOL))
+        @test fit.best_start == argmax(own)
+        @test fit.params == final[argmax(own)]
+        @test !fit.converged
+        refit && @test fit.rho_criterion.fixed
+    end
 end
 
 @testset "NS4: gp_start_params refuses every pairing other than the same kind, M1 to M3 and M2 to M4, with its full message [PSE GP plan Sec. 11.17, NS4]" begin
