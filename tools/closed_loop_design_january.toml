@@ -27,8 +27,13 @@ provisional = [
     "run.warmup_cycles", "controller.t_ads_scale", "controller.P_I_scale", "controller.numerics", "controller.search",
     "cluster.memory_bytes",
 ]
-# R3 (the map baseline) is added once its pull request has merged (JC7).
-baseline = false
+
+# R3, the map baseline (harness plan amendment 3): the tracked copy of the kept map report
+# and its P_I levels at the target t2, written by tools/uss_map_snapshot.jl.
+[baseline]
+map = "tools/uss_map_january.csv"
+levels = "tools/uss_map_january_levels.csv"
+target = "t2"
 
 # The new draws (question 1 (c)), appended in memory after the launch's nine plants, in this
 # order; the launch design file is not changed.
@@ -181,6 +186,15 @@ slots = [1, 2, 3, 4]
 [[rungs]]
 name = "r1"
 rung = "nominal"
+estimators = ["no_correction"]
+plants = "all"
+omega = "copy"
+
+# R3: the map baseline, one lookup per cycle at the fixed t_solve (no drawn delay); its
+# estimator table as R1's, read but not built (harness plan amendment 3, detail 9 (d)).
+[[rungs]]
+name = "r3"
+rung = "baseline"
 estimators = ["no_correction"]
 plants = "all"
 omega = "copy"
