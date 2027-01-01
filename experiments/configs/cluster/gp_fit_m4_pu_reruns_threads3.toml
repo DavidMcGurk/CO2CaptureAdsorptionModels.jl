@@ -1,0 +1,23 @@
+# Parallel reruns of two running M4 Pu fits on 3 Julia threads
+# (docs/plans/pse-gaussian-processes.md, Sec. 11.18, amended 2027-01-01, the user in the MPC
+# Pipeline session): fit_M4_from_M2_Pu_threads3.toml (845739_4) and
+# fit_M4_no_correction_Pu_threads3.toml (845742_10), one task each. A third, of 845742_13, was
+# dropped: that task completed (gp_fit_20270101T131656.410Z_4bf9eef) before this was merged.
+# The originals keep running; each copy gives the same fit (test list 18, PS1). Their results/
+# inputs and source fit runs are read from RESULTS_ROOT.
+# [job]: 20 GiB and 48 h, as gp_fit_m4_pu_threads3.toml.
+seed = 20270101
+
+[job]
+memory_bytes = 21474836480
+walltime_s = 172800
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_from_M2_Pu_threads3.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_Pu_threads3.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
