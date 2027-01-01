@@ -20,6 +20,11 @@ using TOML
 @isdefined(test_repository) || include("runs_helpers.jl")
 @isdefined(call_sandbox) || include("sandbox.jl")
 
+# The tool's REQUIRED_SCRIPTS in order: the three of W22, then the four other
+# newton_route callers that RF4 (d) adds (official-runs tests, decision 7 (a) of 2026-12-31).
+const EXPECTED_REQUIRED_SCRIPTS =
+    ("cycle", "css_cycle", "breakthrough", "iso_purity_cell", "nominal_retune", "omega_pulse", "closed_loop")
+
 """
     frozen_path_tool() -> Module
 
@@ -125,19 +130,29 @@ case_parameters(config::AbstractDict) =
 config_departures(config::AbstractDict) = sort!([k => v for (k, v) in get(config, "departures", Dict{String, Any}())])
 """
 
+# experiments/input_authority_steady.jl of a fabricated tree: a `steady_settings` that
+# gives the base parameters with the config's column.D_m factor as `p_nom` and `applied`.
+const STUB_STEADY = """
+using CO2CaptureAdsorptionModels: apply_departures, haghpanah2013_parameters
+steady_settings(config::AbstractDict) = NamedTuple{(:p_nom, :applied)}(
+    apply_departures(haghpanah2013_parameters(), [(:column, :D_m) => config["departures"]["column"]["D_m"]]),
+)
 """
-    stub_repository() -> NamedTuple{(:repository, :base), Tuple{String, String}}
+
+"""
+    stub_repository(scripts::Tuple{Vararg{AbstractString}}) -> NamedTuple{(:repository, :base), Tuple{String, String}}
 
 A throwaway git repository under `mktempdir()` with the layout the tool unpacks: an
-empty project, the stub experiments/common/haghpanah2013.jl, the stub scripts cycle,
-css_cycle and breakthrough, one smoke config with `[case]` for each, and a config without
-`[case]`. Returns its path and the hash of the commit `base` that holds this.
+empty project, the stub experiments/common/haghpanah2013.jl, a stub script for each of
+`scripts` (`EXPECTED_REQUIRED_SCRIPTS`, which include cycle, css_cycle and
+breakthrough), one smoke config with `[case]` for each, and a config without `[case]`.
+Returns its path and the hash of the commit `base` that holds this.
 """
-function stub_repository()
+function stub_repository(scripts::Tuple{Vararg{AbstractString}})
     repository = test_repository(mktempdir())
     write_file(repository, "Project.toml", "[deps]\n")
     write_file(repository, "experiments/common/haghpanah2013.jl", STUB_COMMON)
-    for script in ("cycle", "css_cycle", "breakthrough")
+    for script in scripts
         write_file(repository, "experiments/$script.jl", stub_script("0.91"))
         write_file(repository, "experiments/configs/$(script)_smoke.toml", "seed = 1\n[case]\nb = 2.0\n")
     end
@@ -277,8 +292,11 @@ end
     end
 
     @testset "smoke runs: configs present at both commits; the rest listed" begin
+        # The four scripts that RF4 (d) adds to SCRIPTS are at both commits, without smoke
+        # configs here, so that they are not absent and add no run to the lists below.
         files_a = [
             "experiments/cycle.jl", "experiments/css_cycle.jl", "experiments/breakthrough.jl", "experiments/css_cost_probe.jl",
+            "experiments/iso_purity_cell.jl", "experiments/nominal_retune.jl", "experiments/omega_pulse.jl", "experiments/closed_loop.jl",
             "experiments/configs/cycle_smoke.toml", "experiments/configs/cycle.toml", "experiments/configs/css_cycle_smoke.toml",
             "experiments/configs/breakthrough_smoke.toml", "experiments/configs/breakthrough_chunked_smoke.toml",
             "experiments/configs/css_cost_probe_smoke.toml", "experiments/configs/x1/cycle_smoke.toml",
@@ -360,6 +378,63 @@ end
         parameter_part(text::AbstractString) = split(split(text, "\n\n"; limit = 2)[1], '\n')
         @test length(parameter_part(plain)) == length(parameter_part(changed)) == fields + 1
         @test count(((a, b),) -> a != b, zip(parameter_part(plain), parameter_part(changed))) == 1
+    end
+
+    @testset "parameter record of a config with [case] nominal: the nominal point and departures that experiments/input_authority_steady.jl's steady_settings gives [PI38 (c); added 2026-12-31, review]" begin
+        repository = pkgdir(CO2CaptureAdsorptionModels)
+        common = Module(gensym(:common))
+        Base.include(common, joinpath(repository, "experiments", "common", "haghpanah2013.jl"))
+        steady = shared_sandbox(joinpath(repository, "experiments", "input_authority_steady.jl"))
+        F = TOML.parsefile(joinpath(repository, "tools", "mpc_nominal_point.toml"))["nominal"]["t_ads_factor"]
+        for file in ("input_authority_steady_smoke.toml", joinpath("input_authority", "input_authority_steady.toml"))
+            config = TOML.parsefile(joinpath(repository, "experiments", "configs", file))
+            @test haskey(config["case"], "nominal")
+            # Without the steady route, [case] nominal is an unknown entry of case_parameters.
+            @test_throws ArgumentError call_sandbox(tool, :parameter_record, common, config)
+            record = Base.invokelatest(sandbox_global(tool, :config_record), common, config; steady = () -> steady)
+            row = table6_operating(config["case"]["P_L"])
+            p = haghpanah2013_parameters(row)
+            @test startswith(record, "type = $(typeof(p))\n")
+            @test occursin("\nparameters.operating.P_L = $(repr(row.P_L))\n", record)
+            @test occursin("\nparameters.operating.t_ads = $(repr(F * row.t_ads))\n", record)
+            parsed = TOML.parse(split(record, "\n\n"; limit = 2)[2])
+            @test parsed == Dict("departures" => [Dict("input" => "operating.t_ads", "spec_value" => row.t_ads, "factor" => F)])
+            # The same record as the plain route gives the config without [case] nominal.
+            stated = merge(config, Dict{String, Any}("case" => Dict{String, Any}(k => v for (k, v) in config["case"] if k != "nominal")))
+            @test record == call_sandbox(tool, :parameter_record, common, stated)
+        end
+        # The steady script is loaded only for a config that needs it.
+        plain = Dict{String, Any}("seed" => 1, "case" => Dict{String, Any}("spec" => "haghpanah2013", "parameter_set" => "base"), "departures" => Dict{String, Any}())
+        @test Base.invokelatest(sandbox_global(tool, :config_record), common, plain; steady = () -> error("loaded")) ==
+            call_sandbox(tool, :parameter_record, common, plain)
+
+        # dump_parameters loads the tree's steady script for such a config; without it the
+        # config gets an error record, not a silent pass. A plain config needs no steady
+        # script, so it gets its parameter record in either tree (lazy loading).
+        config = "seed = 1\n[case]\nspec = \"haghpanah2013\"\nparameter_set = \"base\"\nnominal = \"x.toml\"\n[departures]\ncolumn.D_m = 3.0\n"
+        plain_config = "seed = 1\n[case]\nspec = \"haghpanah2013\"\nparameter_set = \"base\"\n[departures]\n"
+        plain_record = call_sandbox(tool, :parameter_record, common, TOML.parse(plain_config))
+        p = haghpanah2013_parameters()
+        for with_script in (true, false)
+            tree, out = mktempdir(), mktempdir()
+            mkpath(joinpath(tree, "experiments"))
+            cp(joinpath(repository, "experiments", "common"), joinpath(tree, "experiments", "common"))
+            write_file(tree, "experiments/configs/steady.toml", config)
+            write_file(tree, "experiments/configs/plain.toml", plain_config)
+            with_script && write_file(tree, "experiments/input_authority_steady.jl", STUB_STEADY)
+            @test call_sandbox(tool, :dump_parameters, tree, out) == 2
+            @test read(joinpath(out, "plain.toml.txt"), String) == plain_record
+            @test startswith(plain_record, "type = $(typeof(p))\n")
+            @test "plain.toml" ∉ first.(call_sandbox(tool, :error_configs, out))
+            text = read(joinpath(out, "steady.toml.txt"), String)
+            if with_script
+                @test occursin("\nparameters.column.D_m = $(repr(3.0 * p.column.D_m))\n", text)
+                @test read(joinpath(out, "_errors.txt"), String) == "\n"
+            else
+                @test startswith(text, "error = \"")
+                @test first.(call_sandbox(tool, :error_configs, out)) == ["steady.toml"]
+            end
+        end
     end
 
     @testset "unpacking a commit: its files, a commit of its own, and the source repository only read" begin
@@ -529,16 +604,15 @@ end
     end
 
     @testset "required scripts and the verdict line" begin
-        files = [
-            "experiments/cycle.jl", "experiments/css_cycle.jl", "experiments/breakthrough.jl",
-            "experiments/configs/cycle_smoke.toml", "experiments/configs/css_cycle_smoke.toml", "experiments/configs/breakthrough_smoke.toml",
-        ]
+        # Every required script with its smoke config (RF4 (d) adds four to the three of W22).
+        required = EXPECTED_REQUIRED_SCRIPTS
+        files = [["experiments/$script.jl" for script in required]; ["experiments/configs/$(script)_smoke.toml" for script in required]]
         uncovered(a::AbstractVector{<:AbstractString}, b::AbstractVector{<:AbstractString}) =
             call_sandbox(tool, :uncovered_scripts, call_sandbox(tool, :smoke_plan, a, b))
         @test isempty(uncovered(files, files))
         @test uncovered(files, setdiff(files, ["experiments/configs/breakthrough_smoke.toml"])) == ["experiments/breakthrough.jl"]
         @test uncovered(setdiff(files, ["experiments/css_cycle.jl"]), files) == ["experiments/css_cycle.jl"]
-        @test uncovered(String[], String[]) == ["experiments/cycle.jl", "experiments/css_cycle.jl", "experiments/breakthrough.jl"]
+        @test uncovered(String[], String[]) == ["experiments/$script.jl" for script in required]
         result_line(failed::Bool, counts::NamedTuple) = call_sandbox(tool, :result_line, failed, counts)
         @test result_line(false, (runs = 4, records = 108, one_sided = 0, one_sided_files = 0)) ==
             "RESULT: identical on the frozen path in 4 runs and 108 records"
@@ -551,7 +625,10 @@ end
     end
 
     @testset "the whole check on a throwaway repository with stub scripts: exit status and verdict [PI37 (b), PI38 (c)/(f)]" begin
-        stub = stub_repository()
+        # One stub per required script: n smoke runs and n parameter records at each commit.
+        required = EXPECTED_REQUIRED_SCRIPTS
+        n = length(required)
+        stub = stub_repository(required)
         changed_output = stub_variant(repository -> write_file(repository, "experiments/breakthrough.jl", stub_script("0.92")), stub)
         new_config = stub_variant(stub) do repository
             write_file(repository, "experiments/configs/cycle_long_smoke.toml", "seed = 2\n[case]\nb = 2.0\n")
@@ -565,17 +642,19 @@ end
         end
         bad_config = stub_variant(repository -> write_file(repository, "experiments/configs/sub/bad.toml", "[case]\nbad = true\n"), stub)
         no_smoke = stub_variant(repository -> rm(joinpath(repository, "experiments", "configs", "breakthrough_smoke.toml")), stub)
+        # One of the four required scripts that RF4 (d) adds, without its smoke config.
+        no_smoke_new = stub_variant(repository -> rm(joinpath(repository, "experiments", "configs", "omega_pulse_smoke.toml")), stub)
         no_records = stub_variant(stub) do repository
-            foreach(script -> write_file(repository, "experiments/configs/$(script)_smoke.toml", "seed = 1\n"), ("cycle", "css_cycle", "breakthrough"))
+            foreach(script -> write_file(repository, "experiments/configs/$(script)_smoke.toml", "seed = 1\n"), required)
         end
         head = test_git(stub.repository, ["rev-parse", "HEAD"])
 
         status, report = stub_check(tool, stub, stub.base, stub.base)
         @test status == 0
-        @test endswith(report, "RESULT: identical on the frozen path in 3 runs and 3 records\n")
+        @test endswith(report, "RESULT: identical on the frozen path in $n runs and $n records\n")
         @test !occursin("FAILED", report) && !occursin("NOT CHECKED", report) && !occursin("DIFFERENT  ", report)
-        @test occursin("(PI38): 5 identical, 0 different, 0 only at A, 0 only at B", report)
-        @test count("identical  provenance.toml  (excluded: key commit)", report) == 3
+        @test occursin("(PI38): $(n + 2) identical, 0 different, 0 only at A, 0 only at B", report)
+        @test count("identical  provenance.toml  (excluded: key commit)", report) == n
 
         status, report = stub_check(tool, stub, stub.base, changed_output)
         @test status == 1
@@ -584,7 +663,7 @@ end
         byte = ncodeunits("cycle,purity\n1,0.9") + 1
         @test count("DIFFERENT  ", report) == 1
         @test occursin("  DIFFERENT  performance.csv: first difference at byte $byte (line 2)", report)
-        @test endswith(report, "RESULT: DIFFERENT (or a step failed); 3 runs and 3 records compared\n")
+        @test endswith(report, "RESULT: DIFFERENT (or a step failed); $n runs and $n records compared\n")
 
         status, report = stub_check(tool, stub, stub.base, changed_parameters)
         @test status == 1
@@ -594,24 +673,24 @@ end
         @test status == 0
         @test occursin("  ONLY AT B, not run: experiments/configs/cycle_long_smoke.toml", report)
         @test occursin("  ONLY AT B  cycle_long_smoke.toml.txt", report)
-        @test endswith(report, "RESULT: identical in 3 runs and 3 records; 1 configs/scripts at one commit only were not compared\n")
+        @test endswith(report, "RESULT: identical in $n runs and $n records; 1 configs/scripts at one commit only were not compared\n")
         status, report = stub_check(tool, stub, stub.base, new_config; strict = true)
         @test status == 1
         @test endswith(
-            report, "RESULT: DIFFERENT (or a step failed); 3 runs and 3 records compared; 1 configs/scripts at one commit only were not compared\n",
+            report, "RESULT: DIFFERENT (or a step failed); $n runs and $n records compared; 1 configs/scripts at one commit only were not compared\n",
         )
 
         status, report = stub_check(tool, stub, new_file, stub.base)
         @test status == 0
         @test occursin("  ONLY AT A  extra.csv", report)
-        @test endswith(report, "RESULT: identical in 3 runs and 3 records; 1 output files at one commit only were not compared\n")
+        @test endswith(report, "RESULT: identical in $n runs and $n records; 1 output files at one commit only were not compared\n")
 
         status, report = stub_check(tool, stub, stub.base, failing_script)
         @test status == 1
         @test occursin("FAILED: experiments/css_cycle.jl experiments/configs/css_cycle_smoke.toml at B: exit code 3", report)
         @test occursin("FAILED: no smoke run of experiments/css_cycle.jl was compared", report)
         @test !occursin("at A: exit code", report) && !occursin("DIFFERENT  ", report)
-        @test endswith(report, "RESULT: DIFFERENT (or a step failed); 2 runs and 3 records compared\n")
+        @test endswith(report, "RESULT: DIFFERENT (or a step failed); $(n - 1) runs and $n records compared\n")
 
         # The same error record at both commits is not a pass.
         status, report = stub_check(tool, stub, bad_config, bad_config)
@@ -619,12 +698,12 @@ end
         @test occursin("  NOT CHECKED at A  sub/bad.toml: error = \"bad case\"", report)
         @test occursin("  NOT CHECKED at B  sub/bad.toml: error = \"bad case\"", report)
         @test occursin("FAILED: 1 config(s) gave no parameter record", report) && !occursin("DIFFERENT  ", report)
-        @test endswith(report, "RESULT: DIFFERENT (or a step failed); 3 runs and 3 records compared\n")
+        @test endswith(report, "RESULT: DIFFERENT (or a step failed); $n runs and $n records compared\n")
 
         status, report = stub_check(tool, stub, no_records, no_records)
         @test status == 1
         @test occursin("FAILED: no parameter record was compared", report)
-        @test endswith(report, "RESULT: DIFFERENT (or a step failed); 3 runs and 0 records compared\n")
+        @test endswith(report, "RESULT: DIFFERENT (or a step failed); $n runs and 0 records compared\n")
 
         # A required script without a smoke config at both commits: known from the plan.
         status, report = stub_check(tool, stub, stub.base, stub.base; dry_run = true)
@@ -638,7 +717,19 @@ end
         # The removed smoke config has a record at A only, so two records are at both.
         @test occursin("  ONLY AT A  breakthrough_smoke.toml.txt", report)
         @test endswith(
-            report, "RESULT: DIFFERENT (or a step failed); 2 runs and 2 records compared; 1 configs/scripts at one commit only were not compared\n",
+            report, "RESULT: DIFFERENT (or a step failed); $(n - 1) runs and $(n - 1) records compared; 1 configs/scripts at one commit only were not compared\n",
+        )
+
+        # The same for omega_pulse, one of the four required scripts that RF4 (d) adds.
+        status, report = stub_check(tool, stub, stub.base, no_smoke_new; dry_run = true)
+        @test status == 1
+        @test occursin("  REQUIRED, but no smoke run at both commits: experiments/omega_pulse.jl", report)
+        status, report = stub_check(tool, stub, stub.base, no_smoke_new)
+        @test status == 1
+        @test occursin("FAILED: no smoke run of experiments/omega_pulse.jl was compared", report)
+        @test occursin("  ONLY AT A  omega_pulse_smoke.toml.txt", report)
+        @test endswith(
+            report, "RESULT: DIFFERENT (or a step failed); $(n - 1) runs and $(n - 1) records compared; 1 configs/scripts at one commit only were not compared\n",
         )
 
         # The checks left the stub repository as it was.
@@ -655,5 +746,105 @@ end
         @test_throws ArgumentError parse_arguments(["a", "b", "c"])
         @test_throws ArgumentError parse_arguments(["--fast", "a"])
         @test call_sandbox(tool, :main, ["--fast", "a"]) == 2
+    end
+end
+
+"""
+    clock_pair(file::AbstractString, header::AbstractString, row_a::AbstractString, row_b::AbstractString) -> Tuple{String, String}
+
+Two directories under `mktempdir()`, each holding the comma-separated file `file` with the
+line `header` and one data line, `row_a` in the first and `row_b` in the second.
+"""
+function clock_pair(file::AbstractString, header::AbstractString, row_a::AbstractString, row_b::AbstractString)
+    a, b = mktempdir(), mktempdir()
+    write_file(a, file, "$header\n$row_a\n")
+    write_file(b, file, "$header\n$row_b\n")
+    return a, b
+end
+
+@testset "RF4 (d): the frozen-path check runs the four other newton_route callers as required scripts and leaves out only the named clock columns of the files that hold them; span_s and data columns of the same names elsewhere stay compared [official-runs tests RF4 (d), decision 7 (a) of 2026-12-31; W22]" begin
+    tool = frozen_path_tool()
+    compare(a::AbstractString, b::AbstractString) = call_sandbox(tool, :compare_directories, a, b)
+    @test Set(sandbox_global(tool, :SCRIPTS)) ==
+        Set(["cycle", "css_cycle", "breakthrough", "mpc_training", "iso_purity_cell", "nominal_retune", "omega_pulse", "closed_loop"])
+    @test sandbox_global(tool, :REQUIRED_SCRIPTS) == EXPECTED_REQUIRED_SCRIPTS
+    # The committed smoke configs of every script are found in this tree, so each required
+    # script has a run to compare.
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    files = [
+        ["experiments/configs/$name" for name in readdir(joinpath(root, "experiments", "configs"))];
+        ["experiments/$name" for name in readdir(joinpath(root, "experiments")) if endswith(name, ".jl")]
+    ]
+    for script in ("cycle", "css_cycle", "breakthrough", "mpc_training", "iso_purity_cell", "nominal_retune", "omega_pulse", "closed_loop")
+        @test !isempty(call_sandbox(tool, :smoke_configs, files, script))
+    end
+    @test isempty(call_sandbox(tool, :uncovered_scripts, call_sandbox(tool, :smoke_plan, files, files)))
+
+    # Clock columns, by file (headers as the scripts write them at 3d46dcd): each pair
+    # differs only in the named columns, and passes with exactly those columns listed.
+    newton_timing = "index,wall_s,compile_s,recompile_s,gc_s,bytes,ministeps,report_steps,maxrss_bytes"
+    newton_clocks = ["wall_s", "compile_s", "recompile_s", "gc_s", "bytes", "maxrss_bytes"]
+    passing = [
+        # experiments/common/haghpanah2013.jl TIMING_HEADER, with the iterate and css prefixes
+        # of iso_purity_cell, nominal_retune, mpc_training (omega_pulse) and closed_loop.
+        ("timing.csv", newton_timing, "0,1.5,1.0,0.0,0.1,100,10,4,1000", "0,2.5,2.0,0.5,0.2,200,10,4,2000", newton_clocks),
+        ("iter3_timing.csv", newton_timing, "0,1.5,1.0,0.0,0.1,100,10,4,1000", "0,2.5,2.0,0.5,0.2,200,10,4,2000", newton_clocks),
+        ("css_timing.csv", newton_timing, "0,1.5,1.0,0.0,0.1,100,10,4,1000", "0,2.5,2.0,0.5,0.2,200,10,4,2000", newton_clocks),
+        ("controller_css_timing.csv", newton_timing, "0,1.5,1.0,0.0,0.1,100,10,4,1000", "0,2.5,2.0,0.5,0.2,200,10,4,2000", newton_clocks),
+        # experiments/mpc_training.jl TRAINING_TIMING_HEADER (omega_pulse's own timing.csv).
+        (
+            "timing.csv", "cycle,wall_s,compile_s,recompile_s,gc_s,bytes,ministeps,segments,maxrss_bytes",
+            "1,1.5,1.0,0.0,0.1,100,10,3,1000", "1,2.5,2.0,0.5,0.2,200,10,3,2000", newton_clocks,
+        ),
+        # experiments/closed_loop.jl:603, CYCLE_TIMING_COLUMNS.
+        (
+            "timing.csv", "cycle,wall_s,maxrss_bytes,load_1min_start,load_1min_end", "1,1.5,1000,0.5,0.75", "1,2.5,2000,1.5,1.75",
+            ["wall_s", "maxrss_bytes", "load_1min_start", "load_1min_end"],
+        ),
+        # experiments/iso_purity_cell.jl:43-47, EVALUATIONS_HEADER.
+        (
+            "evaluations.csv",
+            "evaluation,target,t_ads_s,t_ads_factor,P_I_Pa,purity,recovery,E_T_J_per_kg,productivity_mol_m3_s,productivity_basis,converged,frozen,fallback,newton_iterations,last_cycle_change,wall_s,m1_ok",
+            "1,1,30.0,0.5,48000.0,0.875,0.75,1.0e6,0.5,M5 (a),true,false,none,5,1.0e-12,1.5,true",
+            "1,1,30.0,0.5,48000.0,0.875,0.75,1.0e6,0.5,M5 (a),true,false,none,5,1.0e-12,2.5,true", ["wall_s"],
+        ),
+        # experiments/nominal_retune.jl:33-36, ITERATES_HEADER.
+        (
+            "iterates.csv",
+            "evaluation,t_ads_s,t_ads_factor,purity,recovery,E_T_J_per_kg,productivity_mol_m3_s,converged,frozen,fallback,newton_iterations,last_cycle_change,wall_s",
+            "1,60.0,0.75,0.875,0.75,1.0e6,0.5,true,false,none,5,1.0e-12,1.5", "1,60.0,0.75,0.875,0.75,1.0e6,0.5,true,false,none,5,1.0e-12,2.5", ["wall_s"],
+        ),
+        # experiments/closed_loop.jl:596, :604, :605.
+        (
+            "decision_timing.csv", "cycle,point,estimate_s,search_s,threads,input_s,span_s", "1,2,0.5,1.5,1,0.25,10.0",
+            "1,2,0.75,2.5,1,0.5,10.0", ["estimate_s", "search_s", "input_s"],
+        ),
+        ("cycle_end_timing.csv", "cycle,input_s,estimate_s,span_s,threads", "1,0.25,0.5,20.0,1", "1,0.5,0.75,20.0,1", ["input_s", "estimate_s"]),
+        ("block_timing.csv", "cycle,point,block,candidates,wall_s,slowest_s", "1,2,1,8,1.5,0.5", "1,2,1,8,2.5,0.75", ["wall_s", "slowest_s"]),
+    ]
+    for (file, header, row_a, row_b, clocks) in passing
+        comparison = compare(clock_pair(file, header, row_a, row_b)...)
+        @test comparison.identical == [file]
+        @test isempty(comparison.different)
+        @test Dict(comparison.excluded) == Dict(file => ["column $column" for column in clocks])
+    end
+    # Fail cases: span_s is the plant time the input covers (src/plant/controller.jl:487,
+    # :555), not a clock; threads, candidates and the data columns of the same files; a
+    # column named like a clock in a file not on the list; a compared column of a prefixed
+    # timing file.
+    failing = [
+        ("decision_timing.csv", "cycle,point,estimate_s,search_s,threads,input_s,span_s", "1,2,0.5,1.5,1,0.25,10.0", "1,2,0.5,1.5,1,0.25,12.0"),
+        ("cycle_end_timing.csv", "cycle,input_s,estimate_s,span_s,threads", "1,0.25,0.5,20.0,1", "1,0.25,0.5,22.0,1"),
+        ("decision_timing.csv", "cycle,point,estimate_s,search_s,threads,input_s,span_s", "1,2,0.5,1.5,1,0.25,10.0", "1,2,0.5,1.5,2,0.25,10.0"),
+        ("block_timing.csv", "cycle,point,block,candidates,wall_s,slowest_s", "1,2,1,8,1.5,0.5", "1,2,1,9,1.5,0.5"),
+        ("evaluations.csv", "evaluation,purity,wall_s", "1,0.875,1.5", "1,0.75,1.5"),
+        ("iter3_timing.csv", newton_timing, "0,1.5,1.0,0.0,0.1,100,10,4,1000", "0,1.5,1.0,0.0,0.1,100,11,4,1000"),
+        ("performance.csv", "cycle,purity,wall_s", "0,0.875,1.5", "0,0.875,2.5"),
+        ("estimates.csv", "cycle,estimate_s,y_feed", "1,0.5,0.125", "1,0.75,0.125"),
+    ]
+    for (file, header, row_a, row_b) in failing
+        comparison = compare(clock_pair(file, header, row_a, row_b)...)
+        @test first.(comparison.different) == [file]
+        @test Base.invokelatest(sandbox_global(tool, :comparison_differs), comparison)
     end
 end

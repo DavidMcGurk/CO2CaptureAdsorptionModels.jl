@@ -25,6 +25,9 @@ const FAST_GROUPS = [
         "cluster_array.jl",
         "throughput_report.jl",
         "reference_loader.jl",
+        # Items 7b and 4, the comparator (EC1-EC4): eta(P) of pai2021, the Pai-form step
+        # energies and C(d), C and the verdict on synthetic series (no simulation).
+        "pai2021/efficiency.jl",
         # X1 refinement analysis (W7): src/refinement.jl on synthetic sequences and Celik Table 1.
         "refinement.jl",
         # X1: the generated run and batch configs (EB22).
@@ -49,6 +52,9 @@ const FAST_GROUPS = [
         "input_authority_configs.jl",
         # The iso-purity configs, C2a manifest and item 5 (B), (C) configs (IP4, CM1, CF1; no simulation).
         "iso_purity_configs.jl",
+        # Item 7b: the plant-reference configs, their snapshot, Mac batch and manifest
+        # (official-runs tests RF1 (a)-(e), RF2, RF3 (a)-(c); no simulation).
+        "plant_reference_configs.jl",
         # The configs of the steady-state gain check across controller max_dt (SG1-SG3,
         # amendment 2026-12-26 of the official-runs plan's Sec. 3.5; no simulation).
         "controller_step_configs.jl",

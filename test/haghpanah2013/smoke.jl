@@ -451,6 +451,9 @@ end
         end
         directory = only(readdir(root; join = true))
         @test summary.frozen
+        # Without the energy_series output role no series file is written (official-runs
+        # tests RF4 (f), decision 8 of 2026-12-31).
+        @test !any(name -> endswith(name, "energy_series.csv"), readdir(directory))
         @test length(summary.result.timesteps) > report_steps
         # The four step ends are found in Mocca's result itself, on its frozen ministeps.
         step_ends = Base.invokelatest(sandbox_global(sandbox, :step_end_states), summary.result, p.operating)

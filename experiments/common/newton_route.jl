@@ -29,11 +29,58 @@ const CSS_HEADER = [
 
 The file names the Newton route writes, by role: `performance`, `profiles` (step-end
 profiles), `css`, `timing` and `bed_end_flows`. The names experiments/css_cycle.jl uses.
+A caller may add the optional role `energy_series` (`ENERGY_SERIES_HEADER`), which no
+default writes; it then holds the series of the steady cycle only (`newton_route`).
 """
 const NEWTON_OUTPUTS = (
     performance = "performance.csv", profiles = "step_end_profiles.csv", css = "css.csv", timing = "timing.csv",
     bed_end_flows = "bed_end_flows.csv",
 )
+
+"""
+    ENERGY_SERIES_HEADER -> Vector{String}
+
+Columns of the energy series, the optional `energy_series` output of `newton_route`
+(official-runs tests RF4 (a), (b), (f), decisions 1a, 8): `cycle`, its cycle in
+`performance.csv`, the steady cycle (`newton_route`);
+`step` (`press`, `ads`, `bd` or `evac`); and per accepted solver step of that step, the
+face flow `Q_m3_s` (m³ s⁻¹) and face pressure `P_Pa` (Pa) the step energy integrates,
+both port pressures of the step's device `P_inlet_port_Pa` and `P_outlet_port_Pa` (Pa),
+the step length `dt_s` (s) and, on `ads` rows only (empty elsewhere), `P_1_Pa`, the first
+cell's pressure at the step's end (Pa); all from `energy_step_series`.
+"""
+const ENERGY_SERIES_HEADER = ["cycle", "step", "Q_m3_s", "P_Pa", "P_inlet_port_Pa", "P_outlet_port_Pa", "dt_s", "P_1_Pa"]
+
+"""
+    energy_series_rows(cycle::Integer, series::NamedTuple) -> String
+
+The lines of the energy series (`ENERGY_SERIES_HEADER`) of one cycle, number `cycle`,
+from its `energy_step_series` result `series`, step by step in the order press, ads, bd,
+evac. Each value is written by `string`, which round-trips a Float64 exactly.
+"""
+function energy_series_rows(cycle::Integer, series::NamedTuple)
+    return join(
+        begin
+            s = series[step]
+            n = length(s.Δt)
+            P_1 = s.P_1 === nothing ? fill("", n) : s.P_1
+            csv_rows(AbstractVector[fill(cycle, n), fill(String(step), n), s.Q, s.P, s.P_in, s.P_out, s.Δt, P_1])
+        end for step in (:press, :ads, :bd, :evac)
+    )
+end
+
+"""
+    write_energy_series(run::CO2CaptureAdsorptionModels.Run, cycle::Integer, series::NamedTuple; outputs::NamedTuple) -> Nothing
+
+Append the energy series `series` of one simulated cycle (its `energy_step_series`
+result) as cycle `cycle` to the `energy_series` file of `outputs`; nothing if `outputs`
+has no such role.
+"""
+function write_energy_series(run::CO2CaptureAdsorptionModels.Run, cycle::Integer, series::NamedTuple; outputs::NamedTuple)
+    haskey(outputs, :energy_series) || return nothing
+    append_output(run, outputs.energy_series, energy_series_rows(cycle, series))
+    return nothing
+end
 
 """
     css_method(css::AbstractDict) -> Symbol
@@ -203,7 +250,9 @@ Write the rows of one plain cycle, simulated from `state0` and timed by `@timed`
 `outputs`: its performance row (`cycle_performance`) as cycle `cycle`; its profiles if
 `profiles`; its timing row; and its css row of `phase`, number `index`, with the cycle
 change from `state0` to the restart of its last state. A node `feed` is passed to
-`cycle_performance`. Return `(; state_end, change)`, that restart state and the change (1).
+`cycle_performance`. Its energy series is not written. Return `(; state_end, change,
+series)`, that restart state, the change (1) and the cycle's `energy_step_series`, which
+the performance row integrates, for the caller to write if the cycle is the steady one.
 """
 function record_cycle(
         run::CO2CaptureAdsorptionModels.Run, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer,
@@ -211,7 +260,8 @@ function record_cycle(
         report_steps::Integer; profiles::Bool, outputs::NamedTuple = NEWTON_OUTPUTS, feed::Union{Nothing, FeedInput} = nothing,
     )
     result = timed.value
-    performance = cycle_performance(result, process, p, ncells; feed)
+    series = energy_step_series(result, process, p, ncells; feed)
+    performance = cycle_performance(result, process, p, ncells; feed, series)
     append_output(run, outputs.performance, csv_rows(AbstractVector[[cycle], ([value] for value in performance)...]))
     state_end = Mocca.restart_state(process.model, result.states[end])
     change = Mocca.cycle_change(process.model, state0, state_end)
@@ -219,7 +269,7 @@ function record_cycle(
     append_output(run, outputs.css, css_row(phase, (; index, cycle, cycle_change = change, ministeps, report_steps)))
     profiles && write_profiles(run, cycle, result, p, ncells; outputs)
     append_output(run, outputs.timing, timing_row(cycle, timed, ministeps, report_steps))
-    return (; state_end, change)
+    return (; state_end, change, series)
 end
 
 """
@@ -229,7 +279,10 @@ The Newton route of X1 (plan Sec. 2.7) for `process`, built from `p` with the se
 `settings` (`ncells`, `nonlinear_tolerance` and `css`, as `css_cycle_settings` gives
 them), writing into `run`'s directory the files of `outputs` (by default
 `performance.csv`, `step_end_profiles.csv`, `css.csv` (`CSS_HEADER`), `timing.csv` and
-`bed_end_flows.csv`):
+`bed_end_flows.csv`, and, only if `outputs` has the optional role `energy_series`, the
+energy series of the steady cycle, `ENERGY_SERIES_HEADER`: cycle 0 when the steps are not
+frozen, else the last fallback cycle, the cycles a reader takes (official-runs tests
+RF4 (c), (f), decision 1a); no other cycle's series is written):
 
 1. Cycle 0: `Mocca.cyclic_steady_state` with the `[css]` settings and
    `nonlinear_tolerance`, `progress = false` (no printout; no computation changes). Its
@@ -286,6 +339,7 @@ function newton_route(
     create_output(run, outputs.css, csv_header(CSS_HEADER))
     create_output(run, outputs.timing, csv_header(TIMING_HEADER))
     create_output(run, outputs.bed_end_flows, csv_header(["cycle"; BED_END_FLOWS_HEADER]))
+    haskey(outputs, :energy_series) && create_output(run, outputs.energy_series, csv_header(ENERGY_SERIES_HEADER))
 
     options = logged(full)
     timed = @timed Mocca.cyclic_steady_state(
@@ -296,8 +350,10 @@ function newton_route(
     result = timed.value
     ministeps = length(result.timesteps)
     frozen = frozen_steps(result.timesteps, dt)
-    performance = cycle_performance(result, process, p, ncells; feed)
+    series = energy_step_series(result, process, p, ncells; feed)
+    performance = cycle_performance(result, process, p, ncells; feed, series)
     append_output(run, outputs.performance, csv_rows(AbstractVector[[0], ([value] for value in performance)...]))
+    frozen || write_energy_series(run, 0, series; outputs)
     history = (css_row("history", (; index, cycle_change)) for (index, cycle_change) in enumerate(result.history))
     append_output(run, outputs.css, join(history))
     write_profiles(run, 0, result, p, ncells; outputs)
@@ -344,12 +400,14 @@ function newton_route(
             )
             full && append_convergence_log(run, log, 2C + k, sink; iterations = true)
             state, final = recorded.state_end, (; cycle = 2C + k, steps = cycle.value)
+            series = recorded.series
             if recorded.change < css.tol
                 fallback = "converged"
                 break
             end
         end
         write_profiles(run, final.cycle, final.steps, p, ncells; outputs)
+        write_energy_series(run, final.cycle, series; outputs)
     end
     append_output(run, outputs.bed_end_flows, bed_end_rows(final.cycle, final.steps, process, p; feed))
     steady = (;

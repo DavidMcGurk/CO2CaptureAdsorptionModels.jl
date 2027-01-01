@@ -922,7 +922,9 @@ end
         joinpath("experiments", "configs", "gp", "decisions", "kept_full_state_1", "cluster", "gp_single_decisions_kept_full_state_1.toml");
         joinpath("experiments", "configs", "gp", "decisions", "pilot", "cluster", "gp_single_decisions_pilot.toml");
         joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
-        joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml", "omega_c2b_d.toml"])
+        joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml", "omega_c2b_d.toml"]);
+        # Item 7b's nominal plant-reference array (official-runs tests RF3 (b); 7b PR A, decision 8 of 2026-12-31).
+        joinpath("experiments", "configs", "plant_reference", "cluster", "plant_reference.toml")
     ]
     # Test list 13, K3: the kept part-1 manifest has one task per member config, in member order.
     kept_1 = joinpath(root, "experiments", "configs", "gp", "decisions", "kept_full_state_1", "cluster", "gp_single_decisions_kept_full_state_1.toml")
@@ -947,6 +949,9 @@ end
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
     @test count(file -> occursin(joinpath("iso_purity", "c2a", "cell_"), file), iso_purity_configs) == 576
     @test count(file -> occursin(joinpath("iso_purity", "item5", "cell_"), file), iso_purity_configs) == 3
+    # Item 7b's nominal plant-reference cells, 8 x 8 nodes x 9 P_I levels (RF1 (a)); the
+    # pattern does not match the B1 draws' plant_reference/b1/<plant>/ (7b PR A2).
+    @test count(file -> occursin(joinpath("plant_reference", "cell_"), file), iso_purity_configs) == 576
     # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) and item 1's
     # Table 6 report (docs/plans/mpc-official-runs.md Sec. 6.1; T6-5) also run on x1_report.jl.
     @test x1_report_configs == joinpath.(

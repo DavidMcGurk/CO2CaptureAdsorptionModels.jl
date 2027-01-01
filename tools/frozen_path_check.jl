@@ -29,9 +29,11 @@
 # throwaway repositories of the unpacked trees.
 using TOML: TOML
 
-const SCRIPTS = ("cycle", "css_cycle", "breakthrough", "mpc_training")
-# The scripts whose smoke runs the check must have compared to pass (plan, W22).
-const REQUIRED_SCRIPTS = ("cycle", "css_cycle", "breakthrough")
+# The four after mpc_training are the other newton_route callers (official-runs tests
+# RF4 (d), decision 7 (a) of 2026-12-31).
+const SCRIPTS = ("cycle", "css_cycle", "breakthrough", "mpc_training", "iso_purity_cell", "nominal_retune", "omega_pulse", "closed_loop")
+# The scripts whose smoke runs the check must have compared to pass (plan, W22; RF4 (d)).
+const REQUIRED_SCRIPTS = ("cycle", "css_cycle", "breakthrough", "iso_purity_cell", "nominal_retune", "omega_pulse", "closed_loop")
 
 # Environment variables that point git at a repository other than the one named with -C.
 const GIT_VARIABLES_UNSET = (
@@ -42,25 +44,45 @@ const GIT_VARIABLES_UNSET = (
 # table and the configs whose record is an error.
 const WITHOUT_CASE_FILE = "_without_case.txt"
 const ERRORS_FILE = "_errors.txt"
+# The script whose configs carry [case] nominal, the nominal-point snapshot, which
+# `case_parameters` does not know; their records are taken through its `steady_settings`.
+const STEADY_SCRIPT = joinpath("experiments", "input_authority_steady.jl")
 
 # Files of a run directory that are not compared byte for byte as a whole, by file name
 # (src/runs.jl, experiments/common/haghpanah2013.jl). Everything else is.
 const PROVENANCE_FILE = "provenance.toml"
 const LOAD_TIMING_FILE = "load_timing.toml"
-const TIMING_FILE = "timing.csv"
 # provenance.toml: only these keys are compared; every other key is excluded.
 const PROVENANCE_COMPARED = ("departures", "purpose", "seed")
 # load_timing.toml: these keys (each `time()` in s) are excluded; any other key is compared.
 const LOAD_TIMING_EXCLUDED = ("built", "loaded", "script_start")
-# timing.csv: these columns (`@timed` and `Sys.maxrss()` of the process) are excluded; the
-# header line and the columns index, ministeps and report_steps are compared.
+# Columns of `@timed` and `Sys.maxrss()` of the process in the timing.csv-type files
+# (TIMING_HEADER of experiments/common/haghpanah2013.jl, TRAINING_TIMING_HEADER of
+# experiments/mpc_training.jl); the header line and the other columns are compared.
 const TIMING_EXCLUDED_COLUMNS = ("wall_s", "compile_s", "recompile_s", "gc_s", "bytes", "maxrss_bytes")
+# Clock columns excluded, file by file (official-runs tests RF4 (d), decision 7 (a) of
+# 2026-12-31): `(file, pattern, columns)`, where a file whose base name matches `pattern`
+# has the named `columns` left out. A column of the same name in any other file is
+# compared, and so is span_s (the plant time an input covers, not a clock).
+const CLOCK_COLUMN_RULES = (
+    # closed_loop.jl CYCLE_TIMING_COLUMNS adds the 1-minute load averages to timing.csv.
+    ("timing.csv", r"^timing\.csv$", (TIMING_EXCLUDED_COLUMNS..., "load_1min_start", "load_1min_end")),
+    (
+        "iter<k>_timing.csv, css_timing.csv, controller_css_timing.csv",
+        r"^(iter[0-9]+_|css_|controller_css_)timing\.csv$", TIMING_EXCLUDED_COLUMNS,
+    ),
+    ("evaluations.csv", r"^evaluations\.csv$", ("wall_s",)),
+    ("iterates.csv", r"^iterates\.csv$", ("wall_s",)),
+    ("decision_timing.csv", r"^decision_timing\.csv$", ("estimate_s", "search_s", "input_s")),
+    ("cycle_end_timing.csv", r"^cycle_end_timing\.csv$", ("input_s", "estimate_s")),
+    ("block_timing.csv", r"^block_timing\.csv$", ("wall_s", "slowest_s")),
+)
 
 const EXCLUSION_RULES = (
     "$PROVENANCE_FILE: every key except $(join(PROVENANCE_COMPARED, ", ")) (commit, tree state, Manifest hash, host, " *
         "hardware, threads, job variables, start and end times, peak memory)",
     "$LOAD_TIMING_FILE: keys $(join(LOAD_TIMING_EXCLUDED, ", "))",
-    "$TIMING_FILE: columns $(join(TIMING_EXCLUDED_COLUMNS, ", "))",
+    ("$file: columns $(join(columns, ", "))" for (file, _, columns) in CLOCK_COLUMN_RULES)...,
     "the name of each run directory (its start time and short commit); runs are paired by script and config",
 )
 
@@ -120,14 +142,17 @@ end
 
 What is compared of the file named `file` with the given `bytes`, and what is excluded
 from it as times or provenance: for `provenance.toml` the keys `PROVENANCE_COMPARED`
-only, for `load_timing.toml` every key but `LOAD_TIMING_EXCLUDED`, for `timing.csv`
-every column but `TIMING_EXCLUDED_COLUMNS`, and for any other file all of its bytes.
+only, for `load_timing.toml` every key but `LOAD_TIMING_EXCLUDED`, for a file that a
+rule of `CLOCK_COLUMN_RULES` names every column but that rule's, and for any other file
+all of its bytes.
 """
 function comparable_content(file::AbstractString, bytes::AbstractVector{UInt8})
     name = basename(file)
     name == PROVENANCE_FILE && return toml_selection(bytes, in(PROVENANCE_COMPARED))
     name == LOAD_TIMING_FILE && return toml_selection(bytes, !in(LOAD_TIMING_EXCLUDED))
-    name == TIMING_FILE && return csv_without_columns(bytes, TIMING_EXCLUDED_COLUMNS)
+    for (_, pattern, columns) in CLOCK_COLUMN_RULES
+        occursin(pattern, name) && return csv_without_columns(bytes, columns)
+    end
     return whole_file(bytes)
 end
 
@@ -300,28 +325,67 @@ departures is not in the record.
 """
 function parameter_record(common::Module, config::AbstractDict)
     package = Base.invokelatest(getfield, common, :CCAM)
-    call(owner::Module, name::Symbol, args::Any...) = Base.invokelatest(Base.invokelatest(getfield, owner, name), args...)
     case = get(config, "case", nothing)
     if case isa AbstractDict && haskey(case, "reference_file")
         stated = Dict{String, Any}(key => value for (key, value) in case if key != "reference_file")
         config = merge(Dict{String, Any}(config), Dict{String, Any}("case" => stated))
     end
-    p, departures = call(package, :apply_departures, call(common, :case_parameters, config), call(common, :config_departures, config))
-    record = Dict{String, Any}("departures" => call(package, :departure_tables, departures))
+    p, departures = latest_call(
+        package, :apply_departures, latest_call(common, :case_parameters, config), latest_call(common, :config_departures, config),
+    )
+    return record_text(package, p, departures)
+end
+
+"""
+    latest_call(owner::Module, name::Symbol, args::Any...) -> Any
+
+The function `name` of the module `owner` called with `args`, both in the latest world (the
+modules are built by `Base.include` at run time).
+"""
+latest_call(owner::Module, name::Symbol, args::Any...) = Base.invokelatest(Base.invokelatest(getfield, owner, name), args...)
+
+"""
+    record_text(package::Module, p::Any, departures::AbstractVector) -> String
+
+The record of the parameters `p` and their `departures`: the type of `p`, one line per
+field (`parameter_lines`), a blank line, and the `departures` array as `start_run` writes it
+into `provenance.toml` (`departure_tables` of `package`, TOML with sorted keys).
+"""
+function record_text(package::Module, p::Any, departures::AbstractVector)
+    record = Dict{String, Any}("departures" => latest_call(package, :departure_tables, departures))
     lines = ["type = $(typeof(p))"; parameter_lines("parameters", p); ""; sprint(io -> TOML.print(io, record; sorted = true))]
     return join(lines, '\n')
 end
 
 """
-    config_record(common::Module, config::AbstractDict) -> String
+    steady_record(common::Module, steady::Module, config::AbstractDict) -> String
+
+The record of a config of experiments/input_authority_steady.jl (`[case]` with `nominal`,
+the nominal-point snapshot), as that script reads it: `steady_settings(config)` of the
+module `steady`, which has the script included, gives the nominal point `p_nom` and its
+departures `applied`, which the script passes to `start_run`; their `record_text`, in the
+format of `parameter_record`. The script's own checks apply, so a config it refuses gets
+an error record.
+"""
+function steady_record(common::Module, steady::Module, config::AbstractDict)
+    settings = latest_call(steady, :steady_settings, config)
+    return record_text(Base.invokelatest(getfield, common, :CCAM), settings.p_nom, settings.applied)
+end
+
+"""
+    config_record(common::Module, config::AbstractDict; steady::Function = () -> error("no steady script")) -> String
 
 The record of a parsed `config` (`parameter_record`). A config whose `[case]` has no
 `P_L` and that has `[[rows]]` tables each with a `P_L` (the x2d configs, whose script
 takes the Table 6 row from each `[[rows]]` entry) gives one `parameter_record` per row,
-with that row's `P_L` put into `[case]`, each under a line naming the row.
+with that row's `P_L` put into `[case]`, each under a line naming the row. A config whose
+`[case]` has `nominal` (experiments/input_authority_steady.jl) gives `steady_record` with
+the module `steady()` returns, the script included; `steady` is called only for such a
+config.
 """
-function config_record(common::Module, config::AbstractDict)
+function config_record(common::Module, config::AbstractDict; steady::Function = () -> error("no steady script"))
     case, rows = get(config, "case", nothing), get(config, "rows", nothing)
+    (case isa AbstractDict && haskey(case, "nominal")) && return steady_record(common, steady(), config)
     per_row = case isa AbstractDict && !haskey(case, "P_L") && rows isa AbstractVector && !isempty(rows) &&
         all(row -> row isa AbstractDict && haskey(row, "P_L"), rows)
     per_row || return parameter_record(common, config)
@@ -357,12 +421,22 @@ throws gets the record `error = <message>` and a line `<config path>: error = <m
 in `out`/_errors.txt (`error_text`, so without the location of `tree`); `check` reports
 each as NOT CHECKED. The configs without a `[case]` table are listed in
 `out`/_without_case.txt. Runs in the environment of `tree` (`--project=<tree>`), whose
-experiments/common/haghpanah2013.jl it includes. Returns the number of records written,
-error records included.
+experiments/common/haghpanah2013.jl it includes, and, on the first config whose `[case]`
+has `nominal`, its experiments/input_authority_steady.jl (`STEADY_SCRIPT`, `config_record`).
+Returns the number of records written, error records included.
 """
 function dump_parameters(tree::AbstractString, out::AbstractString)
     common = Module(:frozen_path_common)
     Base.include(common, joinpath(tree, "experiments", "common", "haghpanah2013.jl"))
+    loaded = Ref{Union{Nothing, Module}}(nothing)
+    steady = () -> begin
+        if loaded[] === nothing
+            module_ = Module(:frozen_path_steady)
+            Base.include(module_, joinpath(tree, STEADY_SCRIPT))
+            loaded[] = module_
+        end
+        loaded[]
+    end
     configs = joinpath(tree, "experiments", "configs")
     without_case, errors, written = String[], String[], 0
     for file in directory_files(configs)
@@ -373,7 +447,7 @@ function dump_parameters(tree::AbstractString, out::AbstractString)
             continue
         end
         record = try
-            parsed isa TOML.ParserError ? throw(parsed) : config_record(common, parsed)
+            parsed isa TOML.ParserError ? throw(parsed) : config_record(common, parsed; steady)
         catch caught
             caught isa InterruptException && rethrow()
             message = "error = $(repr(error_text(caught, tree)))"

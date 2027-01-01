@@ -26,7 +26,7 @@ const CELL_CSS_ENTRIES = (
     "method", "tol", "handover", "krylov", "coarse_cells", "max_cycles", "warm_start", "confirm_cycles",
     "confirm_nonlinear_tolerance", "fallback_max_cycles",
 )
-const CELL_ENTRIES = ("target_purity", "second_target_purity", "t_ads_low", "t_ads_high", "dt_resolution")
+const CELL_ENTRIES = ("target_purity", "second_target_purity", "t_ads_low", "t_ads_high", "dt_resolution", "energy_series")
 
 # The productivity basis of every productivity written (plan Sec. 2.1; M5 (a)).
 const PRODUCTIVITY_BASIS = "M5 (a)"
@@ -68,8 +68,10 @@ solver settings of `[numerics]` (as `css_cycle_settings` reads them), `css` from
 its step `dt_resolution` (s), with `t_ads_high` on the grid, `steps`, the number of grid
 steps, `targets`, the purity targets (1) to bisect in order, `target_purity` and, if
 given as a number, `second_target_purity`, and `second_pending`, whether
-`second_target_purity` is `"pending"` (plan Sec. 2.4: the first target only is bisected).
-Every entry but `second_target_purity` is required, and an unknown entry is refused.
+`second_target_purity` is `"pending"` (plan Sec. 2.4: the first target only is bisected),
+and `energy_series`, whether each evaluation writes its energy series (official-runs
+tests RF4, decision 2 (a)): true or false, false when absent. Every entry but
+`second_target_purity` and `energy_series` is required, and an unknown entry is refused.
 """
 function cell_settings(config::AbstractDict)
     numerics = config_table(config, "numerics")
@@ -86,9 +88,10 @@ function cell_settings(config::AbstractDict)
     t_high = positive_real(cell, "t_ads_high", "s"; table_name = "cell")
     Δ = positive_real(cell, "dt_resolution", "s"; table_name = "cell")
     steps = grid_steps(t_low, t_high, Δ)
+    energy_series = haskey(cell, "energy_series") ? boolean_entry(cell, "energy_series"; table_name = "cell") : false
     return (;
         ncells = positive_integer(numerics, "ncells"), solver_settings(numerics)..., css = newton_css_settings(css),
-        targets, second_pending, t_ads_low = t_low, t_ads_high = t_high, dt_resolution = Δ, steps,
+        targets, second_pending, t_ads_low = t_low, t_ads_high = t_high, dt_resolution = Δ, steps, energy_series,
     )
 end
 
@@ -101,12 +104,16 @@ Criterion M1 for one evaluation (plan Sec. 3.7): Newton's method converged (Mocc
 m1_ok(converged::Bool, fallback::AbstractString) = converged && fallback != "cap"
 
 """
-    iterate_outputs(k::Integer) -> NamedTuple
+    iterate_outputs(k::Integer; energy_series::Bool = false) -> NamedTuple
 
 The file names of evaluation `k`'s Newton outputs: those of `NEWTON_OUTPUTS` with the
-prefix `iter<k>_`, as experiments/nominal_retune.jl writes them.
+prefix `iter<k>_`, as experiments/nominal_retune.jl writes them, and, if
+`energy_series`, the optional role `energy_series` as `iter<k>_energy_series.csv`.
 """
-iterate_outputs(k::Integer) = NamedTuple{keys(NEWTON_OUTPUTS)}(Tuple("iter$(k)_$name" for name in values(NEWTON_OUTPUTS)))
+function iterate_outputs(k::Integer; energy_series::Bool = false)
+    outputs = NamedTuple{keys(NEWTON_OUTPUTS)}(Tuple("iter$(k)_$name" for name in values(NEWTON_OUTPUTS)))
+    return energy_series ? merge(outputs, (; energy_series = "iter$(k)_energy_series.csv")) : outputs
+end
 
 """
     steady_row(path::AbstractString, frozen::Bool) -> Dict{String, Float64}
@@ -143,7 +150,7 @@ end
 Evaluation `k` at `t_ads` (s): the row `p_row` with the config's `departures` and the
 departure `operating.t_ads` = `t_ads` over the row's t_ads, at the feed node `feed` (or
 the design feed), solved by `newton_route` with that `feed` into the run's files
-`iter<k>_*`. Returns the factor, P_I (Pa), the applied departures, the steady state's
+`iter<k>_*`, the energy series among them if the settings' `energy_series`. Returns the factor, P_I (Pa), the applied departures, the steady state's
 purity, recovery, E_T (J kg⁻¹) and productivity (mol m⁻³ s⁻¹, basis M5 (a)), Newton's
 outcome and `m1`, whether it passes M1 (`m1_ok`).
 """
@@ -155,7 +162,7 @@ function evaluate_cell(
     p, applied = apply_departures(p_row, [departures; (:operating, :t_ads) => factor])
     (; ncells, nonlinear_tolerance, css) = settings
     process = cell_process(p, feed, settings)
-    outputs = iterate_outputs(k)
+    outputs = iterate_outputs(k; settings.energy_series)
     timed = @timed newton_route(run, process, p, (; ncells, nonlinear_tolerance, css); outputs, feed)
     route = timed.value
     row = steady_row(joinpath(run.directory, outputs.performance), route.frozen)
@@ -244,7 +251,8 @@ Run the cell set by the config at `config_path` (`seed`; `[case]`; optionally
 `cell_settings`; `[execution]`; `[departures]`, which may not change `operating.t_ads`,
 nor, with a feed node, `operating.v_feed` or `operating.y_feed`) in a new run directory
 and return it. The config is checked before the run directory is made. Writes
-evaluations.csv, `target<i>.toml` per target and each evaluation's `iter<k>_*` files.
+evaluations.csv, `target<i>.toml` per target and each evaluation's `iter<k>_*` files,
+with `iter<k>_energy_series.csv` only under `[cell] energy_series = true`.
 """
 function main(config_path::AbstractString)
     config = TOML.parsefile(config_path)
