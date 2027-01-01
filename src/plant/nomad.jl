@@ -414,8 +414,12 @@ One NOMAD search (MADS with the progressive barrier) from `x0` over the box [`lo
 takes a block of points (a matrix, one column per point, Float64) and returns the
 outputs (2 × points: objective, constraint) and a success flag per point; a failed point
 is never chosen. A fresh NOMAD problem and result per call; display off, one NOMAD
-thread, outputs `OBJ PB`, the settings as given. The chosen point is NOMAD's first
-solution: its best feasible point if one was found, else its least-violation point
+thread, outputs `OBJ PB`, the settings as given. The chosen point is the evaluated point
+of NOMAD's first solution (`nomad_result`): NOMAD's solution can differ from it below
+NOMAD's precision of 1e-13 when its cache entry holds an earlier point of the same cell
+(`nomad_solution_entry`), so the
+outcome holds the point the evaluator saw. NOMAD's first solution is its best feasible
+point if one was found, else its least-violation point
 (CPP L700-756; in the infeasible case index 0 is a least-h point, ties in cache order,
 ART CacheBase.hpp:406-409). The violation is h = max(constraint, 0)² (H_NORM L2, ART
 runAttributes:41), feasible if h < H_MIN + 1e-13 (GH src/Eval/Eval.cpp L143; ART
@@ -429,7 +433,7 @@ are refused and counted in `refused`. NOMAD's path up to the budget is the one i
 without the cap, since MAX_BB_EVAL only stops it (EvaluatorControl.cpp:1673, 2418; its
 other use, the MAX_EVAL default, is for granular variables only,
 EvaluatorControlGlobalParameters.cpp:139-165). NOMAD may evaluate the chosen point more
-than once; its outputs are those of its first successful record entry. If no
+than once; its outputs are those of its first successful exact record entry. If no
 evaluation succeeded, `x` and the outputs are empty. NOMAD's cache and random-number
 generator are process-wide (ART RNG.hpp:218-223, CacheBase.hpp:113) and reset after each
 solve (GH MainStep.cpp L1063-1091), so one search must not overlap another. Sources: CPP =
@@ -495,8 +499,71 @@ function nomad_search(
         throw(exception)
     end
     status in (-7, -8) && error("NOMAD returned status $status (header NomadStdCInterface.h:81-93)")
-    isempty(chosen) && return NomadOutcome(status, Float64[], Float64[], false, context.record, context.refused)
-    k = findfirst(e -> e.ok && e.x == chosen, context.record)
-    k === nothing && error("NOMAD's solution $chosen is not among the successful evaluations")
-    return NomadOutcome(status, chosen, context.record[k].outputs, feasible, context.record, context.refused)
+    return nomad_result(status, chosen, feasible, context.record, context.refused)
+end
+
+"""
+    NOMAD_EPSILON -> Float64
+
+NOMAD 4.5.1's precision of comparisons, `Double::_epsilon` (GH src/Math/Double.cpp:62),
+DEFAULT_EPSILON = 1e-13 (ART Util/defines.hpp:113). The wrapper never changes it: EPSILON is
+not among `NOMAD_EXTRA_PARAMETERS`.
+"""
+const NOMAD_EPSILON = 1.0e-13
+
+"""
+    nomad_same_point(a::AbstractVector{<:Real}, b::AbstractVector{<:Real}) -> Bool
+
+Whether NOMAD 4.5.1 holds `a` and `b` as one point: the same dimension and, in every
+coordinate, the same trunk `NOMAD_EPSILON * floor(x / NOMAD_EPSILON)` (GH
+src/Math/Double.cpp:173-182), the order its cache uses (`Point::weakLess`, GH
+src/Math/Point.cpp:98-128; `EvalPointCompare`, ART Eval/EvalPoint.hpp:476-489): one cache
+entry per cell, holding the first point inserted into it (GH src/Cache/CacheSet.cpp:291-296).
+"""
+function nomad_same_point(a::AbstractVector{<:Real}, b::AbstractVector{<:Real})
+    # NOMAD's own expression, in the same Float64 arithmetic, so that the identity is its to the bit.
+    trunk = x -> NOMAD_EPSILON * floor(Float64(x) / NOMAD_EPSILON)
+    return length(a) == length(b) && all(trunk(a[i]) == trunk(b[i]) for i in eachindex(a, b))
+end
+
+"""
+    nomad_solution_entry(record::AbstractVector{NomadEvaluation}, chosen::AbstractVector{<:Real}) -> Int
+
+The index in `record` of NOMAD's solution `chosen`, among the successful entries only: the
+first exact copy if there is one; otherwise the first entry that NOMAD holds as the same
+point (`nomad_same_point`) when all such entries are copies of one point. NOMAD returns
+the coordinates of a cache entry (GH interfaces/CInterface/NomadStdCInterface.cpp:709-727),
+which keeps the first point inserted into its cell and takes the evaluation of any later
+point of the cell that is evaluated (GH src/Cache/CacheSet.cpp:312-338, 1117-1130): when the
+first point was never evaluated, or failed, the solution equals a recorded point only to
+NOMAD's precision (task 845953_81, 2027-01-01; PSE GP plan Sec. 11.19). An error naming
+the points when the same-point entries are two or more distinct points, and when there is
+no such entry.
+"""
+function nomad_solution_entry(record::AbstractVector{NomadEvaluation}, chosen::AbstractVector{<:Real})
+    k = findfirst(e -> e.ok && e.x == chosen, record)
+    k === nothing || return k
+    same = findall(e -> e.ok && nomad_same_point(e.x, chosen), record)
+    isempty(same) && error("NOMAD's solution $chosen is not among the successful evaluations")
+    points = unique(record[i].x for i in same)
+    length(points) == 1 || error(
+        "NOMAD's solution $chosen is the same point, to NOMAD's precision $NOMAD_EPSILON, as " *
+            "$(length(points)) distinct successful evaluations: " * join(string.(points), ", "),
+    )
+    return first(same)
+end
+
+"""
+    nomad_result(status::Integer, chosen::AbstractVector{<:Real}, feasible::Bool, record::AbstractVector{NomadEvaluation}, refused::Integer) -> NomadOutcome
+
+The outcome of a solve with NOMAD status `status`, solution `chosen` (empty if none) and
+feasibility `feasible`: the record entry of the solution (`nomad_solution_entry`) gives
+the point, a copy of the point the evaluator saw, and its outputs, so a decision is
+always an evaluated point with its own outputs. Without a solution, the point and
+outputs are empty and the outcome infeasible.
+"""
+function nomad_result(status::Integer, chosen::AbstractVector{<:Real}, feasible::Bool, record::AbstractVector{NomadEvaluation}, refused::Integer)
+    isempty(chosen) && return NomadOutcome(status, Float64[], Float64[], false, record, refused)
+    entry = record[nomad_solution_entry(record, chosen)]
+    return NomadOutcome(status, copy(entry.x), entry.outputs, feasible, record, refused)
 end
