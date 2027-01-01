@@ -121,6 +121,8 @@ const FAST_GROUPS = [
         "gp_learning_curve_figure.jl",
         # Test list 5 of the PSE GP plan: the prediction timing of M1 (experiments/gp_timing.jl).
         "gp_timing.jl",
+        # Test list 21 of the PSE GP plan: the ESCAPE gate report on fabricated runs (EG1-EG17).
+        "gp_gate_report.jl",
         # This file's groups and the helper-only rule.
         "groups_check.jl",
         # The combined count of the groups' logs (tools/fast_tier_counts.jl).

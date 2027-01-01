@@ -261,6 +261,23 @@ function rate_rows(table::NamedTuple, pool::NamedTuple, B::Integer, seed::Intege
 end
 
 """
+    resampled_means(values::AbstractVector{<:AbstractVector}, draws::AbstractMatrix{<:Integer}, what::AbstractString) -> Vector{Float64}
+
+For each resample b (column b of `draws`, the run indices of `run_resamples`), the mean
+over the states of the drawn runs of `values` (one vector per run, runs in the order the
+draws index), each drawn run's states counted once per draw. `ArgumentError` naming `what`
+if a resample draws only runs without values (all their states plant-failed). Plan Sec. 8;
+test list 6, SD11; test list 21.
+"""
+function resampled_means(values::AbstractVector{<:AbstractVector}, draws::AbstractMatrix{<:Integer}, what::AbstractString)
+    return map(1:size(draws, 2)) do b
+        v = reduce(vcat, values[draws[:, b]])
+        isempty(v) && throw(ArgumentError("resample $b draws only runs whose states are all plant-failed; no mean $what"))
+        sum(v) / length(v)
+    end
+end
+
+"""
     recovery_rows(table::NamedTuple, pool::NamedTuple, B::Integer, seed::Integer) -> Vector{Vector{Any}}
 
 The rows of recovery.csv, GP models only: per (model, alpha), the recovery given up of each
@@ -279,11 +296,7 @@ function recovery_rows(table::NamedTuple, pool::NamedTuple, B::Integer, seed::In
     for m in pool.models, a in string.(pool.alphas)
         values = per_run(table, k -> realised(k, m, "") - realised(k, m, a))
         all_values = reduce(vcat, values)
-        means = map(1:B) do b
-            v = reduce(vcat, values[draws[:, b]])
-            isempty(v) && throw(ArgumentError("resample $b draws only runs whose states are all plant-failed; no mean recovery"))
-            sum(v) / length(v)
-        end
+        means = resampled_means(values, draws, "recovery")
         push!(
             rows, Any[
                 "recovery", m, a, psi_of(m, a), sum(all_values) / length(all_values), empirical_quantile(means, 0.025),
