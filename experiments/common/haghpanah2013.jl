@@ -333,22 +333,70 @@ const PERFORMANCE_HEADER = [
 ]
 
 """
-    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer; feed::Union{Nothing, FeedInput} = nothing) -> Vector{Float64}
+    energy_step_series(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer; feed::Union{Nothing, FeedInput} = nothing) -> NamedTuple
+
+The face values that the step energies of one simulated cycle `result` of `process`,
+with `ncells` cells, integrate (Eqs. (66)-(69)), one entry per accepted solver step of
+each step, as a NamedTuple with the fields `press`, `ads`, `bd` and `evac`. Each holds
+`Q`, the face flow (m³ s⁻¹), `P`, the face pressure the energy takes (Pa), `P_in` and
+`P_out`, both port pressures of the step's device (`DeviceRecord`, Pa), `Δt`, the step
+lengths (s), and `P_1`, the first cell's pressure at each step's end (Pa) on `ads` and
+`nothing` on the others. Face values follow plan Q2 (D007, D008, D009): the valve steps
+take the face flow F/c_up and the ramp pressure of Eqs. (57)-(59), the inlet port of the
+feed in the pressurisation and the outlet ports of the product and extract devices in the
+blowdown and evacuation; the adsorption takes ε A v_feed (v̄ = 1, Eq. (14)) and the inlet
+face pressure of Eq. (36) from the first cell's pressure. With a node `feed` (plan Sec.
+2.2), v_feed there is `feed.v_feed` (m s⁻¹); without one, that of `p`.
+Ref: [haghpanah2013, Eqs. (14), (36), (57)-(59), (66)-(69); SI Table 2]; D007; D008; D009
+"""
+function energy_step_series(
+        result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer;
+        feed::Union{Nothing, FeedInput} = nothing,
+    )
+    c, o = p.column, p.operating
+    w = step_windows(o)
+    fed = device_record(result, process, FEED_DEVICE)
+    press = restrict(fed, w.press...)
+    ads = restrict(fed, w.ads...)
+    bd = restrict(device_record(result, process, PRODUCT_DEVICE), w.bd...)
+    evac = restrict(device_record(result, process, EXTRACT_DEVICE), w.evac...)
+    # The steps of `ads` are found in `fed` by their end times, since fed.t holds every
+    # step's distinct end time.
+    k_ads = searchsortedfirst.(Ref(fed.t), ads.t)
+    P_1 = [result.states[k][BED][:Pressure][1] for k in k_ads]
+    v_ads = feed === nothing ? o.v_feed : feed.v_feed
+    valve = (rec::DeviceRecord, P::AbstractVector{<:Real}) -> (; Q = face_flow(rec), P, rec.P_in, rec.P_out, rec.Δt, P_1 = nothing)
+    return (;
+        press = valve(press, press.P_in),
+        ads = (;
+            Q = fill(c.ε * CCAM.A(c) * v_ads, length(k_ads)), P = inlet_face_pressure.(P_1, v_ads, ncells, Ref(c)),
+            ads.P_in, ads.P_out, ads.Δt, P_1,
+        ),
+        bd = valve(bd, bd.P_out),
+        evac = valve(evac, evac.P_out),
+    )
+end
+
+"""
+    cycle_performance(result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer; feed::Union{Nothing, FeedInput} = nothing, series::NamedTuple = energy_step_series(result, process, p, ncells; feed)) -> Vector{Float64}
 
 The performance of one simulated cycle `result` of `process`, with `ncells` cells, in
 the order of `PERFORMANCE_HEADER`: moles (mol) by Eqs. (62)-(64); the CO2 fed and all
 CO2 leaving over the cycle and their balance error (%, D001); purity and recovery
 (fractions, Eqs. (60), (61)); the step energies (J, Eqs. (66)-(69)); the specific energy
 (J kg⁻¹ and, at output, kWh t⁻¹, Eq. (70)); productivity (mol m⁻³ s⁻¹, Eq. (71)) and the
-energy penalty (1, Eq. (72)). Face values follow plan Q2 (D007, D008, D009):
-valve steps use the face flow F/c_up and the ramp pressure of Eqs. (57)-(59);
-adsorption uses ε A v_feed (v̄ = 1, Eq. (14)) and the inlet face pressure of Eq. (36)
-from the first cell's pressure. With a node `feed` (a process of `cycle_process(p, feed;
+energy penalty (1, Eq. (72)). The energies integrate the face values of
+`energy_step_series` (plan Q2; D007, D008, D009): valve steps use the face flow F/c_up
+and the ramp pressure of Eqs. (57)-(59); adsorption uses ε A v_feed (v̄ = 1, Eq. (14))
+and the inlet face pressure of Eq. (36) from the first cell's pressure. With a node `feed` (a process of `cycle_process(p, feed;
 …)`, plan Sec. 2.2), v_feed there is `feed.v_feed` (m s⁻¹); without one, that of `p`.
+A caller that also writes the series passes it as `series`, the `energy_step_series` of
+the same arguments, so that it is computed once.
+Ref: [haghpanah2013, Eqs. (60)–(64), (66)–(72)]; D001, D007, D008, D009
 """
 function cycle_performance(
         result::SimulationSteps, process::Mocca.Process, p::Haghpanah2013Parameters, ncells::Integer;
-        feed::Union{Nothing, FeedInput} = nothing,
+        feed::Union{Nothing, FeedInput} = nothing, series::NamedTuple = energy_step_series(result, process, p, ncells; feed),
     )
     c, o, e = p.column, p.operating, p.energy
     w = step_windows(o)
@@ -357,26 +405,19 @@ function cycle_performance(
     extract = device_record(result, process, EXTRACT_DEVICE)
     press = restrict(fed, w.press...)
     ads = restrict(fed, w.ads...)
-    bd = restrict(product, w.bd...)
     evac = restrict(extract, w.evac...)
 
     n_press, n_ads, n_evac = component_moles(press), component_moles(ads), component_moles(evac)
     n_CO2_in = component_moles(fed)[1]
     n_CO2_out = component_moles(product)[1] + component_moles(extract)[1]
 
-    # The steps of `ads` (n_ads) are the ones E_ads integrates over: fed.t holds every
-    # step's distinct end time, so each step of `ads` is found by its end time.
-    k_ads = searchsortedfirst.(Ref(fed.t), ads.t)
-    P_1 = [result.states[k][BED][:Pressure][1] for k in k_ads]
-    v_ads = feed === nothing ? o.v_feed : feed.v_feed
-    P_ads = inlet_face_pressure.(P_1, v_ads, ncells, Ref(c))
-    Q_ads = fill(c.ε * CCAM.A(c) * v_ads, length(k_ads))
-
+    # The steps of `ads` (n_ads) are the ones E_ads integrates over (energy_step_series).
+    s = series
     energies = (
-        E_press(face_flow(press), press.P_in, press.Δt, e),
-        E_ads(Q_ads, P_ads, ads.Δt, e),
-        E_bd(face_flow(bd), bd.P_out, bd.Δt, e),
-        E_evac(face_flow(evac), evac.P_out, evac.Δt, e),
+        E_press(s.press.Q, s.press.P, s.press.Δt, e),
+        E_ads(s.ads.Q, s.ads.P, s.ads.Δt, e),
+        E_bd(s.bd.Q, s.bd.P, s.bd.Δt, e),
+        E_evac(s.evac.Q, s.evac.P, s.evac.Δt, e),
     )
     specific = E_T(sum(energies), n_evac[1], e)
     return Float64[

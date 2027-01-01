@@ -22,6 +22,7 @@ using TOML: TOML
 # Base.include: the tests include this script into a bare Module(), which has no `include`.
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "execution.jl"))
 Base.include(@__MODULE__, joinpath(@__DIR__, "common", "report_inputs.jl"))
+Base.include(@__MODULE__, joinpath(@__DIR__, "common", "design_node.jl"))
 
 const TOP_ENTRIES = ("seed", "execution", "inputs", "pair")
 const INPUT_ENTRIES = ("c2a_check", "nominal_point", "closed_loop_design")
@@ -286,50 +287,6 @@ function node_grid(cells::AbstractVector)
         y_axis, f_axis, P_levels, dP_I, t_box = (t_low, t_high), dt_resolution, P_box = (first(P_levels), last(P_levels)),
         targets, pending, case = reference.data.case, numerics = reference.data.numerics, lines,
     )
-end
-
-"""
-    nominal_decision(nominal_point::AbstractDict, case::AbstractDict) -> NamedTuple
-
-The nominal decision of the tie rule (plan Sec. 3.7), as tools/iso_purity_configs.jl
-`design_point` forms it: the Table 6 row of the cells' `[case]` (`table6_operating(P_L)`,
-P_L in Pa), `t_ads` (s) = the snapshot's `[nominal] t_ads_factor` times the row's t_ads,
-`P_I` (Pa) = the row's. Returns them with `P_L`, the factor, the snapshot's `run_id` and
-the design feed, the row's: `y_design`, its y_feed (1), and `v_design`, its v_feed
-(m s⁻¹), the velocity a node's flow factor multiplies (experiments/common/feed_node.jl
-`config_feed_node`). Refuses a case other than the haghpanah2013
-Table 6 set and a snapshot whose one departure is not of this row's t_ads.
-"""
-function nominal_decision(nominal_point::AbstractDict, case::AbstractDict)
-    (get(case, "spec", nothing) == "haghpanah2013" && get(case, "parameter_set", nothing) == "table6") ||
-        throw(ArgumentError("the cells' [case] $(repr(case)) is not haghpanah2013 table6"))
-    P_L = case["P_L"]
-    row = table6_operating(P_L)
-    nominal = nominal_point["nominal"]
-    factor = nominal["t_ads_factor"]
-    departure = only(nominal["departures"])
-    (departure["input"] == "operating.t_ads" && departure["spec_value"] == row.t_ads && departure["factor"] === factor) ||
-        throw(ArgumentError("the nominal snapshot's departure $(repr(departure)) is not of the row's t_ads = $(row.t_ads) s"))
-    return (;
-        t_ads = factor * row.t_ads, P_I = row.P_I, P_L = Float64(P_L), t_ads_factor = factor, run_id = nominal_point["run_id"],
-        y_design = haghpanah2013_parameters(row).operating.y_feed, v_design = haghpanah2013_parameters(row).operating.v_feed,
-    )
-end
-
-"""
-    design_node(grid::NamedTuple, nominal::NamedTuple) -> Union{Nothing, NTuple{2, Int}}
-
-The node (i, j) of `grid` (`node_grid`) at the design feed of `nominal`
-(`nominal_decision`): y_feed = `y_design` and a feed velocity, flow factor times
-`v_design` as `config_feed_node` forms it, equal to `v_design`; `nothing` if no node is.
-"""
-function design_node(grid::NamedTuple, nominal::NamedTuple)
-    # The axes are the design file's decimal values read back through TOML; a tolerance far
-    # below any axis spacing, only to absorb round-off.
-    at = (a::Real, b::Real) -> isapprox(a, b; rtol = 1.0e-9)
-    i = findfirst(y -> at(y, nominal.y_design), grid.y_axis)
-    j = findfirst(f -> at(f * nominal.v_design, nominal.v_design), grid.f_axis)
-    return (i === nothing || j === nothing) ? nothing : (i, j)
 end
 
 """

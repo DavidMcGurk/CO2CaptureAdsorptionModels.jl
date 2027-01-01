@@ -1,0 +1,44 @@
+# Written by tools/plant_reference_configs.jl snapshot from tools/plant_reference_design.toml and the runs it names; do not edit.
+# Inputs of the plant-reference configs read from results/ (docs/plans/mpc-official-runs.md, Secs. 4, 6.4; RD7, RD11).
+[measurement]
+member = "cell_y8_f8_p5"
+status = "pending"
+
+[pg_bar]
+bar = ""
+combined = "C_nominal"
+id = "v7-energy-pl0.07bar"
+max_dt_s = 0.125
+ncells = 100
+note = "no combined error: space study resolved; fine time study NTF oscillatory (D018)"
+observables_csv_sha256 = "ef7f499e55f251a705e840ec1f6aba5d9944633058ce6b9f213885db46ca2559"
+report_run = "x1_report_20261215T204625.470Z_363ff20"
+route = "newton"
+run = "css_cycle_20261215T153222.330Z_33efce4"
+targets_csv_sha256 = "ca04ef02acaa2ff9a838d6d06cee38ed2449176ef3d3342f8735cc6944f8c663"
+unit = "J/kg"
+value = 1.4423024345152522e6
+value_unit = "J/kg"
+
+[ratio]
+config_sha256 = "b0f1bff484e600413e3421d01a12f54936e3a9a1544570d922d1fb55f11938f7"
+maxrss_ratio = 1.0416696959359324
+memory_fraction = 0.75
+run = "mpc_training_report_20261214T162539.532Z_ce3abf5"
+runs_csv_sha256 = "35f23111d25c902bb198142225dddd7b8beec51a87ba1c6888e9f977a7c906c3"
+source = "tools/iso_purity_inputs.toml"
+source_sha256 = "90510ffd8d26a06cca216fe2fcf707d6792d9e628d1cfe4c8f0be72ebc2ab310"
+time_ratio = 2.8585981939591316
+time_ratio_quantity = "cycle_wall_mean_s"
+time_ratio_stem = "mpc_train_pilot_training_r9"
+
+[timing]
+basis_cycle_s = 225.67000000000002
+compile_s = 43.591824623
+config_sha256 = "7281b9778ec59513c5fd04de5f3ccc619adce735a176422780f687750c4028cb"
+load_build_s = 19.6496639251709
+load_timing_sha256 = "1419ad3ab4fbb64df61039bea00da54e815fed916a76662f33778467ad4d9593"
+maxrss_bytes = 2914287616
+run = "css_cycle_20261215T153222.330Z_33efce4"
+solve_s = 151.773164666
+timing_csv_sha256 = "aae7c19e5a03f9e6ef9dd21abf258f2188d537d805f998dbf382ec5e9da92214"

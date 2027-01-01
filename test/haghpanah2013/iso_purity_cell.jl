@@ -2,7 +2,12 @@
 # the iso-purity cell, experiments/iso_purity_cell.jl, and its grid bisection in one chain,
 # experiments/common/iso_purity.jl. IP1, IP2, IP7 and M1 run on synthetic purity functions
 # without Mocca; IS1 runs the script end to end on its smoke config (N = 10, a three-point
-# grid, two Newton solves). Everything is written under mktempdir().
+# grid, two Newton solves). RF4 (a)-(c), (e), (f) of docs/plans/mpc-official-runs-tests.md
+# (items 7b and 4, Sec. B; decision 2 (a), amended 2026-12-31): the per-step energy series
+# that the cell writes behind `[cell] energy_series` (an optional `newton_route` output
+# role) and its reader `steady_energy_series` (experiments/common/energy_series.jl), on the
+# smoke config, on fabricated files and on EB20 (c)'s frozen fixture. Everything is
+# written under mktempdir().
 using CO2CaptureAdsorptionModels
 using Test
 using Mocca: Mocca
@@ -20,6 +25,62 @@ if !@isdefined(IP_CHAIN)
     Base.include(IP_CHAIN, joinpath(IP_REPOSITORY, "experiments", "common", "iso_purity.jl"))
 end
 @isdefined(IP_SANDBOX) || (const IP_SANDBOX = shared_sandbox(joinpath(IP_REPOSITORY, "experiments", "iso_purity_cell.jl")))
+
+# The energy series' columns (plan amendment of 2026-12-31, decision 8), in their order.
+const IP_SERIES_HEADER = ["cycle", "step", "Q_m3_s", "P_Pa", "P_inlet_port_Pa", "P_outlet_port_Pa", "dt_s", "P_1_Pa"]
+# The [cell] entries of experiments/iso_purity_cell.jl:29 at 3d46dcd, before decision 2 (a).
+const IP_CELL_ENTRIES_BEFORE = ["target_purity", "second_target_purity", "t_ads_low", "t_ads_high", "dt_resolution"]
+@isdefined(IP_LOADED) || (const IP_LOADED = Dict{Symbol, Module}())
+
+"""
+    ip_energy_series() -> Module
+
+The module of experiments/common/energy_series.jl, the reader of the energy series, built
+on the first call in this process; a missing file fails each test set that needs it.
+"""
+ip_energy_series() = get!(IP_LOADED, :energy_series) do
+    sandbox = Module(gensym(:energy_series))
+    Core.eval(sandbox, :(using CO2CaptureAdsorptionModels))
+    Base.include(sandbox, joinpath(IP_REPOSITORY, "experiments", "common", "energy_series.jl"))
+    sandbox
+end
+
+"""
+    ip_series(directory::AbstractString, prefix::AbstractString, frozen::Bool) -> NamedTuple
+
+`steady_energy_series(directory, prefix, frozen)` of the reader: the series of the steady
+cycle of the run directory `directory`, from its files `<prefix>energy_series.csv` and
+`<prefix>performance.csv`.
+"""
+ip_series(directory::AbstractString, prefix::AbstractString, frozen::Bool) =
+    call_sandbox(ip_energy_series(), :steady_energy_series, directory, prefix, frozen)
+
+"""
+    ip_step_energies(series::NamedTuple, e::EnergyParameters) -> NTuple{4, Float64}
+
+`E_press`, `E_ads`, `E_bd` and `E_evac` (J) of the rows of `series` of each step, with the
+energy parameters `e`.
+"""
+function ip_step_energies(series::NamedTuple, e::EnergyParameters)
+    rows = (step::AbstractString) -> findall(==(step), series.step)
+    energy = (f::Function, step::AbstractString) -> f(series.Q_m3_s[rows(step)], series.P_Pa[rows(step)], series.dt_s[rows(step)], e)
+    return (energy(E_press, "press"), energy(E_ads, "ads"), energy(E_bd, "bd"), energy(E_evac, "evac"))
+end
+
+"""
+    ip_series_cycles(path::AbstractString) -> Vector{Int}
+
+The distinct values of the `cycle` column of the energy series file at `path`, in file
+order, parsed without the reader.
+"""
+ip_series_cycles(path::AbstractString) = unique([parse(Int, first(split(line, ','))) for line in readlines(path)[2:end]])
+
+"""
+    ip_performance_energies(row::AbstractDict) -> NTuple{4, Float64}
+
+The step energies `E_press_J`, `E_ads_J`, `E_bd_J` and `E_evac_J` (J) of a performance row.
+"""
+ip_performance_energies(row::AbstractDict) = (row["E_press_J"], row["E_ads_J"], row["E_bd_J"], row["E_evac_J"])
 
 """
     ip_chain(f::Any, t_low::Real, t_high::Real, Δ::Real, targets::AbstractVector{<:Real}; valid::Any = (t::Real) -> true) -> NamedTuple
@@ -258,6 +319,8 @@ end
     after = smoke_repository_files(IP_REPOSITORY)
     @test before == after
     @test startswith(directory, root)
+    # RF4 (a): without [cell] energy_series no series is written.
+    @test !any(name -> endswith(name, "energy_series.csv"), readdir(directory))
     provenance = TOML.parsefile(joinpath(directory, "provenance.toml"))
     @test haskey(provenance, "end_time")
     @test TOML.parsefile(joinpath(directory, "config.toml")) == TOML.parsefile(path)
@@ -291,4 +354,218 @@ end
         @test summary["evaluations"] == 2
         @test summary["m1"] == all(r -> r["m1_ok"] == "true", rows)
     end
+end
+
+@testset "RF4 (a), (b): with [cell] energy_series = true each evaluation writes iter<k>_energy_series.csv; its step energies equal performance.csv's bitwise, the ads rows are the special construction, and both port pressures are stored; with false, none is written [haghpanah2013 Eqs. (66)-(69), Table 3; experiments/common/haghpanah2013.jl:368-376, :414-417; decisions 2 (a), 8]" begin
+    smoke = TOML.parsefile(IP_SMOKE)
+    # The parameters as the cell builds them: the Table 6 row with the config's [departures].
+    p_row = haghpanah2013_parameters(table6_operating(smoke["case"]["P_L"]))
+    p, _ = apply_departures(p_row, call_sandbox(IP_SANDBOX, :config_departures, smoke))
+    c, e = p.column, p.energy
+    ncells = smoke["numerics"]["ncells"]
+    v = smoke["feed_node"]["flow_factor"] * p.operating.v_feed
+    root = mktempdir()
+    directory = withenv(() -> call_sandbox(IP_SANDBOX, :main, nr_session_copy(smoke; changes = ("cell.energy_series" => true,))), "RESULTS_ROOT" => root)
+    lines = readlines(joinpath(directory, "evaluations.csv"))
+    header = split(first(lines), ',')
+    evaluations = [Dict(zip(header, split(line, ','))) for line in lines[2:end]]
+    @test length(evaluations) == 2
+    for r in evaluations
+        k, frozen = r["evaluation"], r["frozen"] == "true"
+        path = joinpath(directory, "iter$(k)_energy_series.csv")
+        @test isfile(path)
+        @test split(first(readlines(path)), ',') == IP_SERIES_HEADER
+        series = ip_series(directory, "iter$(k)_", frozen)
+        row = call_sandbox(IP_SANDBOX, :steady_row, joinpath(directory, "iter$(k)_performance.csv"), frozen)
+        @test series.cycle == round(Int, row["cycle"])
+        # RF4 (f), decision 1a: the file holds the steady cycle's series and no other cycle's.
+        @test ip_series_cycles(path) == [round(Int, row["cycle"])]
+        @test Set(series.step) == Set(["press", "ads", "bd", "evac"])
+        # RF4 (a): a write/read consistency check, the same functions on round-tripped vectors.
+        @test ip_step_energies(series, e) === ip_performance_energies(row)
+        # Both device ports on every row; the face pressure of each valve step is its port's.
+        @test all(x -> isfinite(x) && x > 0, series.P_inlet_port_Pa) && all(x -> isfinite(x) && x > 0, series.P_outlet_port_Pa)
+        for (i, step) in enumerate(series.step)
+            step == "press" && @test series.P_Pa[i] === series.P_inlet_port_Pa[i]
+            step in ("bd", "evac") && @test series.P_Pa[i] === series.P_outlet_port_Pa[i]
+        end
+        # RF4 (b): the adsorption rows are ε A v_feed at the node and the inlet face pressure
+        # of the row's own P_1 (Eq. (36)); P_1 is written on ads rows only.
+        ads = findall(==("ads"), series.step)
+        @test !isempty(ads)
+        @test all(i -> series.Q_m3_s[i] === c.ε * CO2CaptureAdsorptionModels.A(c) * v, ads)
+        @test all(i -> !ismissing(series.P_1_Pa[i]) && isfinite(series.P_1_Pa[i]) && series.P_1_Pa[i] > 0, ads)
+        @test all(i -> series.P_Pa[i] === inlet_face_pressure(series.P_1_Pa[i], v, ncells, c), ads)
+        @test all(i -> ismissing(series.P_1_Pa[i]), setdiff(eachindex(series.step), ads))
+    end
+    # With energy_series = false, no series file.
+    off_root = mktempdir()
+    off = withenv(() -> call_sandbox(IP_SANDBOX, :main, nr_session_copy(smoke; changes = ("cell.energy_series" => false,))), "RESULTS_ROOT" => off_root)
+    @test !any(name -> endswith(name, "energy_series.csv"), readdir(off))
+end
+
+"""
+    ip_fabricated_series(cycles::AbstractVector{<:Integer}, last_cycle::Integer) -> String
+
+A fabricated run directory (named as a run ID) with `iter1_energy_series.csv` holding one
+row per step for each of `cycles`, with binary-fraction values that depend on the cycle c
+(Q = 2^-(c + 1) m3 s-1, P and the inlet port 2^16 (c + 1) Pa, the outlet port P/4, dt
+1/4 s, P_1 = P/2 on the ads row only), and `iter1_performance.csv` with the cycles 0 to
+`last_cycle`; return it.
+"""
+function ip_fabricated_series(cycles::AbstractVector{<:Integer}, last_cycle::Integer)
+    directory = mkpath(joinpath(mktempdir(), "iso_purity_cell_20270101T000000.000Z_abc1234"))
+    lines = [join(IP_SERIES_HEADER, ',')]
+    for cycle in cycles, step in ("press", "ads", "bd", "evac")
+        P = 65536.0 * (cycle + 1)
+        P_1 = step == "ads" ? repr(P / 2) : ""
+        push!(lines, join([cycle, step, repr(0.5^(cycle + 1)), repr(P), repr(P), repr(P / 4), repr(0.25), P_1], ','))
+    end
+    write(joinpath(directory, "iter1_energy_series.csv"), join(lines, '\n') * "\n")
+    write(joinpath(directory, "iter1_performance.csv"), "cycle,purity\n" * join("$c,0.5\n" for c in 0:last_cycle))
+    return directory
+end
+
+@testset "RF4 (c): the reader takes the series of the cycle steady_row takes: cycle 0 unless frozen, else the last fallback cycle; a series without that cycle is refused, naming the run ID and the cycle [question 14 (b); experiments/iso_purity_cell.jl:126-132]" begin
+    directory = ip_fabricated_series([0, 13], 13)
+    run_id = basename(directory)
+    unfrozen = ip_series(directory, "iter1_", false)
+    @test unfrozen.cycle == 0
+    @test unfrozen.step == ["press", "ads", "bd", "evac"]
+    @test unfrozen.Q_m3_s == fill(0.5, 4) && unfrozen.P_Pa == fill(65536.0, 4) && unfrozen.dt_s == fill(0.25, 4)
+    @test unfrozen.P_inlet_port_Pa == fill(65536.0, 4) && unfrozen.P_outlet_port_Pa == fill(16384.0, 4)
+    @test isequal(unfrozen.P_1_Pa, [missing, 32768.0, missing, missing])
+    frozen = ip_series(directory, "iter1_", true)
+    @test frozen.cycle == 13
+    @test frozen.Q_m3_s == fill(0.5^14, 4) && frozen.P_Pa == fill(65536.0 * 14, 4)
+    @test isequal(frozen.P_1_Pa, [missing, 65536.0 * 7, missing, missing])
+    for (cycles, last_cycle, frozen_flag, missing_cycle) in (([0, 12], 13, true, 13), ([13], 13, false, 0))
+        incomplete = ip_fabricated_series(cycles, last_cycle)
+        caught = try
+            ip_series(incomplete, "iter1_", frozen_flag)
+            nothing
+        catch error
+            error
+        end
+        @test caught isa ArgumentError
+        @test caught isa ArgumentError && occursin(basename(incomplete), caught.msg) && occursin("cycle $missing_cycle", caught.msg)
+    end
+    @test run_id == "iso_purity_cell_20270101T000000.000Z_abc1234"
+end
+
+@testset "RF4 (a), (c): the reader's ENERGY_SERIES_COLUMNS (experiments/common/energy_series.jl) equals the writer's ENERGY_SERIES_HEADER (experiments/common/newton_route.jl), both the amended header [decision 8]" begin
+    @test sandbox_global(ip_energy_series(), :ENERGY_SERIES_COLUMNS) == sandbox_global(IP_SANDBOX, :ENERGY_SERIES_HEADER)
+    @test sandbox_global(IP_SANDBOX, :ENERGY_SERIES_HEADER) == IP_SERIES_HEADER
+end
+
+@testset "RF4 (e): CELL_ENTRIES gains only energy_series; it is optional (false when absent), a non-Bool value is refused naming it, and an unknown [cell] entry is still refused [IP-S precedent; decision 2 (a)]" begin
+    entries = sandbox_global(IP_SANDBOX, :CELL_ENTRIES)
+    @test length(entries) == length(IP_CELL_ENTRIES_BEFORE) + 1
+    @test Set(entries) == Set([IP_CELL_ENTRIES_BEFORE; "energy_series"])
+    config = TOML.parsefile(IP_SMOKE)
+    settings = (c::AbstractDict) -> call_sandbox(IP_SANDBOX, :cell_settings, c)
+    @test settings(config).energy_series === false
+    for value in (true, false)
+        copy = deepcopy(config)
+        copy["cell"]["energy_series"] = value
+        @test settings(copy).energy_series === value
+    end
+    for value in ("true", 1, 0.0)
+        copy = deepcopy(config)
+        copy["cell"]["energy_series"] = value
+        caught = try
+            settings(copy)
+            nothing
+        catch error
+            error
+        end
+        @test caught isa ArgumentError && occursin("energy_series", caught.msg) && occursin(repr(value), caught.msg)
+    end
+    copy = deepcopy(config)
+    copy["cell"]["extra"] = true
+    @test_throws ArgumentError settings(copy)
+end
+
+@testset "RF4 (f): on EB20 (c)'s frozen fixture the series written by newton_route's energy_series role is the last fallback cycle's, the steady row's, and no other cycle's, its step energies equal that row's bitwise; on the same config unfrozen, on a fresh process, it is cycle 0's only [question 14 (b); EB20 (c); decisions 1a, 8]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    sandbox = eb20_script_sandbox()
+    @test sandbox !== nothing
+    defaults = sandbox_global(sandbox, :NEWTON_OUTPUTS)
+    # Without the role, no series: the default outputs have none. That no file is written
+    # on this fixture without the role is asserted in EB20 (c) (test/haghpanah2013/smoke.jl).
+    @test !haskey(defaults, :energy_series)
+    config = smoke_session_config(joinpath(repository, "experiments", "configs", "css_cycle_smoke.toml"))
+    settings = call_sandbox(sandbox, :css_cycle_settings, TOML.parsefile(config))
+    p = haghpanah2013_parameters()
+    process = cycle_process(
+        p; ncells = settings.ncells, max_dt = settings.max_dt, first_dt = settings.first_dt,
+        keep_step_pattern = settings.keep_step_pattern,
+    )
+    outputs = merge(defaults, (; energy_series = "energy_series.csv"))
+    root = mktempdir()
+    # max_nonlinear_iterations = 6 freezes Newton's steps on this fixture (EB20 (c)).
+    summary = withenv("RESULTS_ROOT" => root) do
+        run = start_run("css_cycle", config)
+        Base.invokelatest(
+            sandbox_global(sandbox, :newton_route), run, process, p, settings;
+            solver_options = (; max_nonlinear_iterations = 6), outputs,
+        )
+    end
+    directory = only(readdir(root; join = true))
+    @test summary.frozen
+    performance = joinpath(directory, "performance.csv")
+    last_cycle = parse(Int, first(split(last(readlines(performance)), ',')))
+    @test last_cycle > 0
+    # The fallback cycles follow cycle 0 and the 2C confirmation cycles.
+    @test last_cycle > 2 * settings.css.confirm_cycles
+    series = ip_series(directory, "", true)
+    @test series.cycle == last_cycle
+    row = call_sandbox(IP_SANDBOX, :steady_row, performance, true)
+    @test ip_step_energies(series, p.energy) === ip_performance_energies(row)
+    # Decision 1a: no series for cycle 0, the confirmation cycles or earlier fallback cycles.
+    @test ip_series_cycles(joinpath(directory, "energy_series.csv")) == [last_cycle]
+
+    # The same config at the solver defaults is not frozen: the series is cycle 0's only,
+    # and its step energies equal row 0's bitwise. It runs on a process of its own, built as
+    # the first, since Jutul mutates a process's model per simulator.
+    unfrozen_process = cycle_process(
+        p; ncells = settings.ncells, max_dt = settings.max_dt, first_dt = settings.first_dt,
+        keep_step_pattern = settings.keep_step_pattern,
+    )
+    unfrozen_root = mktempdir()
+    unfrozen = withenv("RESULTS_ROOT" => unfrozen_root) do
+        run = start_run("css_cycle", config)
+        Base.invokelatest(sandbox_global(sandbox, :newton_route), run, unfrozen_process, p, settings; outputs)
+    end
+    unfrozen_directory = only(readdir(unfrozen_root; join = true))
+    # Else the fixture gives no unfrozen case and the assertions below do not test one.
+    @test !unfrozen.frozen
+    unfrozen_performance = joinpath(unfrozen_directory, "performance.csv")
+    @test parse(Int, first(split(last(readlines(unfrozen_performance)), ','))) == 2 * settings.css.confirm_cycles
+    @test ip_series_cycles(joinpath(unfrozen_directory, "energy_series.csv")) == [0]
+    unfrozen_series = ip_series(unfrozen_directory, "", false)
+    unfrozen_row = call_sandbox(IP_SANDBOX, :steady_row, unfrozen_performance, false)
+    @test unfrozen_series.cycle == 0 == round(Int, unfrozen_row["cycle"])
+    @test ip_step_energies(unfrozen_series, p.energy) === ip_performance_energies(unfrozen_row)
+end
+
+@testset "RF4 (f): cycle_performance without the series keyword equals cycle_performance with series = energy_step_series of the same arguments, bitwise, on EB20 (c)'s fixture config [decision 8; experiments/common/haghpanah2013.jl cycle_performance]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    sandbox = eb20_script_sandbox()
+    @test sandbox !== nothing
+    config = smoke_session_config(joinpath(repository, "experiments", "configs", "css_cycle_smoke.toml"))
+    settings = call_sandbox(sandbox, :css_cycle_settings, TOML.parsefile(config))
+    p = haghpanah2013_parameters()
+    # A process of its own (Jutul mutates a process's model per simulator), one cycle.
+    process = cycle_process(
+        p; ncells = settings.ncells, max_dt = settings.max_dt, first_dt = settings.first_dt,
+        keep_step_pattern = settings.keep_step_pattern,
+    )
+    result = Mocca.simulate(process)
+    performance = sandbox_global(IP_SANDBOX, :cycle_performance)
+    series = call_sandbox(IP_SANDBOX, :energy_step_series, result, process, p, settings.ncells)
+    by_default = Base.invokelatest(performance, result, process, p, settings.ncells)
+    given = Base.invokelatest(performance, result, process, p, settings.ncells; series)
+    @test length(by_default) == length(given) == length(sandbox_global(IP_SANDBOX, :PERFORMANCE_HEADER))
+    @test reinterpret(UInt64, by_default) == reinterpret(UInt64, given)
 end

@@ -403,6 +403,12 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
 - Cost (scratch, not results): about 62–75 core-h per draw and 250–300 for the four. This uses 7b's 650–780 core-h for 576 members (setup-todo status, 2026-12-27), raised about 2 % because 9 of a draw's 54 members are at the design node, with an evaluation bound of 15 instead of 13. The measured per-member basis (RF7) replaces it. "Needed later"'s January per-draw cost now has its member count, 54.
 - The 2026-12-23 line "B1 stays in 7b and waits for the January design (RD5)" is superseded by this paragraph, and RD5 records the cell set. Question 5 is unchanged: its "January draws' load points" are the six load points above.
 
+*Amended 2026-12-31 (user; 7b PR A; test list items 7b and 4, decisions 6 to 11):*
+- Comparator, superseding the 2026-12-23 line "Comparator: … The formula is decided once the spec is verified" and the Criteria line "Without a verified comparator the outcome is 'range reported, no verdict'": the short-form spec `pai2021` is verified (#126, 360658c) and its reference values are on main (`test/reference/pai2021.toml`, #158, e7458b4). The comparator's formula is decision 6 (a) of the test list (user, 2026-12-27), recorded as the amendment to question 8 (a) in Sec. 7. The verdict row is EC5's (decision 11), in place of ER3's "no verdict"; until EC5 is built, no verdict is given. Decisions 9 to 11: eta(P) above pai2021's 5.00 bar range is the Table 1 expression only under an explicit opt-in argument, logged as a new deviation in the comparator PR, with the highest pressure used reported (below 0.01 bar stays refused); the reference loader accepts an optional numeric `pressure_Pa` (the README line in `test/reference/` is the user's); and EC5, the 7b report calling the comparator and printing its result, is built in the report PR.
+- 7b PR A (the config tool and snapshot of the plant-reference sweep) adds: `tools/plant_reference_configs.jl`, its input `tools/plant_reference_design.toml`, the snapshot `tools/plant_reference_inputs.toml` and the 576 nominal configs with their Mac batch file and cluster manifest under `experiments/configs/plant_reference/`, each with `[cell] energy_series = true` (RF1-RF3); the energy-series writer, an optional `newton_route` output role, and its reader `experiments/common/energy_series.jl` (RF4); `nominal_decision` and `design_node` moved to `experiments/common/design_node.jl` (RF1 (b), RF8); and PF17's inventory of the nominal set.
+- The snapshot's `[ratio]` is copied from `tools/iso_purity_inputs.toml` with that file's SHA-256, and `basis_cycle_s` is computed from the Table 6 row and the plant run's checked `t_ads` factor (decision 8, RF3 (a)).
+- `tools/frozen_path_check.jl`: the four scripts `iso_purity_cell`, `nominal_retune`, `omega_pulse` and `closed_loop` join both `SCRIPTS` and `REQUIRED_SCRIPTS`. Clock columns are left out by a file-scoped rule: only the named columns of the named files that hold them are skipped, and `span_s` (the plant time a controller input covers) is not a clock and stays compared (decision 7 (a), RF4 (d)).
+
 ## 7. Open questions (real choices only, each with a recommendation)
 
 1. **Cluster clones for three commits at once.**
@@ -449,6 +455,8 @@ Each manifest has its own `[job]` walltime from its own basis. *Amended 2026-12-
    - (b) A stated relative threshold, chosen now.
 
    *Recommendation:* (a). It tests the argument actually made (setup-todo, "No energy term"). **Decided 2026-12-16: (a).**
+
+   *Amended 2026-12-27 (user; items 7b and 4, decision 6 (a) of `docs/plans/mpc-official-runs-tests.md`; recorded 2026-12-31):* the comparator is C = max_d C(d), with C(d) = max over the curve points k of $`\lvert E_{T,Pai}(k)/E_{T,Pai}(nom) - E_{T,const}(k)/E_{T,const}(nom) \rvert`$: the error that the efficiency model puts on the relative iso-purity curve, against which $`R_E`$ is the signal. The verdict compares $`\max_d R_E(d)`$ with C. This replaces the literal reading, $`C(d) = R_{E,Pai}(d)`$.
 
 ## 8. Recorded, not asked
 

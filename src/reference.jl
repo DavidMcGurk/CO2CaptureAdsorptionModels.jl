@@ -12,6 +12,7 @@ Outcome of comparing a result with a reference entry: `REFERENCE_PASS`,
 const REFERENCE_STRING_FIELDS = ("id", "quantity", "conditions", "unit", "source", "obtained", "tolerance_basis")
 const REFERENCE_NUMBER_FIELDS = ("value", "rtol", "atol")
 const REFERENCE_OPTIONAL_FIELDS = ("bound", "excluded")
+const REFERENCE_OPTIONAL_NUMBER_FIELDS = ("pressure_Pa",)
 const REFERENCE_OBTAINED = ("printed", "digitised", "derived")
 const REFERENCE_FILE_KEYS = ("bibkey", "spec", "reference")
 
@@ -28,6 +29,8 @@ dimensionless (relative to `|value|`).
   value and its tolerances.
 - `bound::Union{Nothing, String}`: `"lower"` for a one-sided entry, `nothing` otherwise.
 - `excluded::Union{Nothing, String}`: the reason the entry is not tested, or `nothing`.
+- `pressure_Pa::Union{Nothing, T}` (Pa): the pressure at which a pressure-dependent value
+  is evaluated, or `nothing`.
 
 The constructor applies the README's rules, so an entry built directly is checked like
 one read by [`load_reference`](@ref).
@@ -45,12 +48,13 @@ struct ReferenceEntry{T <: Real}
     obtained::String
     tolerance_basis::String
     excluded::Union{Nothing, String}
+    pressure_Pa::Union{Nothing, T}
 
     function ReferenceEntry{T}(
             id::AbstractString, quantity::AbstractString, conditions::AbstractString, value::Real,
             bound::Union{Nothing, AbstractString}, unit::AbstractString, rtol::Real, atol::Real,
             source::AbstractString, obtained::AbstractString, tolerance_basis::AbstractString,
-            excluded::Union{Nothing, AbstractString},
+            excluded::Union{Nothing, AbstractString}, pressure_Pa::Union{Nothing, Real} = nothing,
         ) where {T <: Real}
         fail(message::AbstractString) = throw(ArgumentError("reference entry $(repr(id)): $message"))
         texts = (id, quantity, conditions, unit, source, obtained, tolerance_basis)
@@ -69,8 +73,11 @@ struct ReferenceEntry{T <: Real}
             fail("an entry with bound = \"lower\" must have rtol = 0 (test/reference/README.md), got rtol = $rtol")
         (excluded === nothing || !isempty(excluded)) ||
             fail("field `excluded` must be a non-empty string giving the reason")
+        (pressure_Pa === nothing || (!(pressure_Pa isa Bool) && isfinite(pressure_Pa) && pressure_Pa > 0)) ||
+            fail("field `pressure_Pa` must be a finite positive real number (Pa), got $(repr(pressure_Pa))")
         return new{T}(
             id, quantity, conditions, value, bound, unit, rtol, atol, source, obtained, tolerance_basis, excluded,
+            pressure_Pa === nothing ? nothing : T(pressure_Pa),
         )
     end
 end
@@ -92,7 +99,8 @@ end
     entry_from_toml(raw::AbstractDict, position::Integer) -> ReferenceEntry{Float64}
 
 Turn one `[[reference]]` table of a reference file into an entry. Checks only what a
-file can get wrong: unknown and missing keys, and values of the wrong TOML type. The
+file can get wrong: unknown and missing keys, and values of the wrong TOML type; the
+optional `pressure_Pa` must be a TOML number. The
 README's rules on values are applied by the `ReferenceEntry` constructor. Errors name
 the entry's `id`, or its `position` if it has no valid `id`.
 """
@@ -103,6 +111,7 @@ function entry_from_toml(raw::AbstractDict, position::Integer)
 
     for key in keys(raw)
         key in REFERENCE_STRING_FIELDS || key in REFERENCE_NUMBER_FIELDS || key in REFERENCE_OPTIONAL_FIELDS ||
+            key in REFERENCE_OPTIONAL_NUMBER_FIELDS ||
             fail("unknown field `$key`; test/reference/README.md defines no such field")
     end
     for field in (REFERENCE_STRING_FIELDS..., REFERENCE_NUMBER_FIELDS...)
@@ -115,10 +124,16 @@ function entry_from_toml(raw::AbstractDict, position::Integer)
     for field in REFERENCE_NUMBER_FIELDS
         raw[field] isa Real || fail("field `$field` must be a finite real number, got $(repr(raw[field]))")
     end
+    for field in REFERENCE_OPTIONAL_NUMBER_FIELDS
+        number = get(raw, field, nothing)
+        (number === nothing || (number isa Real && !(number isa Bool))) ||
+            fail("field `$field` must be a finite positive real number (Pa), got $(repr(number))")
+    end
 
     return ReferenceEntry{Float64}(
         raw["id"], raw["quantity"], raw["conditions"], raw["value"], get(raw, "bound", nothing), raw["unit"],
         raw["rtol"], raw["atol"], raw["source"], raw["obtained"], raw["tolerance_basis"], get(raw, "excluded", nothing),
+        get(raw, "pressure_Pa", nothing),
     )
 end
 

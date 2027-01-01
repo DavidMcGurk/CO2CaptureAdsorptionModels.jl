@@ -1,5 +1,7 @@
 # Tests F1-F10 and R17 (reference_check) of docs/plans/haghpanah2013-reproduction-a1-tests.md:
 # the loader for test/reference/*.toml and the scoring rules of test/reference/README.md.
+# F11 is row F11 (loader) of docs/plans/mpc-official-runs-tests.md (items 7b and 4, decision 10):
+# the optional field pressure_Pa.
 # Synthetic files are written under mktempdir(); the real reference files are only read.
 using TOML
 
@@ -202,6 +204,59 @@ end
         end
         @test caught_error isa ArgumentError
         @test caught_error !== nothing && occursin("\"e\"", sprint(showerror, caught_error))
+    end
+end
+
+@testset "F11 (a): optional numeric pressure_Pa is stored on the entry, absent gives nothing [test list items 7b and 4, loader row; decision 10]" begin
+    @test entry().pressure_Pa === nothing
+    @test entry("pressure_Pa" => 1.0e4).pressure_Pa === 1.0e4
+    # A TOML integer is a real number and is stored in the entry's number type.
+    @test entry("pressure_Pa" => 10000).pressure_Pa === 10000.0
+end
+
+@testset "F11 (b): a pressure_Pa that is not a finite positive real is refused, naming id and field [loader row; decision 10]" begin
+    @testset "pressure_Pa = $(repr(value))" for value in ("1.0e4", "0.1 bar", true, Inf, NaN, 0.0, -1.0e4)
+        message = load_error_message([synthetic_entry("bad-entry", "pressure_Pa" => value)])
+        @test occursin(repr("bad-entry"), message) && occursin("field `pressure_Pa` must", message)
+    end
+end
+
+@testset "F11 (c): other unknown fields are still refused [README, Format; loader row]" begin
+    for field in ("pressure_bar", "pressure_pa", "P_Pa")
+        message = load_error_message([synthetic_entry("bad-entry", field => 1.0e4)])
+        @test occursin("bad-entry", message) && occursin("unknown field `$field`", message)
+    end
+end
+
+@testset "F11 (d): test/reference/pai2021.toml loads, each entry with the file's pressure_Pa [the file; loader row]" begin
+    path = joinpath(ROOT, "test", "reference", "pai2021.toml")
+    entries = load_reference(path)
+    raw = TOML.parsefile(path)["reference"]
+    @test !isempty(entries)
+    @test getfield.(entries, :id) == [r["id"] for r in raw]
+    @test all(r -> haskey(r, "pressure_Pa"), raw)
+    @test getfield.(entries, :pressure_Pa) == [r["pressure_Pa"] for r in raw]
+    @test all(e -> e.pressure_Pa isa Float64 && e.pressure_Pa > 0, entries)
+end
+
+@testset "F11 (e): every field the loader accepts is named in test/reference/README.md [README: the format's only definition]" begin
+    readme = read(joinpath(ROOT, "test", "reference", "README.md"), String)
+    accepted = (
+        CO2CaptureAdsorptionModels.REFERENCE_STRING_FIELDS..., CO2CaptureAdsorptionModels.REFERENCE_NUMBER_FIELDS...,
+        CO2CaptureAdsorptionModels.REFERENCE_OPTIONAL_FIELDS...,
+        CO2CaptureAdsorptionModels.REFERENCE_OPTIONAL_NUMBER_FIELDS...,
+    )
+    @test "pressure_Pa" in accepted
+    # The README documents a field in one of two forms: as a key line `name = ...` in its
+    # TOML format example, or as a list item "- An entry with name ..." (backticked or not)
+    # under "Values and tolerances". A field is named only as such an entry, not as a
+    # substring of the prose (id, unit, value and source occur in many words).
+    example = match(r"```toml\n(.*?)```"s, readme)
+    @test example !== nothing
+    keys_in_example = Set(m.captures[1] for m in eachmatch(r"^([A-Za-z_]+)[ \t]*="m, example.captures[1]))
+    keys_in_items = Set(m.captures[1] for m in eachmatch(r"^- An entry with `?([A-Za-z_]+)\b"m, readme))
+    for field in accepted
+        @test field in keys_in_example || field in keys_in_items
     end
 end
 
