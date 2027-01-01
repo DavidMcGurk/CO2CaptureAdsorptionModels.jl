@@ -1,0 +1,78 @@
+# Choice file of the kept M3 and M4 fits under full state knowledge (docs/plans/pse-gaussian-processes.md,
+# test list 20, Sec. 11.20; question 16 (d); Sec. 11.17). Per model and output, the from-scratch and
+# the nested candidate fit (M3 started from M1, M4 from M2), each by its fit config; `run` pins a
+# run, otherwise tools/gp_kept_fit_choice.jl finds the one gp_fit run under the results root whose
+# config.toml equals the config (no match, or two or more, is refused: then pin one). A fit that is
+# not back in time is marked `missing = "<reason>"` in place of `run`, and the other is chosen
+# (question 16 (d)). Rule: the higher recorded bound (fit.toml start_bounds[best_start]); on an
+# exact tie, the from-scratch fit. On the day:
+#
+#     julia --project tools/gp_kept_fit_choice.jl tools/gp_kept_fit_choice_full_state.toml
+#     julia --project tools/gp_single_decisions_configs.jl tools/gp_single_decisions_design_kept_full_state_2.toml experiments/configs/gp/decisions/kept_full_state_2
+#
+# and, for the part-1 model M2 only (reads no candidate):
+#
+#     julia --project tools/gp_kept_fit_choice.jl tools/gp_kept_fit_choice_full_state.toml --fixed-only
+#
+# Paths are relative to the repository root; results/ paths are read from the results root.
+set = "kept_full_state_2"
+state_source = "full_state"
+part_1 = "tools/gp_single_decisions_design_kept_full_state_1.toml"
+design = "tools/gp_single_decisions_design_kept_full_state_2.toml"
+record = "tools/gp_kept_fit_choice_full_state_record.toml"
+evaluation_template = "experiments/configs/gp/evaluate_M1_Pu.toml"
+evaluations = "experiments/configs/gp"
+# Part-1 models whose Pu fit (the part-1 design's) also gets an evaluation config (question 16 (b)).
+evaluate_part_1 = ["M2"]
+
+# From scratch: array 798049 (experiments/configs/cluster/gp_fit_m34_full_state.toml), part 1's fit.
+[candidates.M3.Pu.from_scratch]
+config = "experiments/configs/gp/fit_M3_Pu.toml"
+run = "results/gp_fit_20261229T174458.952Z_fee79cd"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M3.Pu.nested]
+config = "experiments/configs/gp/fit_M3_from_M1_Pu.toml"
+
+# From scratch: array 798049 (experiments/configs/cluster/gp_fit_m34_full_state.toml), part 1's fit.
+[candidates.M3.Re.from_scratch]
+config = "experiments/configs/gp/fit_M3_Re.toml"
+run = "results/gp_fit_20261229T174451.374Z_fee79cd"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M3.Re.nested]
+config = "experiments/configs/gp/fit_M3_from_M1_Re.toml"
+
+# From scratch: array 798049 (experiments/configs/cluster/gp_fit_m34_full_state.toml), part 1's fit.
+[candidates.M3.beta.from_scratch]
+config = "experiments/configs/gp/fit_M3_beta.toml"
+run = "results/gp_fit_20261229T174506.863Z_fee79cd"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M3.beta.nested]
+config = "experiments/configs/gp/fit_M3_from_M1_beta.toml"
+
+# From scratch: the 3-thread rerun (experiments/configs/cluster/gp_fit_m4_pu_threads3.toml; Sec. 11.18);
+# task 798049_4 reached the queue limit without a fit.
+[candidates.M4.Pu.from_scratch]
+config = "experiments/configs/gp/fit_M4_Pu_threads3.toml"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M4.Pu.nested]
+config = "experiments/configs/gp/fit_M4_from_M2_Pu.toml"
+
+# From scratch: array 798049 (experiments/configs/cluster/gp_fit_m34_full_state.toml), found by config.
+[candidates.M4.Re.from_scratch]
+config = "experiments/configs/gp/fit_M4_Re.toml"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M4.Re.nested]
+config = "experiments/configs/gp/fit_M4_from_M2_Re.toml"
+
+# From scratch: array 798049 (experiments/configs/cluster/gp_fit_m34_full_state.toml), found by config.
+[candidates.M4.beta.from_scratch]
+config = "experiments/configs/gp/fit_M4_beta.toml"
+
+# Nested: array 845739 (experiments/configs/cluster/gp_fit_m34_nested_full_state.toml).
+[candidates.M4.beta.nested]
+config = "experiments/configs/gp/fit_M4_from_M2_beta.toml"
