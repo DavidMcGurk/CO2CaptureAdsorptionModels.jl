@@ -6,10 +6,10 @@ The job script is generated from the manifest by `slurm_array.jl` with these set
 
 | Setting | Value | Why |
 |---|---|---|
-| `--qos` | `1cpu72h` | no default QOS; the QOS for one-core jobs, at most 3 days |
+| `--qos` | `1cpu72h` for one core, `highcpu48h` for n ≥ 2 | no default QOS; `1cpu72h` is the QOS for one-core jobs, at most 3 days; `highcpu48h` the account's only QOS for several cores on one node, at least 2 cores, at most 2 days (sacctmgr, 2027-01-01); a longer walltime is refused by the generator |
 | `--constraint` | `D` | Xeon Gold 6240 nodes; the default partition also holds AMD (T) nodes |
 | `--account` | `allusers` | the association's account |
-| `--ntasks`, `--cpus-per-task` | 1, 1 | every member must have `julia_threads = blas_threads = 1` |
+| `--ntasks`, `--cpus-per-task` | 1, n | n is the members' `julia_threads`, which every member of the manifest must share, and the member runs with `--threads=n`; every member must have `blas_threads = 1` |
 | `--mem`, `--time` | from `[job]` | `DefMemPerNode` is UNLIMITED, so memory is always given |
 | `JULIA_CPU_TARGET` | `cascadelake` | the Gold 6240's single target for the package images |
 | `julia -C` | `cascadelake` | the target of the code compiled at run time, which `JULIA_CPU_TARGET` does not set; the member's child inherits it, so every task runs one machine code (recorded as `julia_jit_cpu_target`) |
