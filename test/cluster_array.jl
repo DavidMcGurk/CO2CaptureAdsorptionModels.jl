@@ -527,3 +527,22 @@ end
     end
     @test "#SBATCH --array=1-2" in split(text, '\n')
 end
+
+@testset "Every committed array manifest passes the job script's checks, one core per member among them [experiments rule; Myriad QOS 1cpu72h]" begin
+    repository = pkgdir(CO2CaptureAdsorptionModels)
+    manifests = String[]
+    for (directory, _, files) in walkdir(joinpath(repository, "experiments", "configs")), file in files
+        path = joinpath(directory, file)
+        endswith(file, ".toml") && basename(directory) == "cluster" && haskey(TOML.parsefile(path), "job") && push!(manifests, path)
+    end
+    @test !isempty(manifests)
+    root = mktempdir()
+    julia = joinpath(Sys.BINDIR, Base.julia_exename())
+    job_script = sandbox_global(script_sandbox("cluster", "slurm_array.jl"), :job_script)
+    for manifest in manifests
+        text = withenv("RESULTS_ROOT" => root) do
+            Base.invokelatest(job_script, manifest; repository, root, julia)
+        end
+        @test "#SBATCH --cpus-per-task=1" in split(text, '\n')
+    end
+end

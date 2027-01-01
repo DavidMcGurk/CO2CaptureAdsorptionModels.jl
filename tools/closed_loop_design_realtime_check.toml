@@ -13,7 +13,8 @@ sources = [
     "experiments/configs/closed_loop/january/closed_loop_january_r4_nominal_s1_fs.toml",
     "experiments/configs/closed_loop/january/closed_loop_january_r4_severe5_s2_fs.toml",
 ]
-# Design 7: 8 cycles each, at 4 workers.
+# Design 7: 8 cycles each; the measured runs at 4 workers, the drawn twins at the January
+# run's own workers and threads (one core: a Myriad task has one; amended 2027-01-01).
 cycles = 8
 workers = 4
 # The cost-copy entry of the January walltime rule for the drawn twins: the full-state

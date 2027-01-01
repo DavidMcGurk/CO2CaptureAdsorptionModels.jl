@@ -1222,9 +1222,10 @@ const REALTIME_CHECK_MODES = ("measured", "drawn")
     realtime_check_configs(january::AbstractDict, cycles::Integer, workers::Integer) -> NamedTuple{(:measured, :drawn)}
 
 The validation configs of the January config `january` (a drawn-delay re-planning member):
-the drawn twin is `january` with `[run] cycles = cycles`, the run-time stop's entries
-removed, `[controller] workers` and `[execution] julia_threads` = `workers`; the
-measured-delay config is the twin with `[timing] delay = "measured"`. Both are checked by
+the drawn twin is `january` with `[run] cycles = cycles` and the run-time stop's entries
+removed, at the January run's own workers and threads (one core, as a Myriad task); the
+measured-delay config is the twin with `[timing] delay = "measured"` and `[controller]
+workers` and `[execution] julia_threads` = `workers`. Both are checked by
 `closed_loop_settings`. `ArgumentError` naming the value for a January config whose delay
 is not "drawn" or whose `[delay_model] workers` is not `workers`.
 """
@@ -1238,10 +1239,10 @@ function realtime_check_configs(january::AbstractDict, cycles::Integer, workers:
     run = Dict{String, Any}(k => v for (k, v) in drawn["run"] if !(k in REALTIME_CHECK_STOP_ENTRIES))
     run["cycles"] = cycles
     drawn["run"] = run
-    drawn["controller"]["workers"] = workers
-    drawn["execution"]["julia_threads"] = workers
     measured = deepcopy(drawn)
     measured["timing"]["delay"] = "measured"
+    measured["controller"]["workers"] = workers
+    measured["execution"]["julia_threads"] = workers
     for config in (drawn, measured)
         Base.invokelatest(CLOSED_LOOP.closed_loop_settings, config)
     end
@@ -1297,10 +1298,15 @@ function realtime_check_main(design_path::AbstractString, output::AbstractString
     header = [
         "Mac validation of the real-time design (closed-loop plan, amendment 2 of 2026-12-30, design 7, W44; runs agreed",
         "with the user on 2026-12-31): the January config SOURCE with [run] cycles = $(design["cycles"]), the run-time stop's",
-        "entries removed and $(design["workers"]) workers ([controller] workers, [execution] julia_threads); MODE.",
+        "entries removed and WORKERS; MODE.",
         "PROVISIONAL:",
         ("  - " * item for item in String.(design["provisional"]))...,
     ]
+    # The measured configs' text is unchanged from the set the Mac runs used (af3fbd2).
+    workers_text = Dict(
+        "measured" => "$(design["workers"]) workers ([controller] workers, [execution] julia_threads)",
+        "drawn" => "the January run's workers and threads (one core, as a Myriad task)",
+    )
     mode_text = Dict(
         "measured" => "[timing] delay = \"measured\": each plan takes effect after its own measured decision time; idle Mac only",
         "drawn" => "[timing] delay = \"drawn\", the January delay, as the source",
@@ -1310,7 +1316,7 @@ function realtime_check_main(design_path::AbstractString, output::AbstractString
     runs = Dict{String, Any}[]
     for g in generated, mode in REALTIME_CHECK_MODES
         stem = "closed_loop_$(set)_$(g.suffix)_$mode"
-        lines = replace.(header, "SOURCE" => g.source, "MODE" => mode_text[mode])
+        lines = replace.(header, "SOURCE" => g.source, "MODE" => mode_text[mode], "WORKERS" => workers_text[mode])
         path = joinpath(directory, stem * ".toml")
         write(path, config_text(getfield(g.configs, Symbol(mode)), lines, source))
         push!(written, path)

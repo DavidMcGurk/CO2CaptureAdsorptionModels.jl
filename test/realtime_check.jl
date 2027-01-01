@@ -89,7 +89,7 @@ rc_config(draw::AbstractString, mode::AbstractString) = TOML.parsefile(joinpath(
     end
 end
 
-@testset "CL61 (b): each measured-delay config is its drawn-delay twin but for [timing] delay; each twin is its January draw with 8 cycles, the stop entries removed and 4 workers; the two draws the user chose [closed-loop plan amendment 2, design 7; W44 runs agreed 2026-12-31]" begin
+@testset "CL61 (b): each measured-delay config is its drawn-delay twin but for [timing] delay and 4 workers; each twin is its January draw with 8 cycles and the stop entries removed, at the January run's one core; the two draws the user chose [closed-loop plan amendment 2, design 7; W44 runs agreed 2026-12-31, twins at one core 2027-01-01]" begin
     run_list = TOML.parsefile(joinpath(RC_COMMITTED, "run_list.toml"))
     @test sort!([r["source"] for r in run_list["runs"]]) == sort!(vcat(["$RC_JANUARY/$d.toml" for d in RC_DRAWS], ["$RC_JANUARY/$d.toml" for d in RC_DRAWS]))
     @test sort!([r["stem"] for r in run_list["runs"]]) == sort!([rc_stem(d, m) for d in RC_DRAWS for m in ("measured", "drawn")])
@@ -100,21 +100,24 @@ end
         @test measured["timing"]["delay"] == "measured"
         @test drawn["timing"]["delay"] == "drawn"
         @test delete!(deepcopy(measured["timing"]), "delay") == delete!(deepcopy(drawn["timing"]), "delay")
+        @test measured["controller"]["workers"] === RC_WORKERS
+        @test measured["execution"]["julia_threads"] === RC_WORKERS
+        @test delete!(deepcopy(measured["controller"]), "workers") == delete!(deepcopy(drawn["controller"]), "workers")
+        @test delete!(deepcopy(measured["execution"]), "julia_threads") == delete!(deepcopy(drawn["execution"]), "julia_threads")
         @test sort!(collect(keys(measured))) == sort!(collect(keys(drawn)))
-        @test all(k -> k == "timing" || measured[k] == drawn[k], keys(measured))
+        @test all(k -> k in ("timing", "controller", "execution") || measured[k] == drawn[k], keys(measured))
         january = TOML.parsefile(joinpath(RC_ROOT, RC_JANUARY, draw * ".toml"))
         @test january["timing"]["delay"] == "drawn"
         @test drawn["run"]["cycles"] === RC_CYCLES
         @test all(e -> !haskey(drawn["run"], e), RC_STOP_ENTRIES)
         @test any(e -> haskey(january["run"], e), RC_STOP_ENTRIES)
         @test delete!(deepcopy(drawn["run"]), "cycles") == Dict(k => v for (k, v) in january["run"] if !(k in (RC_STOP_ENTRIES..., "cycles")))
-        @test drawn["controller"]["workers"] === RC_WORKERS
-        @test drawn["execution"]["julia_threads"] === RC_WORKERS
+        # The twin runs on one core, as the January run: a Myriad task of QOS 1cpu72h has one.
+        @test drawn["execution"]["julia_threads"] === 1
+        @test drawn["execution"]["blas_threads"] === 1
         @test drawn["delay_model"]["workers"] === RC_WORKERS
-        @test delete!(deepcopy(drawn["controller"]), "workers") == delete!(deepcopy(january["controller"]), "workers")
-        @test delete!(deepcopy(drawn["execution"]), "julia_threads") == delete!(deepcopy(january["execution"]), "julia_threads")
         @test sort!(collect(keys(drawn))) == sort!(collect(keys(january)))
-        @test all(k -> k in ("run", "controller", "execution") || drawn[k] == january[k], keys(january))
+        @test all(k -> k == "run" || drawn[k] == january[k], keys(january))
         closed_loop = shared_sandbox(joinpath(RC_ROOT, "experiments", "closed_loop.jl"))
         @test call_sandbox(closed_loop, :closed_loop_settings, measured).delay_model.kind === :measured
         @test call_sandbox(closed_loop, :closed_loop_settings, drawn).delay_model.kind === :drawn

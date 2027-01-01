@@ -2,7 +2,7 @@
 # Regenerate into an empty directory: julia --project tools/closed_loop_configs.jl <design> <directory>
 # Mac validation of the real-time design (closed-loop plan, amendment 2 of 2026-12-30, design 7, W44; runs agreed
 # with the user on 2026-12-31): the January config experiments/configs/closed_loop/january/closed_loop_january_r4_severe5_s2_fs.toml with [run] cycles = 8, the run-time stop's
-# entries removed and 4 workers ([controller] workers, [execution] julia_threads); [timing] delay = "drawn", the January delay, as the source.
+# entries removed and the January run's workers and threads (one core, as a Myriad task); [timing] delay = "drawn", the January delay, as the source.
 # PROVISIONAL:
 #   - batch.member_timeout
 seed = 141001
@@ -17,7 +17,7 @@ P_I_scale = 20000.0
 Pu_min = 0.9
 omega = 0.7581903141550147
 t_ads_scale = 20.0
-workers = 4
+workers = 1
 
     [controller.css]
     coarse_cells = 40
@@ -101,7 +101,7 @@ kind = "full_state"
 
 [execution]
 blas_threads = 1
-julia_threads = 4
+julia_threads = 1
 
 [feed]
 corr_time_f = 600.0
