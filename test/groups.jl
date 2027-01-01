@@ -109,6 +109,8 @@ const FAST_GROUPS = [
         "gp_models.jl",
         # Test list 17: a fit started from an earlier fit (NS1-NS6).
         "gp_start_from.jl",
+        # Test list 18: fit_gp's starts on parallel threads (PS1-PS3), in child processes.
+        "gp_parallel_starts.jl",
         # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).
         "gp_evaluate.jl",
         "gp_learning_curve.jl",

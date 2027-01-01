@@ -337,7 +337,13 @@ start with the highest bound. The first start is `start` if given (unconstrained
 parameters in standardised units, layout of `gp_parameter_count`; the learning curves
 start from the nominal fit's, plan Sec. 7; a fit config's `[fit] start_from` from an
 earlier fit's, `gp_start_params`, plan Sec. 11.17), otherwise `settings.initial` (see
-`gp_initial_params`); the others are drawn from `rng` around the first. `settings`: `initial`,
+`gp_initial_params`); the others are drawn from `rng` around the first. All starts are
+drawn before any runs; in a process with more than one Julia thread the starts of each pass
+run on parallel threads (`Threads.@spawn`), otherwise one after another, with the same fit
+either way at the same BLAS thread count (plan Sec. 11.18, PS1, with BLAS on one thread, as
+the launcher runs every fit). All starts of a pass hold their working arrays at once, so
+peak memory grows with the number of starts. If a start throws, every start of the pass
+finishes and the first failed start's exception is raised. `settings`: `initial`,
 `restarts`, `start_spread`, `g_abstol`, `iterations`, `rho_threshold`,
 `flat_tolerance`, `flat_share` (plan question 13), `jitter` (relative jitter on K_mm,
 D025). For M3, M4 the rho criterion is evaluated at the best start; if rho is poorly
@@ -349,14 +355,16 @@ steps that raise -F_V, so a kept start is reported as not converged, with Optim'
 iteration count and a recorded bound equal to that start's iteration-0 log line.
 `optimise` is for tests only (plan Sec. 11.17, NS9b): a function with the call shape
 `Optim.optimize(objective, gradient!, start, Optim.LBFGS(), options)` returning an Optim
-result; the default `Optim.optimize` is the fit described here.
+result; the default `Optim.optimize` is the fit described here. With more than one thread it
+is called from several tasks at once, so a stand-in must guard any state it shares.
 
 `progress` receives a progress log (plan Sec. 11.15): the header line
 `progress,pass,start,iteration,bound,gradient_norm,elapsed_s`, then after the start of each
 L-BFGS run and after each of its iterations (Optim's callback) one line with the pass (1,
 or 2 for the refit with rho fixed), the start, the iteration (from 0 at each start), the
 bound F_V, the largest absolute component of its gradient over the free parameters and
-the seconds since `fit_gp` began, each line flushed. Only accepted iterations are logged,
+the seconds since `fit_gp` began, each line written whole and flushed; when starts run on
+parallel threads, the lines of different starts interleave. Only accepted iterations are logged,
 so a run that ends on a failed line search or a rejected non-finite step logs one
 iteration fewer than the recorded `iterations`. The callback never stops the
 optimiser, so the log does not change the fit; with the default `devnull` no callback is
@@ -386,14 +394,19 @@ function fit_gp(
     starts = [k == 1 ? copy(params0) : params0 .+ settings.start_spread .* (2 .* rand(rng, length(params0)) .- 1) for k in 1:settings.restarts]
     logging = progress !== devnull
     logging && (println(progress, "progress,pass,start,iteration,bound,gradient_norm,elapsed_s"); flush(progress))
+    # Starts may run on parallel threads (best_of): each line is written whole under this lock.
+    progress_lock = ReentrantLock()
     run_fit = function (free::AbstractVector{Bool}, start::AbstractVector{<:Real}, pass::Integer, k::Integer)
         # Optim calls the callback after its initial state (iteration 0) and after each
         # accepted iteration; state.f_x is the minimised -F_V, state.g_x its gradient.
         iteration = Ref(-1)
         log_line = function (state)
             iteration[] += 1
-            println(progress, "progress,", pass, ",", k, ",", iteration[], ",", -state.f_x, ",", maximum(abs, state.g_x), ",", (time_ns() - started) / 1.0e9)
-            flush(progress)
+            line = string("progress,", pass, ",", k, ",", iteration[], ",", -state.f_x, ",", maximum(abs, state.g_x), ",", (time_ns() - started) / 1.0e9)
+            lock(progress_lock) do
+                println(progress, line)
+                flush(progress)
+            end
             return false
         end
         options = Optim.Options(; g_abstol = settings.g_abstol, iterations = settings.iterations, callback = logging ? log_line : nothing)
@@ -431,7 +444,28 @@ function fit_gp(
         return (; params = full(x), converged = Optim.converged(result) && !chosen.kept_start, iterations = Optim.iterations(result), gradient_norm = maximum(abs, g), bound = -value)
     end
     best_of = function (free::AbstractVector{Bool}, candidates::AbstractVector, pass::Integer)
-        runs = [run_fit(free, start, pass, k) for (k, start) in enumerate(candidates)]
+        runs = if Threads.nthreads() == 1
+            [run_fit(free, start, pass, k) for (k, start) in enumerate(candidates)]
+        else
+            # The starts are independent and drawn before any runs, so running them at the same
+            # time gives the same fit (PSE GP plan Sec. 11.18, PS1).
+            tasks = [Threads.@spawn run_fit(free, start, pass, k) for (k, start) in enumerate(candidates)]
+            # Every start finishes before a failure is raised, so none is left running; the first
+            # failed start's exception is then raised, in start order as in the sequential loop.
+            for task in tasks
+                try
+                    wait(task)
+                catch
+                end
+            end
+            map(tasks) do task
+                try
+                    fetch(task)
+                catch err
+                    err isa TaskFailedException ? throw(err.task.exception) : rethrow()
+                end
+            end
+        end
         bounds = [r.bound for r in runs]
         k = argmax(bounds)
         isfinite(bounds[k]) || throw(ArgumentError("no start of model $kind reached a finite bound"))
