@@ -31,7 +31,8 @@ A Stop hook runs the fast tests whenever code changed during a turn and sends fa
 - Comment sparsely: only where it clearly helps understanding of a complex function or where a numerical choice is not obvious from the code.
 
 ## Tests
-- Write tests from the spec before the implementation, and show me the list with expected values, tolerances and their sources before writing code.
+- Write tests from the spec before the implementation. You do not need my approval of the test list before building; list the tests, with expected values, tolerances and their sources, when you tell me a PR is ready.
+- Before reporting a PR ready, run the `test-reviewer` agent on its tests: an adversarial check that they test what genuinely needs testing, functional behaviour above implementation detail, and that the implementation is valid. Act on its findings.
 - If a test fails, fix the code or report the failure with your diagnosis. Do not weaken an assertion, widen a tolerance, skip a test or special-case an input to get it to pass.
 - You must not change `test/reference/`, `docs/papers/` or existing files under `results/` by any route, including shell commands and scripts you run. If a reference value is missing, tell me exactly which one and where in the source it is.
 
