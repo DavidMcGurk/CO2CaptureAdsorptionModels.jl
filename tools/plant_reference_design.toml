@@ -1,9 +1,9 @@
 # Input of tools/plant_reference_configs.jl (docs/plans/mpc-official-runs.md, Secs. 4, 6.4;
-# test list docs/plans/mpc-official-runs-tests.md, items 7b and 4, rows RF1-RF3): the nominal
-# plant-reference sweep of item 7b, the iso-purity cells of 7a's node grid and P_I levels on
-# the frozen plant. The point, feed axes, decision box and plant numerics are read from the
-# launch design and the files it names; the model from the retune config. Times in s,
-# fractions dimensionless.
+# test list docs/plans/mpc-official-runs-tests.md, items 7b and 4, rows RF1-RF3): the
+# nominal plant-reference sweep of item 7b, the iso-purity cells of 7a's node grid and P_I
+# levels on the frozen plant, and B1's cells on the mismatched draws of [b1]. The point,
+# feed axes, decision box and plant numerics are read from the launch design and the files
+# it names; the model from the retune config. Times in s, fractions dimensionless.
 #
 #     julia --project tools/plant_reference_configs.jl snapshot tools/plant_reference_design.toml results
 #     julia --project tools/plant_reference_configs.jl configs tools/plant_reference_design.toml experiments/configs/plant_reference
@@ -54,8 +54,18 @@ default_memory_bytes = 4294967296   # 4 GiB
 # the manifest.
 [measurement]
 member = "cell_y8_f8_p5"
-run = ""
+run = "iso_purity_cell_20270101T150834.583Z_7c43325"
 
 # The Mac batch of the 576 cells (plan line 10: Mac or cluster), at 7a's Mac concurrency.
 [batch]
 concurrency = 3
+
+# B1 (plan Sec. 6.4 amended 2026-12-28 and 2027-01-01; RD5): the scored mismatched draws
+# whose cells are generated at the six on-relation load points of the launch design, each
+# with the isotherm factors that january_plant_factors of tools/closed_loop_configs.jl draws
+# for it, the function the January configs use: the launch design's [[plants]] followed by
+# the [[new_plants]] of january_design (mild5 and severe5), whose launch_design must be
+# `design` above.
+[b1]
+plants = ["mild1", "severe1", "mild5", "severe5"]
+january_design = "tools/closed_loop_design_january.toml"

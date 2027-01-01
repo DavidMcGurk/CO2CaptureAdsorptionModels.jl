@@ -1,6 +1,6 @@
 # Config tool of the plant-reference sweep, item 7b (docs/plans/mpc-official-runs.md, Secs. 4,
 # 6.4 with its amendments of 2026-12-23 and 2026-12-31; test list
-# docs/plans/mpc-official-runs-tests.md, items 7b and 4, rows RF1 (a)-(e), RF2, RF3 (a)-(c)),
+# docs/plans/mpc-official-runs-tests.md, items 7b and 4, rows RF1 (a)-(i), RF2, RF3 (a)-(d)),
 # in two steps:
 #
 # 1. `snapshot` reads the kept runs named in the input file's [runs] under a results root and
@@ -19,7 +19,14 @@
 #    experiments/common/design_node.jl) and `dt_resolution_other` elsewhere, one target and the
 #    energy series on (decision 2 (a)); `batch.toml`, the Mac launcher batch; and
 #    `cluster/plant_reference.toml`, the array manifest with its projected walltime, memory
-#    and core-hours per resolution class.
+#    and core-hours per resolution class. For each mismatched draw of the input's [b1]
+#    `plants` (B1, plan Sec. 6.4 amended 2026-12-28; 7b PR A2): `b1/<plant>/`, the nominal
+#    members at the six on-relation nodes (y_table[i], flow_table[i]) of the launch design
+#    with the draw's isotherm factors (`january_plant_factors` of the January config tool, on
+#    the launch design's [[plants]] and the [[new_plants]] of the January design that [b1]
+#    names; plan Sec. 6.4 amended 2027-01-01) and the energy series off, and their Mac batch
+#    file; and
+#    `cluster/plant_reference_b1_<plant>.toml`, the draw's array manifest.
 #
 # Generated files, never edited by hand:
 #     julia --project tools/plant_reference_configs.jl snapshot tools/plant_reference_design.toml results
@@ -36,6 +43,11 @@ using TOML: TOML
 const ISO = Module(:IsoPurityConfigs)
 Base.include(ISO, joinpath(@__DIR__, "iso_purity_configs.jl"))
 const CHAIN = ISO.CHAIN
+# The January config tool, whose `january_plant_factors` draws each plant's isotherm factors,
+# the launch design's and the January design's new draws alike (B1, RF1 (g); user,
+# 2027-01-01, option (a)).
+const JANUARY_CONFIGS = Module(:JanuaryConfigs)
+Base.include(JANUARY_CONFIGS, joinpath(@__DIR__, "closed_loop_configs.jl"))
 # The design-node rule shared with the 7a and 7b reports (RF1 (b)).
 Base.include(@__MODULE__, joinpath(@__DIR__, "..", "experiments", "common", "design_node.jl"))
 
@@ -44,10 +56,13 @@ const CELL_SCRIPT = ISO.CELL_SCRIPT
 const MIB_BYTES = ISO.MIB_BYTES
 const BATCH_FILE = "batch.toml"
 const MANIFEST_FILE = "cluster/plant_reference.toml"
+const B1_DIR = "b1"
 # The unit of E_T in the PG report's targets.csv and observables.csv, the report's basis.
 const ENERGY_UNIT = "J/kg"
-# Decision 2 (a): every nominal member writes its energy series.
+# Decision 2 (a): every nominal member writes its energy series; B1's members do not (plan
+# Sec. 6.4 amended 2026-12-28).
 const ENERGY_SERIES = true
+const B1_ENERGY_SERIES = false
 # RD1: 7b bisects one purity target on the plant.
 const TARGETS = 1
 const SECONDS_PER_HOUR = 3600
@@ -69,6 +84,7 @@ const INPUT_SCHEMA = Dict{String, Dict{String, Tuple{Type, String}}}(
     "cluster" => Dict("safety_factor" => (Real, "1"), "default_memory_bytes" => (Integer, "bytes")),
     "measurement" => Dict("member" => (AbstractString, "name"), "run" => (AbstractString, "run ID")),
     "batch" => Dict("concurrency" => (Integer, "1")),
+    "b1" => Dict("plants" => (AbstractVector, "plant names"), "january_design" => (AbstractString, "path")),
 )
 
 """
@@ -76,8 +92,8 @@ const INPUT_SCHEMA = Dict{String, Dict{String, Tuple{Type, String}}}(
 
 The input file at `input_path`, parsed and checked against `INPUT_SCHEMA`: an
 `ArgumentError` naming the file and the table or entry for an unknown or missing table, an
-unknown or missing entry, or an entry of the wrong type (a Bool is not a number), with the
-entry's unit. Values are checked later, where they are used.
+unknown entry (with its value) or a missing one, or an entry of the wrong type (a Bool is
+not a number), with the entry's unit. Values are checked later, where they are used.
 """
 function read_input(input_path::AbstractString)
     input = TOML.parsefile(input_path)
@@ -93,7 +109,12 @@ function read_input(input_path::AbstractString)
     for (table, schema) in INPUT_SCHEMA
         entries = isempty(table) ? Dict(k => v for (k, v) in input if !(k in tables)) : input[table]
         extra = sort!([name for name in keys(entries) if !haskey(schema, name)])
-        isempty(extra) || throw(ArgumentError("$input_path: unknown entries $(join(label.(table, extra), ", ")); the entries are $(join(sort!(collect(keys(schema))), ", "))"))
+        isempty(extra) || throw(
+            ArgumentError(
+                "$input_path: unknown entries $(join(["$(label(table, name)) = $(repr(entries[name]))" for name in extra], ", ")); " *
+                    "the entries are $(join(sort!(collect(keys(schema))), ", "))"
+            )
+        )
         for (name, (type, unit)) in schema
             haskey(entries, name) || throw(ArgumentError("$input_path: missing entry $(label(table, name)) ($unit)"))
             value = entries[name]
@@ -472,10 +493,11 @@ function plant_point(input::AbstractDict)
 end
 
 """
-    projection(input::AbstractDict, inputs::AbstractDict) -> NamedTuple
+    projection(input::AbstractDict, inputs::AbstractDict, members_design::Integer, members_other::Integer) -> NamedTuple
 
-The projected size of the nominal sweep (plan Sec. 4; the closed form of
-tools/iso_purity_configs.jl `projection`) from the snapshot `inputs`, per resolution class:
+The projected size of a set of `members_design` members at the design node and
+`members_other` elsewhere (plan Sec. 4; the closed form of tools/iso_purity_configs.jl
+`projection`) from the snapshot `inputs`, per resolution class:
 the evaluation bound (`chain_evaluation_bound` of the class's grid, one target), and the
 cluster time of one member, load and build plus compilation once plus the bound times the
 plant's solve time scaled by the longest cycle in the box over `basis_cycle_s`, times the
@@ -484,7 +506,7 @@ factor, rounded up to whole s. Core-hours per class: members × cluster time / 3
 Memory: the measured member's peak if read, else the plant run's, times max(1, the peak
 ratio), over P7's memory fraction, whole MiB, at least `default_memory_bytes` (bytes).
 """
-function projection(input::AbstractDict, inputs::AbstractDict)
+function projection(input::AbstractDict, inputs::AbstractDict, members_design::Integer, members_other::Integer)
     point = plant_point(input)
     timing, ratio = inputs["timing"], inputs["ratio"]
     evaluations_design = CHAIN.chain_evaluation_bound(point.steps_design, TARGETS)
@@ -502,14 +524,200 @@ function projection(input::AbstractDict, inputs::AbstractDict)
         input["cluster"]["default_memory_bytes"],
         MIB_BYTES * ceil(Int, peak * max(1.0, ratio["maxrss_ratio"]) / ratio["memory_fraction"] / MIB_BYTES),
     )
-    members_design = length(point.P_levels)
-    members_other = length(point.y_axis) * length(point.f_axis) * length(point.P_levels) - members_design
     return (;
         evaluations_design, evaluations_other, scale, cluster_s_design, cluster_s_other, safety, walltime_s, peak, measured,
         memory_bytes, members_design, members_other,
         core_hours_design = members_design * cluster_s_design / SECONDS_PER_HOUR,
         core_hours_other = members_other * cluster_s_other / SECONDS_PER_HOUR,
     )
+end
+
+"""
+    projection(input::AbstractDict, inputs::AbstractDict) -> NamedTuple
+
+The projection of the nominal sweep: the P_I levels at the design node, and every other node
+of the 7a grid at each level.
+"""
+function projection(input::AbstractDict, inputs::AbstractDict)
+    point = plant_point(input)
+    members_design = length(point.P_levels)
+    return projection(input, inputs, members_design, length(point.y_axis) * length(point.f_axis) * length(point.P_levels) - members_design)
+end
+
+"""
+    relation_nodes(input::AbstractDict, point::NamedTuple) -> Vector{Tuple{Int, Int}}
+
+The axis indices of the on-relation load points (y_table[i], flow_table[i]) of the launch
+design's `[feed]`, in table order: B1's nodes (plan Sec. 6.4 amended 2026-12-28; RD5). An
+`ArgumentError` naming the load point if one is not a node of the 7a axes of `point`.
+"""
+function relation_nodes(input::AbstractDict, point::NamedTuple)
+    feed = TOML.parsefile(repository_file(input["design"]))["feed"]
+    return map(zip(feed["y_table"], feed["flow_table"])) do (y, f)
+        i, j = findfirst(==(y), point.y_axis), findfirst(==(f), point.f_axis)
+        (i === nothing || j === nothing) && throw(
+            ArgumentError("the load point y_feed = $y (1), flow factor = $f (1) of $(input["design"]) [feed] is not a node of the 7a axes")
+        )
+        (i, j)
+    end
+end
+
+"""
+    draw_projection(input::AbstractDict, inputs::AbstractDict) -> NamedTuple
+
+The projection of one B1 draw (RF3 (d)): the P_I levels at each on-relation node
+(`relation_nodes`), the design node's in the design class and the others' in the other.
+"""
+function draw_projection(input::AbstractDict, inputs::AbstractDict)
+    point = plant_point(input)
+    nodes = relation_nodes(input, point)
+    at_design = count(==(point.node), nodes)
+    n_P = length(point.P_levels)
+    return projection(input, inputs, at_design * n_P, (length(nodes) - at_design) * n_P)
+end
+
+"""
+    january_new_plants(input::AbstractDict) -> Vector{Any}
+
+The `[[new_plants]]` (tables of `name` and `level`) of the January design that the input's
+`[b1] january_design` names. An `ArgumentError` naming both paths if that design's
+`launch_design` is not the input's `design`, whose `[[plants]]` the new draws continue.
+"""
+function january_new_plants(input::AbstractDict)
+    path = input["b1"]["january_design"]
+    january = TOML.parsefile(repository_file(path))
+    january["launch_design"] == input["design"] || throw(
+        ArgumentError(
+            "[b1] january_design = $(repr(path)) has launch_design = $(repr(january["launch_design"])), not the input's design = $(repr(input["design"]))"
+        )
+    )
+    return january["new_plants"]
+end
+
+"""
+    b1_factors(input::AbstractDict) -> Dict{String, Vector{Pair{String, Float64}}}
+
+The isotherm factors (1) of every plant of the launch design and of the January design's
+new draws, by `january_plant_factors` of the January config tool, the function the January
+configs use (plan Sec. 6.4 amended 2027-01-01).
+"""
+function b1_factors(input::AbstractDict)
+    launch = TOML.parsefile(repository_file(input["design"]))
+    return Base.invokelatest(JANUARY_CONFIGS.january_plant_factors, launch, january_new_plants(input))
+end
+
+"""
+    b1_plants(input::AbstractDict) -> Vector{String}
+
+The draws of the input's `[b1] plants`, checked against the launch design's `[[plants]]`
+and the January design's `[[new_plants]]` (`january_new_plants`): each a non-empty string,
+named once, a plant of either, and not at level "none" (the nominal plant's on-relation
+cells are members of the nominal grid). An `ArgumentError` naming the entry and its value
+otherwise. The table's entries and the list type are checked by `read_input`.
+"""
+function b1_plants(input::AbstractDict)
+    plants = input["b1"]["plants"]
+    known = [TOML.parsefile(repository_file(input["design"]))["plants"]; january_new_plants(input)]
+    levels = Dict(String(p["name"]) => String(p["level"]) for p in known)
+    for (k, name) in enumerate(plants)
+        (name isa AbstractString && !isempty(name)) ||
+            throw(ArgumentError("[b1] plants entry $k = $(repr(name)) must be a non-empty plant name"))
+        haskey(levels, name) || throw(
+            ArgumentError(
+                "[b1] plants entry $(repr(name)) is not a plant of $(input["design"]) [[plants]] or $(input["b1"]["january_design"]) [[new_plants]]"
+            )
+        )
+        levels[name] == "none" && throw(
+            ArgumentError(
+                "[b1] plants entry $(repr(name)) is at mismatch level \"none\": its on-relation cells are members of the nominal grid"
+            )
+        )
+        count(==(name), plants) == 1 || throw(ArgumentError("[b1] plants entry $(repr(name)) is named twice"))
+    end
+    return String.(plants)
+end
+
+"""
+    isotherm_departures(factors::AbstractVector{<:Pair}) -> Dict{String, Any}
+
+The `[departures]` tables of the mismatch `factors` (`"group.field.component" => factor`, 1),
+nested as `config_departures` reads them.
+"""
+function isotherm_departures(factors::AbstractVector{<:Pair})
+    tables = Dict{String, Any}()
+    for (name, factor) in factors
+        parts = split(name, '.')
+        table = tables
+        for part in parts[1:(end - 1)]
+            table = get!(table, String(part), Dict{String, Any}())
+        end
+        haskey(table, parts[end]) && throw(ArgumentError("the mismatch field $name is named twice"))
+        table[String(parts[end])] = factor
+    end
+    return tables
+end
+
+"""
+    batch_text(source::AbstractString, description::AbstractString, path::AbstractString, members::AbstractVector{<:AbstractString}, seed::Integer, concurrency::Integer) -> String
+
+The Mac launcher batch file at `path` (from the repository root) of the configs `members`, in
+one phase at `concurrency`, with `seed`; its header names the input `source` and the
+`description` of the members.
+"""
+function batch_text(
+        source::AbstractString, description::AbstractString, path::AbstractString, members::AbstractVector{<:AbstractString},
+        seed::Integer, concurrency::Integer,
+    )
+    batch = Dict{String, Any}(
+        "prepare" => true, "seed" => seed,
+        "phases" => [
+            Dict{String, Any}(
+                "concurrency" => concurrency,
+                "members" => [Dict{String, Any}("script" => CELL_SCRIPT, "config" => c, "replicates" => 1) for c in members],
+            ),
+        ],
+    )
+    return "# Generated by $TOOL from $source; do not edit.\n" *
+        "# $description on the Mac. Run from the repository root:\n" *
+        "#     julia --project experiments/launch.jl $path\n" * sprint(io -> TOML.print(io, batch; sorted = true))
+end
+
+"""
+    manifest_text(input::AbstractDict, inputs::AbstractDict, source::AbstractString, point::NamedTuple, projected::NamedTuple, title::AbstractVector{<:AbstractString}, members::AbstractVector{<:AbstractString}, seed::Integer) -> String
+
+The array manifest of the configs `members` with `seed`, its `[job]` the projection
+`projected` (walltime in s, memory in bytes); its header names the input `source`, the
+`title` lines of the set and every number of the projection.
+"""
+function manifest_text(
+        input::AbstractDict, inputs::AbstractDict, source::AbstractString, point::NamedTuple, projected::NamedTuple,
+        title::AbstractVector{<:AbstractString}, members::AbstractVector{<:AbstractString}, seed::Integer,
+    )
+    timing, ratio, m = inputs["timing"], inputs["ratio"], inputs["measurement"]
+    manifest = Dict{String, Any}(
+        "seed" => seed,
+        "job" => Dict{String, Any}("memory_bytes" => projected.memory_bytes, "walltime_s" => projected.walltime_s),
+        "members" => [Dict{String, Any}("script" => CELL_SCRIPT, "config" => c, "replicates" => 1) for c in members],
+    )
+    header = [
+        "Generated by $TOOL from $source and $(input["inputs"]); do not edit.",
+        title...,
+        "Projection (Sec. 4), every number read from the snapshot's files:",
+        "  Mac basis, plant run $(timing["run"]): load and build $(timing["load_build_s"]) s, compilation $(timing["compile_s"]) s, solve $(timing["solve_s"]) s",
+        "  per Newton route (timing.csv, load_timing.toml), cycle $(timing["basis_cycle_s"]) s; longest cycle in the box / basis cycle = $(projected.scale);",
+        "  evaluations per member at most $(projected.evaluations_design) at the design node ($(point.steps_design) grid steps of $(point.Δ_design) s) and",
+        "  $(projected.evaluations_other) elsewhere ($(point.steps_other) grid steps of $(point.Δ_other) s), one target, chain_evaluation_bound;",
+        "  cluster per member $(projected.cluster_s_design) s at the design node and $(projected.cluster_s_other) s elsewhere, with the cluster/Mac ratio",
+        "  $(ratio["time_ratio"]) ($(ratio["time_ratio_quantity"]) of $(ratio["time_ratio_stem"]), [ratio] of $(ratio["source"]));",
+        "  the larger times the operational safety factor $(projected.safety) = walltime_s $(projected.walltime_s).",
+        projected.measured ?
+            "  Memory: peak $(projected.peak) bytes of the measured member $(m["member"]), run $(m["run"])," :
+            "  Memory, PROVISIONAL until the measured member $(m["member"]) has run on the Mac: peak $(projected.peak) bytes of the plant run,",
+        "  times max(1, cluster/Mac peak ratio $(ratio["maxrss_ratio"])) over P7's $(ratio["memory_fraction"]), whole MiB, at least $(input["cluster"]["default_memory_bytes"]) bytes.",
+        "  Core-hours at the projected time: $(projected.core_hours_design) for the $(projected.members_design) members at $(point.Δ_design) s,",
+        "  $(projected.core_hours_other) for the $(projected.members_other) members at $(point.Δ_other) s.",
+    ]
+    return ISO.toml_text(header, manifest)
 end
 
 """
@@ -561,6 +769,7 @@ function generate(input_path::AbstractString)
     inputs = TOML.parsefile(repository_file(input["inputs"]))
     check_snapshot(input, inputs)
     point = plant_point(input)
+    plants = b1_plants(input)
     projected = projection(input, inputs)
     source = "tools/$(basename(input_path))"
     config_dir = input["config_dir"]
@@ -572,6 +781,7 @@ function generate(input_path::AbstractString)
         "Nominal point: kept run $(point.nominal_run) (t_ads_factor $(repr(point.factor))), through $(input["design"]).",
     ]
     files = Dict{String, String}()
+    configs = Dict{String, Dict{String, Any}}()
     members = String[]
     for (iy, y) in enumerate(point.y_axis), (jf, f) in enumerate(point.f_axis), (k, P_I) in enumerate(point.P_levels)
         name = member_name(iy, jf, k)
@@ -586,6 +796,7 @@ function generate(input_path::AbstractString)
             "dt_resolution $(repr(Δ)) s ($(at_node ? "the design node, RD2" : "not the design node ($i_node, $j_node)")); one target (RD1); energy series on (decision 2 (a)).",
         ]
         files[name] = ISO.toml_text(header, config)
+        configs[name] = config
         push!(members, "$config_dir/$name")
     end
 
@@ -598,45 +809,52 @@ function generate(input_path::AbstractString)
     end
 
     seed = point.retune["seed"]
-    batch = Dict{String, Any}(
-        "prepare" => true, "seed" => seed,
-        "phases" => [
-            Dict{String, Any}(
-                "concurrency" => input["batch"]["concurrency"],
-                "members" => [Dict{String, Any}("script" => CELL_SCRIPT, "config" => c, "replicates" => 1) for c in members],
-            ),
-        ],
+    concurrency = input["batch"]["concurrency"]
+    files[BATCH_FILE] = batch_text(
+        source, "Item 7b's $(length(members)) nominal plant-reference cells", "$config_dir/$BATCH_FILE", members, seed, concurrency,
     )
-    files[BATCH_FILE] = "# Generated by $TOOL from $source; do not edit.\n" *
-        "# Item 7b's $(length(members)) nominal plant-reference cells on the Mac. Run from the repository root:\n" *
-        "#     julia --project experiments/launch.jl $config_dir/$BATCH_FILE\n" * sprint(io -> TOML.print(io, batch; sorted = true))
-
-    timing, ratio = inputs["timing"], inputs["ratio"]
-    manifest = Dict{String, Any}(
-        "seed" => seed,
-        "job" => Dict{String, Any}("memory_bytes" => projected.memory_bytes, "walltime_s" => projected.walltime_s),
-        "members" => [Dict{String, Any}("script" => CELL_SCRIPT, "config" => c, "replicates" => 1) for c in members],
-    )
-    header = [
-        "Generated by $TOOL from $source and $(input["inputs"]); do not edit.",
+    title = [
         "Array manifest of item 7b's nominal plant reference (docs/plans/mpc-official-runs.md, Secs. 4, 6.4; experiments/cluster/README.md):",
         "$(length(members)) iso-purity cells ($(length(point.y_axis)) x $(length(point.f_axis)) nodes x $(length(point.P_levels)) P_I levels) on the frozen plant.",
-        "Projection (Sec. 4), every number read from the snapshot's files:",
-        "  Mac basis, plant run $(timing["run"]): load and build $(timing["load_build_s"]) s, compilation $(timing["compile_s"]) s, solve $(timing["solve_s"]) s",
-        "  per Newton route (timing.csv, load_timing.toml), cycle $(timing["basis_cycle_s"]) s; longest cycle in the box / basis cycle = $(projected.scale);",
-        "  evaluations per member at most $(projected.evaluations_design) at the design node ($(point.steps_design) grid steps of $(point.Δ_design) s) and",
-        "  $(projected.evaluations_other) elsewhere ($(point.steps_other) grid steps of $(point.Δ_other) s), one target, chain_evaluation_bound;",
-        "  cluster per member $(projected.cluster_s_design) s at the design node and $(projected.cluster_s_other) s elsewhere, with the cluster/Mac ratio",
-        "  $(ratio["time_ratio"]) ($(ratio["time_ratio_quantity"]) of $(ratio["time_ratio_stem"]), [ratio] of $(ratio["source"]));",
-        "  the larger times the operational safety factor $(projected.safety) = walltime_s $(projected.walltime_s).",
-        projected.measured ?
-            "  Memory: peak $(projected.peak) bytes of the measured member $(m["member"]), run $(m["run"])," :
-            "  Memory, PROVISIONAL until the measured member $(m["member"]) has run on the Mac: peak $(projected.peak) bytes of the plant run,",
-        "  times max(1, cluster/Mac peak ratio $(ratio["maxrss_ratio"])) over P7's $(ratio["memory_fraction"]), whole MiB, at least $(input["cluster"]["default_memory_bytes"]) bytes.",
-        "  Core-hours at the projected time: $(projected.core_hours_design) for the $(projected.members_design) members at $(point.Δ_design) s,",
-        "  $(projected.core_hours_other) for the $(projected.members_other) members at $(point.Δ_other) s.",
     ]
-    files[MANIFEST_FILE] = ISO.toml_text(header, manifest)
+    files[MANIFEST_FILE] = manifest_text(input, inputs, source, point, projected, title, members, seed)
+
+    # B1 (plan Sec. 6.4 amended 2026-12-28): each draw's members are the nominal members at the
+    # on-relation nodes with the draw's isotherm factors added and the energy series off.
+    nodes = relation_nodes(input, point)
+    factors = b1_factors(input)
+    drawn = isempty(plants) ? nothing : draw_projection(input, inputs)
+    for name in plants
+        directory = "$B1_DIR/$name"
+        draw_members = String[]
+        for (iy, jf) in nodes, k in eachindex(point.P_levels)
+            stem = member_name(iy, jf, k)
+            config = deepcopy(configs[stem])
+            haskey(config["departures"], "isotherm") && throw(ArgumentError("the nominal member $stem already has isotherm departures"))
+            merge!(config["departures"], isotherm_departures(factors[name]))
+            config["cell"]["energy_series"] = B1_ENERGY_SERIES
+            at_node = (iy, jf) == (i_node, j_node)
+            header = [
+                note...,
+                "Item 7b B1 cell (docs/plans/mpc-official-runs.md, Sec. 6.4 amended 2026-12-28 and 2027-01-01) on the draw $name: the nominal member $stem,",
+                "node y_feed = $(repr(point.y_axis[iy])), flow factor = $(repr(point.f_axis[jf])) (an on-relation load point of $(input["design"]) [feed]),",
+                "P_I = $(repr(point.P_levels[k])) Pa (level $k of $(length(point.P_levels))), dt_resolution $(repr(config["cell"]["dt_resolution"])) s ($(at_node ? "the design node, RD2" : "not the design node ($i_node, $j_node)")),",
+                "with the isotherm factors of $name from january_plant_factors of $(input["design"]) and $(input["b1"]["january_design"]) (tools/closed_loop_configs.jl);",
+                "energy series off.",
+            ]
+            files["$directory/$stem"] = ISO.toml_text(header, config)
+            push!(draw_members, "$config_dir/$directory/$stem")
+        end
+        files["$directory/$BATCH_FILE"] = batch_text(
+            source, "Item 7b's $(length(draw_members)) B1 cells on the draw $name", "$config_dir/$directory/$BATCH_FILE", draw_members, seed,
+            concurrency,
+        )
+        title = [
+            "Array manifest of item 7b's B1 cells on the draw $name (docs/plans/mpc-official-runs.md, Secs. 4, 6.4 amended 2026-12-28 and 2027-01-01; experiments/cluster/README.md):",
+            "$(length(draw_members)) iso-purity cells ($(length(nodes)) on-relation nodes x $(length(point.P_levels)) P_I levels) with the isotherm factors of $name.",
+        ]
+        files["cluster/plant_reference_b1_$name.toml"] = manifest_text(input, inputs, source, point, drawn, title, draw_members, seed)
+    end
     return files
 end
 
