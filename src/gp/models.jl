@@ -326,7 +326,7 @@ function rho_decision(negH::AbstractMatrix{<:Real}, r::Integer, settings::NamedT
 end
 
 """
-    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull) -> GPFit
+    fit_gp(kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real}, f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer}, settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull, optimise::Function = Optim.optimize) -> GPFit
 
 Fit model `kind` to inputs `X` (columns named `inputs`), physics predictions `f` (M2-M4)
 and outputs `y`, inducing inputs the training rows `inducing` (fixed, D026), by
@@ -347,6 +347,9 @@ Each start, in both passes, ends at the better of its own start and Optim's retu
 (`gp_better_point`, plan Sec. 11.17 NS9): Optim 2.3.2 returns its last iterate and allows
 steps that raise -F_V, so a kept start is reported as not converged, with Optim's
 iteration count and a recorded bound equal to that start's iteration-0 log line.
+`optimise` is for tests only (plan Sec. 11.17, NS9b): a function with the call shape
+`Optim.optimize(objective, gradient!, start, Optim.LBFGS(), options)` returning an Optim
+result; the default `Optim.optimize` is the fit described here.
 
 `progress` receives a progress log (plan Sec. 11.15): the header line
 `progress,pass,start,iteration,bound,gradient_norm,elapsed_s`, then after the start of each
@@ -363,6 +366,7 @@ function fit_gp(
         kind::Symbol, inputs::AbstractVector{<:AbstractString}, X::AbstractMatrix{<:Real},
         f::Union{Nothing, AbstractVector{<:Real}}, y::AbstractVector{<:Real}, inducing::AbstractVector{<:Integer},
         settings::NamedTuple, rng::StableRNG; start::Union{Nothing, AbstractVector{<:Real}} = nothing, progress::IO = devnull,
+        optimise::Function = Optim.optimize,
     )
     started = time_ns()
     length(inputs) == size(X, 2) || throw(ArgumentError("$(length(inputs)) input names for $(size(X, 2)) columns"))
@@ -393,7 +397,9 @@ function fit_gp(
             return false
         end
         options = Optim.Options(; g_abstol = settings.g_abstol, iterations = settings.iterations, callback = logging ? log_line : nothing)
-        full = t -> (u = convert(Vector{eltype(t)}, start); u[free] = t; u)
+        # A copy: convert(Vector{Float64}, start) returns start itself, and writing into it
+        # overwrote the start of every Float64 evaluation (found by NS9b, 2026-12-31).
+        full = t -> (u = collect(eltype(t), start); u[free] = t; u)
         objective = t -> -gp_objective(kind, full(t), Xstd, fstd, ystd, Zm; settings.jitter)
         # A trial step of the line search can make K_mm numerically singular even with the
         # jitter of D025; such a point is reported as +Inf, so the Hager-Zhang line search
@@ -414,7 +420,7 @@ function fit_gp(
             err isa PosDefException || rethrow()
             fill!(g, NaN)
         end
-        result = Optim.optimize(guarded, gradient!, start[free], Optim.LBFGS(), options)
+        result = optimise(guarded, gradient!, start[free], Optim.LBFGS(), options)
         # Optim 2.3.2 allows steps that raise -F_V (Options allow_f_increases = true) and returns
         # its last iterate, so the result can end below the start; the start is then kept
         # (PSE GP plan Sec. 11.17, NS9; D029).
