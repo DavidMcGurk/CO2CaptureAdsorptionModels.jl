@@ -9,14 +9,14 @@
 #   cluster per member 8130.5607406773415 s at the design node and 7070.590242579975 s elsewhere, with the cluster/Mac ratio
 #   2.8585981939591316 (cycle_wall_mean_s of mpc_train_pilot_training_r9, [ratio] of tools/iso_purity_inputs.toml);
 #   the larger times the operational safety factor 2.0 = walltime_s 16262.
-#   Memory, PROVISIONAL until the measured member cell_y8_f8_p5 has run on the Mac: peak 2914287616 bytes of the plant run,
+#   Memory: peak 4572332032 bytes of the measured member cell_y8_f8_p5, run iso_purity_cell_20270101T150834.583Z_7c43325,
 #   times max(1, cluster/Mac peak ratio 1.0416696959359324) over P7's 0.75, whole MiB, at least 4294967296 bytes.
 #   Core-hours at the projected time: 20.326401851693355 for the 9 members at 0.01 s,
 #   1113.617963206346 for the 567 members at 0.05 s.
 seed = 1
 
 [job]
-memory_bytes = 4294967296
+memory_bytes = 6351224832
 walltime_s = 16262
 
 [[members]]
