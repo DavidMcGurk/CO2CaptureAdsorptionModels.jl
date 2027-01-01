@@ -1,11 +1,13 @@
-# Tests RF1 (a)-(e), RF2 and RF3 (a)-(c) of docs/plans/mpc-official-runs-tests.md (items 7b
-# and 4, Sec. A; plan Sec. 6.4 with its amendments of 2026-12-23 and 2026-12-31):
+# Tests RF1 (a)-(i), RF2 and RF3 (a)-(d) of docs/plans/mpc-official-runs-tests.md (items 7b
+# and 4, Sec. A; plan Sec. 6.4 with its amendments of 2026-12-23, 2026-12-28 and 2026-12-31):
 # tools/plant_reference_configs.jl writes the snapshot of the plant run and the PG report it
 # reads (tools/plant_reference_inputs.toml) and, from tracked files only, the 576 nominal
 # iso-purity cells of the plant-reference sweep (item 7b), their Mac batch file and their
-# cluster manifest (experiments/configs/plant_reference/). Nothing is simulated; everything
-# is written under mktempdir(), and `snapshot` (which writes the tracked snapshot) is never
-# called: the tests call `snapshot_inputs`, which returns the snapshot.
+# cluster manifest (experiments/configs/plant_reference/), and, for each mismatched draw of
+# the input's [b1] plants, B1's 54 cells at the six on-relation load points with their own
+# Mac batch file (b1/<plant>/) and cluster manifest (7b PR A2). Nothing is simulated;
+# everything is written under mktempdir(), and `snapshot` (which writes the tracked
+# snapshot) is never called: the tests call `snapshot_inputs`, which returns the snapshot.
 #
 # The tool, its input tools/plant_reference_design.toml and experiments/common/design_node.jl
 # are loaded inside each test set, so that each test set fails on its own while they are
@@ -13,12 +15,15 @@
 # `config_dir`; [cell] `target_purity`, `P_I_levels`, `dt_resolution_design`,
 # `dt_resolution_other`; [runs] `plant_run`, `pg_report`; [ratio] `source`; [pg_bar]
 # `combined`, `route`, `id`; [measurement] `member`, `run`; [cluster] `safety_factor`,
-# `default_memory_bytes`; [batch] `concurrency`.
+# `default_memory_bytes`; [batch] `concurrency`; [b1] `plants`, `january_design`.
 #
 # Expected values: the node axes, the decision box, the numerics and the nominal point are
 # read from the launch design, the nominal-point snapshot, the retune config and the
-# committed 7a configs, not from the tool; the synthetic results root holds binary-fraction
-# times and PG values, so the snapshot's sums and the projection's closed form are exact.
+# committed 7a configs, not from the tool; a draw's isotherm factors from
+# `january_plant_factors` of the January config tool (tools/closed_loop_configs.jl), the
+# function the January configs use (user, 2027-01-01, option (a)); the synthetic results
+# root holds binary-fraction times and PG values, so the snapshot's sums and the
+# projection's closed form are exact.
 using CO2CaptureAdsorptionModels
 using SHA: sha256
 using Test
@@ -37,6 +42,11 @@ const PR_RETUNE = joinpath(PR_REPOSITORY, "experiments", "configs", "nominal_ret
 const PR_ISO_INPUTS = joinpath(PR_REPOSITORY, "tools", "iso_purity_inputs.toml")
 const PR_CELL_SCRIPT = joinpath(PR_REPOSITORY, "experiments", "iso_purity_cell.jl")
 const PR_REPORT_SCRIPT = joinpath(PR_REPOSITORY, "experiments", "iso_purity_report.jl")
+const PR_RUN_LIST = joinpath(PR_REPOSITORY, "experiments", "configs", "mpc_training", "launch", "run_list.toml")
+const PR_JANUARY_TOOL = joinpath(PR_REPOSITORY, "tools", "closed_loop_configs.jl")
+const PR_JANUARY_RUN_LIST = joinpath(PR_REPOSITORY, "experiments", "configs", "closed_loop", "january", "run_list.toml")
+# The scored mismatched draws of B1 as the plan names them (Sec. 6.4 amended 2026-12-28; RD5).
+const PR_PLAN_DRAWS = ("mild1", "severe1", "mild5", "severe5")
 # A nominal member's file name, as the 7a tool names its C2a cells.
 const PR_CELL_NAME = r"^cell_y(\d+)_f(\d+)_p(\d+)\.toml$"
 const PR_MIB = 2^20
@@ -136,6 +146,63 @@ The parsed nominal member configs directly under `output` (not under `b1/`), by 
 """
 pr_cells(output::AbstractString) =
     Dict(name => TOML.parsefile(joinpath(output, name)) for name in readdir(output) if occursin(PR_CELL_NAME, name))
+
+"""
+    pr_b1_cells(output::AbstractString, plant::AbstractString) -> Dict{String, Dict{String, Any}}
+
+The parsed B1 member configs of the draw `plant` under `output` (`b1/<plant>/`), by file name.
+"""
+pr_b1_cells(output::AbstractString, plant::AbstractString) = pr_cells(joinpath(output, "b1", plant))
+
+"""
+    pr_b1_plants(input::AbstractDict) -> Vector{String}
+
+The draws of the parsed input file's [b1] `plants`.
+"""
+pr_b1_plants(input::AbstractDict) = String.(input["b1"]["plants"])
+
+"""
+    pr_members_per_draw(input::AbstractDict) -> Int
+
+RF1 (f)'s closed form of a draw's member count, from files: the on-relation load points of
+the launch design's [feed] times the input's [cell] `P_I_levels`.
+"""
+pr_members_per_draw(input::AbstractDict) =
+    length(TOML.parsefile(joinpath(PR_REPOSITORY, input["design"]))["feed"]["y_table"]) * input["cell"]["P_I_levels"]
+
+"""
+    pr_january_design(input::AbstractDict) -> Dict{String, Any}
+
+The parsed January design that the input's [b1] `january_design` names.
+"""
+pr_january_design(input::AbstractDict) = TOML.parsefile(joinpath(PR_REPOSITORY, input["b1"]["january_design"]))
+
+"""
+    pr_draw_factors(input::AbstractDict) -> Dict{String, Vector{Pair{String, Float64}}}
+
+The isotherm factors of every plant by `january_plant_factors` of the January config tool
+(tools/closed_loop_configs.jl), the function the January configs use, on the input's launch
+design and the [[new_plants]] of the January design the input names.
+"""
+function pr_draw_factors(input::AbstractDict)
+    launch = TOML.parsefile(joinpath(PR_REPOSITORY, input["design"]))
+    return call_sandbox(shared_sandbox(PR_JANUARY_TOOL), :january_plant_factors, launch, pr_january_design(input)["new_plants"])
+end
+
+"""
+    pr_flat(table::AbstractDict, prefix::AbstractString = "") -> Dict{String, Any}
+
+The entries of the nested TOML table `table` by their dotted names (`isotherm.b_0.CO2`),
+each name after `prefix` if it is given.
+"""
+function pr_flat(table::AbstractDict, prefix::AbstractString = "")
+    flat = Dict{String, Any}()
+    for (key, value) in table
+        name = isempty(prefix) ? key : "$prefix.$key"
+        value isa AbstractDict ? merge!(flat, pr_flat(value, name)) : (flat[name] = value)
+    end
+    return flat
+end
 
 """
     pr_write(path::AbstractString, text::AbstractString) -> String
@@ -364,7 +431,8 @@ end
     @test length(y_axis) == 8 && length(f_axis) == 8
     cells = pr_cells(output)
     @test length(cells) == 8 * 8 * input["cell"]["P_I_levels"] == 576
-    @test !isdir(joinpath(output, "b1"))
+    # The nominal set is the generated cells outside b1/ (the B1 draws' are RF1 (f)-(i)).
+    @test count(p -> occursin(PR_CELL_NAME, basename(p)) && !startswith(p, joinpath("b1", "")), keys(pr_files(output))) == 576
     @test Set((c["feed_node"]["y_feed"], c["feed_node"]["flow_factor"]) for c in values(cells)) == Set(Iterators.product(y_axis, f_axis))
     for (name, config) in cells
         i, j, k = parse.(Int, match(PR_CELL_NAME, name).captures)
@@ -512,10 +580,143 @@ end
     @test pr_call(:read_input, pending_path) == pending
 end
 
-@testset "RF2: regeneration is byte-identical, and the committed configs, batch file and manifest are what the tool writes from the committed snapshot [IP4 (b) precedent]" begin
+@testset "RF1 (f): [b1] is the plan's four draws, each with 54 members (216 in all), the six on-relation nodes (y_table[i], flow_table[i]) of the launch design at axis indices (i + 1, i + 1) x 9 P_I levels, each equal to the nominal member with the same indices except the isotherm departures and energy_series [plan Sec. 6.4 amended 2026-12-28 and 2027-01-01; RD5; question 2 (a)]" begin
+    output = pr_generate(PR_INPUT)
+    input = TOML.parsefile(PR_INPUT)
+    plants = pr_b1_plants(input)
+    @test Set(plants) == Set(PR_PLAN_DRAWS)
+    per_draw = pr_members_per_draw(input)
+    feed = TOML.parsefile(PR_DESIGN)["feed"]
+    nodes = collect(zip(feed["y_table"], feed["flow_table"]))
+    @test length(nodes) == 6
+    (; y_axis, f_axis) = pr_axes()
+    @test all(i -> (y_axis[i + 1], f_axis[i + 1]) == nodes[i], eachindex(nodes))
+    n_P = input["cell"]["P_I_levels"]
+    names = Set("cell_y$(i + 1)_f$(i + 1)_p$(k).toml" for i in eachindex(nodes) for k in 1:n_P)
+    nominal = pr_cells(output)
+    @test Set(readdir(joinpath(output, "b1"))) == Set(plants)
+    members = 0
+    for plant in plants
+        cells = pr_b1_cells(output, plant)
+        @test length(cells) == per_draw
+        @test Set(keys(cells)) == names
+        # Nothing else in the draw's directory but its cells and its Mac batch file (RF3 (c)).
+        @test Set(readdir(joinpath(output, "b1", plant))) == union(names, Set(["batch.toml"]))
+        members += length(cells)
+        for (name, config) in cells
+            i, j, _ = parse.(Int, match(PR_CELL_NAME, name).captures)
+            @test i == j && (config["feed_node"]["y_feed"], config["feed_node"]["flow_factor"]) == nodes[i - 1]
+            # Every key of the nominal member but the isotherm departures and energy_series:
+            # the feed node, the P_I departure, the t_ads box, the resolution pattern,
+            # [numerics], [css], [case] and the seed.
+            stripped = deepcopy(config)
+            delete!(stripped["departures"], "isotherm")
+            delete!(stripped["cell"], "energy_series")
+            reference = deepcopy(nominal[name])
+            delete!(reference["cell"], "energy_series")
+            @test stripped == reference
+        end
+    end
+    # The plan's counts (Sec. 6.4 amended 2026-12-28): 54 per draw, 216 for its four draws.
+    @test per_draw == 54
+    @test members == length(PR_PLAN_DRAWS) * per_draw == 216
+end
+
+@testset "RF1 (g): each B1 config's isotherm departures are january_plant_factors(launch, January [[new_plants]])[plant], field by field and bitwise after the TOML round trip, over exactly [mismatch] fields; each draw is listed with the same factors in its run list, the January one for its [[new_plants]] and the launch one for the launch plants [mismatch_factors; January plan Sec. 3.1, JC1; plan Sec. 6.4 amended 2027-01-01]" begin
+    output = pr_generate(PR_INPUT)
+    input = TOML.parsefile(PR_INPUT)
+    launch = TOML.parsefile(PR_DESIGN)
+    january = pr_january_design(input)
+    @test january["launch_design"] == input["design"]
+    factors = pr_draw_factors(input)
+    fields = String.(launch["mismatch"]["fields"])
+    @test length(fields) == 5
+    new_plants = Set(String(p["name"]) for p in january["new_plants"])
+    run_lists = Dict(
+        path => Dict(p["name"] => get(p, "departures", Dict{String, Any}()) for p in TOML.parsefile(path)["plants"])
+            for path in (PR_RUN_LIST, PR_JANUARY_RUN_LIST)
+    )
+    for plant in pr_b1_plants(input)
+        expected = Dict(factors[plant])
+        @test Set(keys(expected)) == Set(fields)
+        # A consistency check: the launch or January configs read the same draw; a draw
+        # missing from its run list fails here rather than skipping the check.
+        listed = run_lists[plant in new_plants ? PR_JANUARY_RUN_LIST : PR_RUN_LIST]
+        @test haskey(listed, plant)
+        for config in values(pr_b1_cells(output, plant))
+            flat = pr_flat(config["departures"]["isotherm"], "isotherm")
+            @test Set(keys(flat)) == Set(fields)
+            @test all(field -> flat[field] === expected[field], fields)
+            @test haskey(listed, plant) && all(field -> flat[field] === listed[plant][field], fields)
+        end
+    end
+end
+
+@testset "RF1 (h): B1 configs carry exactly the 5 isotherm departures and operating.P_I, no t_ads, y_feed or v_feed departure, energy_series = false, and are accepted by the cell, whose applied list names those six inputs with their factors [iso_purity_cell.jl:249-261; parameters.jl apply_departures; plan Sec. 6.4 amended 2026-12-28]" begin
+    output = pr_generate(PR_INPUT)
+    input = TOML.parsefile(PR_INPUT)
+    launch = TOML.parsefile(PR_DESIGN)
+    factors = pr_draw_factors(input)
+    fields = String.(launch["mismatch"]["fields"])
+    cell = shared_sandbox(PR_CELL_SCRIPT)
+    nominal = pr_cells(output)
+    for plant in pr_b1_plants(input)
+        expected = Dict(factors[plant])
+        for (name, config) in pr_b1_cells(output, plant)
+            flat = pr_flat(config["departures"])
+            @test Set(keys(flat)) == union(Set(fields), Set(["operating.P_I"]))
+            @test !any(key -> haskey(flat, key), ("operating.t_ads", "operating.y_feed", "operating.v_feed"))
+            @test config["cell"]["energy_series"] === false
+            @test call_sandbox(cell, :cell_settings, config).energy_series === false
+            departures = call_sandbox(cell, :config_departures, config)
+            _, applied = apply_departures(call_sandbox(cell, :case_parameters, config), departures)
+            applied_factors = Dict(CO2CaptureAdsorptionModels.departure_name(d) => d.factor for d in applied)
+            @test length(applied) == 6 && Set(keys(applied_factors)) == Set(keys(flat))
+            @test all(field -> applied_factors[field] === expected[field], fields)
+            @test applied_factors["operating.P_I"] === nominal[name]["departures"]["operating"]["P_I"]
+        end
+    end
+end
+
+@testset "RF1 (i): a [b1] plant in neither the launch [[plants]] nor the January [[new_plants]], at level none, named twice, non-string or empty, an unknown [b1] entry, and a January design of another launch design are refused before anything is written, naming the entry and its value [julia-code rule, input validation; plan Sec. 6.4 amended 2026-12-28 and 2027-01-01]" begin
+    # A January design whose launch_design is not the input's design.
+    january = pr_january_design(TOML.parsefile(PR_INPUT))
+    january["launch_design"] = "tools/mpc_training_design.toml"
+    other_january = pr_toml(joinpath(mktempdir(), "closed_loop_design_january.toml"), january)
+    cases = (
+        ((b1::AbstractDict) -> (b1["plants"] = ["mild1", "mild99"]), ["plants", "mild99", "[[plants]]", "[[new_plants]]"]),
+        ((b1::AbstractDict) -> (b1["plants"] = ["nominal"]), ["plants", "nominal", "\"none\"", "nominal grid"]),
+        ((b1::AbstractDict) -> (b1["plants"] = ["severe1", "mild1", "severe1"]), ["plants", "severe1", "twice"]),
+        ((b1::AbstractDict) -> (b1["levels"] = ["mild"]), ["[b1] levels", "[\"mild\"]"]),
+        ((b1::AbstractDict) -> (b1["plants"] = ["mild1", 17]), ["plants", "17"]),
+        ((b1::AbstractDict) -> (b1["plants"] = ["mild1", ""]), ["plants", "\"\""]),
+        (
+            (b1::AbstractDict) -> (b1["january_design"] = other_january),
+            ["january_design", other_january, "launch_design", "tools/mpc_training_design.toml", "tools/mpc_training_design_launch.toml"],
+        ),
+    )
+    for (change, words) in cases
+        input = pr_input_with(i -> change(i["b1"]))
+        output = joinpath(mktempdir(), "plant_reference")
+        caught = pr_error(() -> pr_call(:main, input, output))
+        @test caught isa ArgumentError
+        @test caught isa ArgumentError && all(word -> occursin(word, caught.msg), words)
+        @test !ispath(output)
+    end
+end
+
+@testset "RF2: regeneration is byte-identical, and the committed configs, batch files and manifests of the nominal grid and of each [b1] draw are what the tool writes from the committed snapshot [IP4 (b) precedent; plan Sec. 6.4 amended 2026-12-28]" begin
     first_output, second_output = pr_generate(PR_INPUT), pr_generate(PR_INPUT)
     @test pr_files(first_output) == pr_files(second_output)
-    @test pr_files(first_output) == pr_files(PR_COMMITTED)
+    committed = pr_files(PR_COMMITTED)
+    @test pr_files(first_output) == committed
+    # For each draw of [b1] plants: its configs, Mac batch file and manifest are committed.
+    input = TOML.parsefile(PR_INPUT)
+    for plant in pr_b1_plants(input)
+        @test count(p -> startswith(p, joinpath("b1", plant, "cell_")), keys(committed)) == pr_members_per_draw(input)
+        @test haskey(committed, joinpath("b1", plant, "batch.toml"))
+        @test haskey(committed, joinpath("cluster", "plant_reference_b1_$plant.toml"))
+    end
 end
 
 @testset "RF3 (a): the snapshot records the plant run's timing basis, [ratio] copied from tools/iso_purity_inputs.toml with its SHA-256, basis_cycle_s from the row and the checked t_ads factor, the PG bar's row at the plant numerics, and a measured run's config and provenance SHA-256; refusals [plan Sec. 4 (amended 2026-12-18); IP4 (d) precedent; decision 5; RD11; decision 8]" begin
@@ -723,4 +924,72 @@ end
     @test Set(configs) == Set("$(input["config_dir"])/$name" for name in keys(pr_cells(output)))
     @test all(m -> m["script"] == "experiments/iso_purity_cell.jl" && m["replicates"] == 1, members)
     @test !any(c -> occursin("/b1/", c), configs)
+end
+
+@testset "RF3 (c), B1 part: each draw's b1/<plant>/batch.toml lists its 54 members once each, at the input's concurrency, in the nominal batch file's schema; no config is in two batch files [plan line 10; RD7; plan Sec. 6.4 amended 2026-12-28]" begin
+    output = pr_generate(PR_INPUT)
+    input = TOML.parsefile(PR_INPUT)
+    nominal = TOML.parsefile(joinpath(output, "batch.toml"))
+    listed = [m["config"] for m in only(nominal["phases"])["members"]]
+    for plant in pr_b1_plants(input)
+        batch = TOML.parsefile(joinpath(output, "b1", plant, "batch.toml"))
+        @test Set(keys(batch)) == Set(keys(nominal)) && batch["seed"] == nominal["seed"] && batch["prepare"] == nominal["prepare"]
+        phase = only(batch["phases"])
+        @test phase["concurrency"] == input["batch"]["concurrency"]
+        configs = [m["config"] for m in phase["members"]]
+        @test allunique(configs) && length(configs) == pr_members_per_draw(input)
+        @test Set(configs) == Set("$(input["config_dir"])/b1/$plant/$name" for name in keys(pr_b1_cells(output, plant)))
+        @test all(m -> m["script"] == "experiments/iso_purity_cell.jl" && m["replicates"] == 1, phase["members"])
+        append!(listed, configs)
+    end
+    @test allunique(listed)
+end
+
+@testset "RF3 (d): one manifest per draw, cluster/plant_reference_b1_<plant>.toml, lists its 54 configs once each in the nominal manifest's schema; walltime_s the RF3 (b) closed form on the bound 15; core-hours 1 x n_P members at 0.01 s and 5 x n_P at 0.05 s; memory PROVISIONAL [plan Sec. 4; RF3 (b); RF1 (f); IP4 (d)]" begin
+    input_path, input = pr_pending_input()
+    s = pr_call(:snapshot_inputs, input_path, pr_results(input))
+    path, input = pr_snapshot_input(s)
+    output = pr_generate(path)
+    retune = TOML.parsefile(PR_RETUNE)
+    row = table6_operating(retune["case"]["P_L"])
+    chain = pr_chain()
+    # As RF3 (b): the committed C2a box and the plan's resolutions (plan line 293).
+    box = TOML.parsefile(joinpath(PR_C2A, "cell_y7_f7_p5.toml"))["cell"]
+    t_low, t_high = box["t_ads_low"], box["t_ads_high"]
+    @test call_sandbox(chain, :chain_evaluation_bound, round(Int, (t_high - t_low) / 0.01), 1) == 15
+    @test call_sandbox(chain, :chain_evaluation_bound, round(Int, (t_high - t_low) / 0.05), 1) == 13
+    timing, ratio, cluster = s["timing"], s["ratio"], input["cluster"]
+    scale = (row.t_press + t_high + row.t_bd + row.t_evac) / timing["basis_cycle_s"]
+    cluster_s = (e::Integer) -> (timing["load_build_s"] + timing["compile_s"] + e * scale * timing["solve_s"]) * ratio["time_ratio"]
+    walltime = ceil(Int, cluster_s(15) * cluster["safety_factor"])
+    memory = max(cluster["default_memory_bytes"], PR_MIB * ceil(Int, timing["maxrss_bytes"] * max(1.0, ratio["maxrss_ratio"]) / ratio["memory_fraction"] / PR_MIB))
+    # RF1 (f)'s closed form: the six on-relation nodes of the launch design, one of them the
+    # design node, each with the input's n_P levels.
+    n_P = input["cell"]["P_I_levels"]
+    n_nodes = length(TOML.parsefile(PR_DESIGN)["feed"]["y_table"])
+    projected = pr_call(:draw_projection, input, s)
+    @test projected.evaluations_design == 15 && projected.evaluations_other == 13
+    @test projected.walltime_s == walltime
+    @test projected.members_design == 1 * n_P && projected.members_other == (n_nodes - 1) * n_P
+    @test projected.core_hours_design == 1 * n_P * cluster_s(15) / 3600
+    @test projected.core_hours_other == (n_nodes - 1) * n_P * cluster_s(13) / 3600
+    @test !projected.measured && projected.memory_bytes == memory
+    nominal = TOML.parsefile(joinpath(output, "cluster", "plant_reference.toml"))
+    array = pr_module(:array_manifest, joinpath(PR_REPOSITORY, "experiments", "common", "array_manifest.jl"))
+    plants = pr_b1_plants(input)
+    @test Set(filter(startswith("plant_reference_b1_"), readdir(joinpath(output, "cluster")))) == Set("plant_reference_b1_$plant.toml" for plant in plants)
+    for plant in plants
+        manifest_path = joinpath(output, "cluster", "plant_reference_b1_$plant.toml")
+        manifest = TOML.parsefile(manifest_path)
+        @test Set(keys(manifest)) == Set(keys(nominal)) && manifest["seed"] == nominal["seed"]
+        @test manifest["job"]["walltime_s"] == walltime && manifest["job"]["memory_bytes"] == memory
+        text = read(manifest_path, String)
+        @test occursin("PROVISIONAL", text)
+        @test occursin(string(1 * n_P * cluster_s(15) / 3600), text) && occursin(string((n_nodes - 1) * n_P * cluster_s(13) / 3600), text)
+        @test call_sandbox(array, :job_resources, manifest) isa NamedTuple
+        configs = [m["config"] for m in manifest["members"]]
+        @test allunique(configs) && length(configs) == pr_members_per_draw(input)
+        @test Set(configs) == Set("$(input["config_dir"])/b1/$plant/$name" for name in keys(pr_b1_cells(output, plant)))
+        @test all(m -> m["script"] == "experiments/iso_purity_cell.jl" && m["replicates"] == 1, manifest["members"])
+    end
 end

@@ -908,6 +908,12 @@ end
         "experiments", "configs",
         ["decision_timing_report.toml", "decision_timing_report_12s.toml", "decision_timing_report_confirmation.toml", "decision_timing_report_smoke.toml"],
     )
+    # Item 7b's B1 draws, read from the plant-reference tool's input (its [b1] plants), and
+    # RF1 (f)'s closed form of a draw's member count from files (7b PR A2).
+    plant_reference_input = TOML.parsefile(joinpath(root, "tools", "plant_reference_design.toml"))
+    b1_plants = String.(plant_reference_input["b1"]["plants"])
+    b1_members_per_draw = length(TOML.parsefile(joinpath(root, plant_reference_input["design"]))["feed"]["y_table"]) *
+        plant_reference_input["cell"]["P_I_levels"]
     # The smoke array and the MPC report's sized manifests, committed as written (MPC plan
     # Sec. 2.13): the rehearsal's from mpc_training_report_rehearsal.toml, the launch's from
     # mpc_training_report_rehearsal_runs.toml (decision of 2026-12-16).
@@ -923,8 +929,9 @@ end
         joinpath("experiments", "configs", "gp", "decisions", "pilot", "cluster", "gp_single_decisions_pilot.toml");
         joinpath("experiments", "configs", "iso_purity", "cluster", "iso_purity_c2a.toml");
         joinpath.("experiments", "configs", "omega", "cluster", ["omega_c1.toml", "omega_c2b.toml", "omega_c2b_d.toml"]);
-        # Item 7b's nominal plant-reference array (official-runs tests RF3 (b); 7b PR A, decision 8 of 2026-12-31).
-        joinpath("experiments", "configs", "plant_reference", "cluster", "plant_reference.toml")
+        # Item 7b's nominal plant-reference array (official-runs tests RF3 (b); 7b PR A, decision 8 of 2026-12-31)
+        # and B1's array per draw of the input's [b1] plants, in path order (RF3 (d); 7b PR A2).
+        joinpath.("experiments", "configs", "plant_reference", "cluster", ["plant_reference.toml"; sort(["plant_reference_b1_$plant.toml" for plant in b1_plants])])
     ]
     # Test list 13, K3: the kept part-1 manifest has one task per member config, in member order.
     kept_1 = joinpath(root, "experiments", "configs", "gp", "decisions", "kept_full_state_1", "cluster", "gp_single_decisions_kept_full_state_1.toml")
@@ -952,6 +959,11 @@ end
     # Item 7b's nominal plant-reference cells, 8 x 8 nodes x 9 P_I levels (RF1 (a)); the
     # pattern does not match the B1 draws' plant_reference/b1/<plant>/ (7b PR A2).
     @test count(file -> occursin(joinpath("plant_reference", "cell_"), file), iso_purity_configs) == 576
+    # B1's cells per draw of the input's [b1] plants: RF1 (f)'s closed form, the on-relation
+    # load points of the launch design's [feed] x the input's P_I levels (7b PR A2).
+    for plant in b1_plants
+        @test count(file -> occursin(joinpath("plant_reference", "b1", plant, "cell_"), file), iso_purity_configs) == b1_members_per_draw
+    end
     # The plant grid convergence report (docs/plans/mpc-plant-grid-convergence.md) and item 1's
     # Table 6 report (docs/plans/mpc-official-runs.md Sec. 6.1; T6-5) also run on x1_report.jl.
     @test x1_report_configs == joinpath.(
