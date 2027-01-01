@@ -1,0 +1,15 @@
+# The rerun of the headline M4 fit of Pu on 3 Julia threads (docs/plans/pse-gaussian-processes.md,
+# Sec. 11.18): fit_M4_Pu_threads3.toml, one task. Its results/ inputs are read from
+# RESULTS_ROOT, as in gp_fit_m34_full_state.toml.
+# [job]: 20 GiB (3 starts at once, each about 5 GB, the peak of the one-thread fit tasks of
+# arrays 798049 and 845742) and 48 h, the limit of the multi-core queue (QOS highcpu48h).
+seed = 20270101
+
+[job]
+memory_bytes = 21474836480
+walltime_s = 172800
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_Pu_threads3.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
