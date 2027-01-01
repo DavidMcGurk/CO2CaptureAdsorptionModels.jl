@@ -181,16 +181,20 @@ end
     @test !compare(measured, measured, 5; drawn_overruns = 0).overrun_pass
 end
 
-@testset "CL61 (e): the committed report config holds the thresholds set before the runs, the 12 s report and the validation run list; its batch IDs wait for the runs [closed-loop plan amendment 2, design 7]" begin
+@testset "CL61 (e): the committed report config holds the thresholds set before the runs, the 12 s report and the validation run list; its batch IDs name the Mac launcher batch and the twins' array check; \"pending\" is refused [closed-loop plan amendment 2, design 7]" begin
     config = TOML.parsefile(RC_REPORT_CONFIG)
     @test config["criteria"]["mean_tolerance_s"] === RC_MEAN_TOLERANCE_S
     @test config["criteria"]["p90_tolerance_s"] === RC_P90_TOLERANCE_S
     @test config["criteria"]["overrun_tail"] === RC_OVERRUN_TAIL
     @test config["inputs"]["timing_report"] == RC_TIMING_REPORT
     @test config["inputs"]["run_list"] == "experiments/configs/closed_loop/realtime_check/run_list.toml"
-    @test_throws ArgumentError rc_call(:report_settings, config)
-    named = merge(config, Dict("batches" => Dict("mac" => "batch_mac", "cluster" => "array_check_cluster")))
-    @test rc_call(:report_settings, named).criteria == (; mean_tolerance_s = 0.5, p90_tolerance_s = 1.0, overrun_tail = 0.05)
+    @test startswith(config["batches"]["mac"], "batch_closed_loop_realtime_check_")
+    @test startswith(config["batches"]["cluster"], "array_check_closed_loop_realtime_check_")
+    @test rc_call(:report_settings, config).criteria == (; mean_tolerance_s = 0.5, p90_tolerance_s = 1.0, overrun_tail = 0.05)
+    for batch in ("mac", "cluster")
+        pending = merge(config, Dict("batches" => merge(config["batches"], Dict(batch => "pending"))))
+        @test_throws ArgumentError rc_call(:report_settings, pending)
+    end
     smoke = TOML.parsefile(RC_REPORT_SMOKE)
     @test smoke["criteria"] == config["criteria"]
     @test smoke["inputs"] == config["inputs"]

@@ -1,8 +1,8 @@
 # Report of the Mac validation of the real-time design (docs/plans/mpc-closed-loop-harness.md,
 # amendment 2 of 2026-12-30, design 7, W44; runs and report agreed with the user on
-# 2026-12-31). Reads finished runs only. The batch IDs are "pending" until the runs exist:
-# the Mac launcher batch of experiments/configs/closed_loop/realtime_check/batch/ and the
-# array check of the twins' manifest in .../cluster/.
+# 2026-12-31). Reads finished runs only. The batch IDs: the Mac launcher batch of
+# experiments/configs/closed_loop/realtime_check/batch/ (run 2026-12-31 at af3fbd2) and the
+# array check of the twins' manifest in .../cluster/ (run 2027-01-01 at 540df5b, the twins on one core).
 #
 #     julia --project experiments/realtime_check_report.jl experiments/configs/realtime_check_report.toml
 seed = 1   # recorded only; nothing draws from it
@@ -18,8 +18,8 @@ run_list = "experiments/configs/closed_loop/realtime_check/run_list.toml"
 timing_report = "decision_timing_report_20261230T171844.501Z_8f8cb3c"
 
 [batches]
-mac = "pending"
-cluster = "pending"
+mac = "batch_closed_loop_realtime_check_20261231T170548.822Z_af3fbd2"
+cluster = "array_check_closed_loop_realtime_check_20270101T144233.691Z_540df5b"
 
 # The thresholds of design 7, set before the runs (user, 2026-12-30).
 [criteria]
