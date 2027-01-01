@@ -492,3 +492,102 @@ end
         end
     end
 end
+
+# Test list 19 of docs/plans/pse-gaussian-processes.md (Sec. 11.19): NOMAD's solution found in
+# the record by NOMAD's own point identity. NOMAD 4.5.1 (GH tag v.4.5.1) keeps one cache entry
+# per point under Point::weakLess (GH src/Math/Point.cpp:98-128), which compares each
+# coordinate's trunk, epsilon * floor(x / epsilon) (GH src/Math/Double.cpp:181, 229), with
+# epsilon = DEFAULT_EPSILON = 1e-13 (ART Util/defines.hpp:113). The C interface returns the
+# coordinates of a cache entry (GH interfaces/CInterface/NomadStdCInterface.cpp:709-727); an
+# entry keeps the first point inserted into its cell and takes the evaluation of any later
+# point of the cell that is evaluated (GH src/Cache/CacheSet.cpp:291-338, 1117-1130), so when
+# the first point was never evaluated, or failed, NOMAD's solution can differ in its last bits
+# from the point the evaluator saw (task 845953_81, 2027-01-01).
+# Points are placed at 0.4, 0.6 and 2.4 cells of 1e-13 past a whole number, far from a cell
+# edge: x / 1e-13 is rounded by about 2e13 * 1.1e-16 = 0.002 cell there.
+const NL = CO2CaptureAdsorptionModels
+const NL_EPS = 1.0e-13
+
+"""
+    nl_entry(x::AbstractVector{<:Real}; ok::Bool = true, block::Integer = 1) -> NomadEvaluation
+
+A record entry at `x` with outputs `[sum(x), -1]` (distinct per point), success `ok`.
+"""
+nl_entry(x::AbstractVector{<:Real}; ok::Bool = true, block::Integer = 1) = NL.NomadEvaluation(Float64.(x), [sum(x), -1.0], ok, block)
+
+@testset "NL1: NOMAD's point identity: the same point when every coordinate lies in the same cell of 1e-13 (epsilon * floor(x / epsilon)), otherwise not; NOMAD's epsilon is 1e-13 [PSE GP plan Sec. 11.19, NL1; NOMAD 4.5.1 Double.cpp:181, 229, Point.cpp:98-128, defines.hpp:113]" begin
+    @test NL.NOMAD_EPSILON == 1.0e-13
+    a = 2.0 + 0.4 * NL_EPS
+    @test NL.nomad_same_point([a, 1.0], [a, 1.0])
+    # Inside one cell: 0.4 and 0.6 of a cell past 2.0, and the next double.
+    @test NL.nomad_same_point([2.0 + 0.4 * NL_EPS, 1.0], [2.0 + 0.6 * NL_EPS, 1.0])
+    @test NL.nomad_same_point([a, 1.0], [nextfloat(a), 1.0])
+    # Another cell: 2.4 cells past 2.0, in either coordinate.
+    @test !NL.nomad_same_point([2.0 + 0.4 * NL_EPS, 1.0], [2.0 + 2.4 * NL_EPS, 1.0])
+    @test !NL.nomad_same_point([1.0, 2.0 + 0.4 * NL_EPS], [1.0, 2.0 + 2.4 * NL_EPS])
+    # floor, not rounding toward zero: 0.4 of a cell either side of 0 are different cells.
+    @test !NL.nomad_same_point([-0.4 * NL_EPS], [0.4 * NL_EPS])
+    @test NL.nomad_same_point([-0.4 * NL_EPS], [-0.6 * NL_EPS])
+    # One double across a cell edge, the edge found with NOMAD's trunk expression
+    # (Double.cpp:181) written out here: the lowest double of the cell of task 845953_81's
+    # first coordinate is the same point as it, and the double below is not.
+    trunk = x -> NL_EPS * floor(x / NL_EPS)
+    x81 = 2.23411526957035
+    lowest = x81
+    while trunk(prevfloat(lowest)) == trunk(lowest)
+        lowest = prevfloat(lowest)
+    end
+    @test NL.nomad_same_point([lowest], [x81])
+    @test !NL.nomad_same_point([lowest], [prevfloat(lowest)])
+    # Points of different dimension are never the same (Point.cpp:105-112).
+    @test !NL.nomad_same_point([1.0], [1.0, 1.0])
+end
+
+@testset "NL2: the record entry of NOMAD's solution: the first successful exact copy if any; else the successful entries of its cell when they are all one point; an error naming them when they are distinct points, and today's error when there are none; failed entries never [PSE GP plan Sec. 11.19, NL2; review of 2027-01-01]" begin
+    chosen = [2.0 + 0.4 * NL_EPS, 1.0]
+    near = [2.0 + 0.6 * NL_EPS, 1.0]
+    near_2 = [nextfloat(2.0 + 0.6 * NL_EPS), 1.0]
+    far = [2.0 + 2.4 * NL_EPS, 1.0]
+    # Exact copies: the first successful one, as before the change, even with a near entry first.
+    @test NL.nomad_solution_entry([nl_entry(far), nl_entry(chosen)], chosen) == 2
+    @test NL.nomad_solution_entry([nl_entry(near), nl_entry(chosen; ok = false), nl_entry(chosen), nl_entry(chosen)], chosen) == 3
+    # No exact copy: the one successful point of the cell.
+    @test NL.nomad_solution_entry([nl_entry(far), nl_entry(near)], chosen) == 2
+    # Repeated copies of one near point: the first.
+    @test NL.nomad_solution_entry([nl_entry(near; ok = false), nl_entry(near), nl_entry(near)], chosen) == 2
+    # A failed exact copy with a successful near copy: the near copy (the case of a cache entry
+    # whose own evaluation failed and a later point of its cell that succeeded).
+    @test NL.nomad_solution_entry([nl_entry(chosen; ok = false), nl_entry(near)], chosen) == 2
+    # A failed different point of the cell is not a distinct successful point, in either order.
+    @test NL.nomad_solution_entry([nl_entry(near), nl_entry(near_2; ok = false)], chosen) == 1
+    @test NL.nomad_solution_entry([nl_entry(near_2; ok = false), nl_entry(near)], chosen) == 2
+    # A failed entry is never chosen, exact or near: today's error.
+    message = "NOMAD's solution $chosen is not among the successful evaluations"
+    @test_throws ErrorException(message) NL.nomad_solution_entry([nl_entry(chosen; ok = false), nl_entry(near; ok = false), nl_entry(far)], chosen)
+    @test_throws ErrorException(message) NL.nomad_solution_entry(NL.NomadEvaluation[], chosen)
+    # Two distinct points in the cell: an error naming both.
+    err = try
+        NL.nomad_solution_entry([nl_entry(near), nl_entry(far), nl_entry(near_2)], chosen)
+        nothing
+    catch e
+        e
+    end
+    @test err isa ErrorException
+    @test err !== nothing && occursin(string(near), err.msg) && occursin(string(near_2), err.msg) && !occursin(string(far), err.msg)
+end
+
+@testset "NL3: the outcome of a solve holds the record entry's point and outputs, not NOMAD's copy of the point, with NOMAD's status and feasibility and the record and refusals as given [PSE GP plan Sec. 11.19, NL3; review of 2027-01-01]" begin
+    chosen = [2.0 + 0.4 * NL_EPS, 1.0]
+    near = [2.0 + 0.6 * NL_EPS, 1.0]
+    record = [nl_entry([0.0, 0.0]), nl_entry(near; block = 2)]
+    outcome = NL.nomad_result(1, chosen, true, record, 3)
+    @test outcome.x == near && outcome.x != chosen
+    @test outcome.outputs === record[2].outputs
+    @test outcome.status == 1 && outcome.feasible && outcome.evaluations === record && outcome.refused == 3
+    # The outcome's point is a copy: changing it leaves the record unchanged.
+    outcome.x[1] = 0.0
+    @test record[2].x == near
+    # No solution: empty point and outputs, as before the change.
+    empty = NL.nomad_result(-4, Float64[], false, record, 0)
+    @test isempty(empty.x) && isempty(empty.outputs) && !empty.feasible && empty.status == -4
+end
