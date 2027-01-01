@@ -1,8 +1,12 @@
 # Written by tools/plant_reference_configs.jl snapshot from tools/plant_reference_design.toml and the runs it names; do not edit.
 # Inputs of the plant-reference configs read from results/ (docs/plans/mpc-official-runs.md, Secs. 4, 6.4; RD7, RD11).
 [measurement]
+config_sha256 = "c5e556313a03f7677fa4e9145219d16d90d59e2cbb03dc2c4f5128f3e3e7a967"
+maxrss_bytes = 4572332032
 member = "cell_y8_f8_p5"
-status = "pending"
+provenance_sha256 = "daf407e8df57498d027f4b1929204a69c66f8be5b999ee0e87e5b391bdbe77a9"
+run = "iso_purity_cell_20270101T150834.583Z_7c43325"
+status = "read"
 
 [pg_bar]
 bar = ""
