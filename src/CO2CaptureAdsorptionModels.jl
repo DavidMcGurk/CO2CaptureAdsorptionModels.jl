@@ -27,6 +27,9 @@ include("haghpanah2013/isotherm.jl")
 include("haghpanah2013/builders.jl")
 include("haghpanah2013/records.jl")
 include("haghpanah2013/metrics.jl")
+# pai2021 after metrics.jl: its step energies take the EnergyParameters of haghpanah2013.
+include("pai2021/efficiency.jl")
+include("pai2021/energy.jl")
 include("haghpanah2013/faces.jl")
 include("haghpanah2013/extractors.jl")
 include("haghpanah2013/productivity_basis.jl")
@@ -81,6 +84,9 @@ export BED, FEED_DEVICE, PRODUCT_DEVICE, EXTRACT_DEVICE
 export SimulatedSteps, SimulationSteps, DeviceRecord, device_record, restrict, step_windows
 export component_moles, face_flow, inlet_face_pressure, E_press, E_ads, E_bd, E_evac, E_T, kWh_per_t
 export energy_penalty, css_error, css_reached
+# Item 4 comparator: the efficiency and step energies of pai2021.
+export Pai2021Efficiency, pai2021_efficiency, pai2021_eta, eta_pressure_max
+export pai2021_E_press, pai2021_E_ads, pai2021_E_blo, pai2021_E_evac
 export crossing_times, plateau, exit_velocity_ratio, profile_at, cell_centres
 # Experiment X1, the observables of the error budget.
 export value_at, slope_at, dimensionless_time, dimensional_time, dimensionless_temperature, dimensionless_loading
