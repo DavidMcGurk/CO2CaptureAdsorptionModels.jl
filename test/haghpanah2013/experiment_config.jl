@@ -926,9 +926,10 @@ end
         # The M2-M4 headline fits (PSE GP plan Sec. 11.9, RR3), the M3, M4 reruns (Sec. 11.11, HF5),
         # the full-state M3 and M4 fits from the M1 and M2 fits (Sec. 11.17, NS7) and the
         # no-correction fits (Sec. 11.14, NC11), the 3-thread reruns of M4 Pu fits (Sec. 11.18, PS5, PS7)
-        # and array_check's retry manifest for member 81 of the kept single decisions, part 1
-        # (README "Resubmitting failed members"; 2027-01-01).
-        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_nc_nested.toml", "gp_fit_m4_nc_nested_re_beta.toml", "gp_fit_m4_pu_reruns_threads3.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
+        # and array_check's retry manifests for member 81 of the kept single decisions, part 1
+        # (README "Resubmitting failed members"; 2027-01-01) and for members 359 and 360 of the
+        # 7b nominal plant reference (2027-01-02).
+        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_nc_nested.toml", "gp_fit_m4_nc_nested_re_beta.toml", "gp_fit_m4_pu_reruns_threads3.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "plant_reference_retry1.toml", "smoke.toml"]);
         # The single decisions' manifests: part 1 of the kept array under full state knowledge,
         # 100 members (test list 13, K3, amended 2026-12-31), and the pilot's (test list 6, SD1
         # PF17 and SD14; B8 of the PR 2 design).
