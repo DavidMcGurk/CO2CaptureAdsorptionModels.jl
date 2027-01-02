@@ -1,0 +1,10 @@
+seed = 20261230
+
+[job]
+memory_bytes = 8589934592
+walltime_s = 43200
+
+[[members]]
+config = "experiments/configs/gp/decisions/kept_full_state_1/decisions_kept_full_state_1_081.toml"
+replicates = 1
+script = "experiments/gp_single_decisions.jl"
