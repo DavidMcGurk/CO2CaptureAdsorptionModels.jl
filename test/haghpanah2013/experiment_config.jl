@@ -925,10 +925,10 @@ end
     @test array_manifests == [
         # The M2-M4 headline fits (PSE GP plan Sec. 11.9, RR3), the M3, M4 reruns (Sec. 11.11, HF5),
         # the full-state M3 and M4 fits from the M1 and M2 fits (Sec. 11.17, NS7) and the
-        # no-correction fits (Sec. 11.14, NC11), the 3-thread rerun of M4's Pu fit (Sec. 11.18, PS5)
+        # no-correction fits (Sec. 11.14, NC11), the 3-thread reruns of M4 Pu fits (Sec. 11.18, PS5, PS7)
         # and array_check's retry manifest for member 81 of the kept single decisions, part 1
         # (README "Resubmitting failed members"; 2027-01-01).
-        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
+        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_pu_reruns_threads3.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
         # The single decisions' manifests: part 1 of the kept array under full state knowledge,
         # 100 members (test list 13, K3, amended 2026-12-31), and the pilot's (test list 6, SD1
         # PF17 and SD14; B8 of the PR 2 design).
@@ -1049,7 +1049,7 @@ end
             joinpath("gp", "decisions_report_smoke.toml"), joinpath("gp", "decisions_smoke.toml"), joinpath("gp", "decisions_timing.toml"),
             joinpath("gp", "evaluate_M1_Pu.toml"), joinpath("gp", "evaluate_M1_Re.toml"), joinpath("gp", "evaluate_M1_beta.toml"),
             joinpath("gp", "evaluate_M2_Pu.toml"), joinpath("gp", "evaluate_smoke.toml"), joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
-            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M2_no_correction_Pu.toml"), joinpath("gp", "fit_M2_no_correction_Re.toml"), joinpath("gp", "fit_M2_no_correction_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"), joinpath("gp", "fit_M3_from_M1_Pu.toml"), joinpath("gp", "fit_M3_from_M1_Re.toml"), joinpath("gp", "fit_M3_from_M1_beta.toml"), joinpath("gp", "fit_M3_no_correction_Pu.toml"), joinpath("gp", "fit_M3_no_correction_Re.toml"), joinpath("gp", "fit_M3_no_correction_beta.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Pu.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Re.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Pu_threads3.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"), joinpath("gp", "fit_M4_from_M2_Pu.toml"), joinpath("gp", "fit_M4_from_M2_Re.toml"), joinpath("gp", "fit_M4_from_M2_beta.toml"), joinpath("gp", "fit_M4_no_correction_Pu.toml"), joinpath("gp", "fit_M4_no_correction_Re.toml"), joinpath("gp", "fit_M4_no_correction_beta.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Pu.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Re.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_beta.toml"),
+            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M2_no_correction_Pu.toml"), joinpath("gp", "fit_M2_no_correction_Re.toml"), joinpath("gp", "fit_M2_no_correction_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"), joinpath("gp", "fit_M3_from_M1_Pu.toml"), joinpath("gp", "fit_M3_from_M1_Re.toml"), joinpath("gp", "fit_M3_from_M1_beta.toml"), joinpath("gp", "fit_M3_no_correction_Pu.toml"), joinpath("gp", "fit_M3_no_correction_Re.toml"), joinpath("gp", "fit_M3_no_correction_beta.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Pu.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Re.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Pu_threads3.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"), joinpath("gp", "fit_M4_from_M2_Pu.toml"), joinpath("gp", "fit_M4_from_M2_Pu_threads3.toml"), joinpath("gp", "fit_M4_from_M2_Re.toml"), joinpath("gp", "fit_M4_from_M2_beta.toml"), joinpath("gp", "fit_M4_no_correction_Pu.toml"), joinpath("gp", "fit_M4_no_correction_Pu_threads3.toml"), joinpath("gp", "fit_M4_no_correction_Re.toml"), joinpath("gp", "fit_M4_no_correction_beta.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Pu.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Re.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_beta.toml"),
             joinpath("gp", "fit_smoke.toml"), joinpath("gp", "gate_report_smoke.toml"), joinpath("gp", "learning_M1_Pu.toml"), joinpath("gp", "learning_M1_Re.toml"),
             joinpath("gp", "learning_M1_beta.toml"), joinpath("gp", "learning_check_cold_M1_Pu.toml"),
             joinpath("gp", "learning_check_cold_M1_Re.toml"), joinpath("gp", "learning_check_cold_M1_beta.toml"),
@@ -1265,6 +1265,32 @@ end
     @test only(manifest.members).replicate == 1
     @test only(manifest.members).julia_threads == 3 && only(manifest.members).blas_threads == 1
     @test only(TOML.parsefile(path)["members"])["replicates"] == 1
+    # Plan Sec. 11.18: 3 starts at once at about 5 GB each, and the multi-core queue's 48 h limit.
+    @test manifest.job == (; memory_bytes = 20 * 2^30, walltime_s = 48 * 3600)
+end
+
+@testset "PS7: each of fit_M4_from_M2_Pu and fit_M4_no_correction_Pu _threads3.toml equals its one-thread config except [execution] julia_threads = 3; their manifest runs exactly the two, once each, with 3 Julia threads and one BLAS thread, 20 GiB and 48 h [PSE GP plan test list 18, PS7]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    gp = joinpath(root, "experiments", "configs", "gp")
+    names = ["fit_M4_from_M2_Pu", "fit_M4_no_correction_Pu"]
+    for name in names
+        threaded = TOML.parsefile(joinpath(gp, "$(name)_threads3.toml"))
+        base = TOML.parsefile(joinpath(gp, "$(name).toml"))
+        @test base["execution"]["julia_threads"] == 1
+        @test threaded["execution"]["julia_threads"] == 3
+        without = deepcopy(threaded)
+        without["execution"]["julia_threads"] = 1
+        @test without == base
+    end
+    array = Module(gensym(:array_check))
+    Base.include(array, joinpath(root, "experiments", "array_check.jl"))
+    path = joinpath(root, "experiments", "configs", "cluster", "gp_fit_m4_pu_reruns_threads3.toml")
+    # The array-manifest checks of read_array_manifest, in the isolated git environment, as RR3.
+    manifest = withenv(() -> call_sandbox(array, :read_array_manifest, path, root), TEST_GIT_ENV...)
+    @test sort([normpath(m.config) for m in manifest.members]) == sort([normpath(joinpath(gp, "$(n)_threads3.toml")) for n in names])
+    @test all(m -> m.script == normpath(joinpath(root, "experiments", "gp_fit.jl")) && m.replicate == 1, manifest.members)
+    @test all(m -> m.julia_threads == 3 && m.blas_threads == 1, manifest.members)
+    @test all(m -> m["replicates"] == 1, TOML.parsefile(path)["members"])
     # Plan Sec. 11.18: 3 starts at once at about 5 GB each, and the multi-core queue's 48 h limit.
     @test manifest.job == (; memory_bytes = 20 * 2^30, walltime_s = 48 * 3600)
 end
