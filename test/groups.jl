@@ -111,6 +111,9 @@ const FAST_GROUPS = [
         "gp_start_from.jl",
         # Test list 18: fit_gp's starts on parallel threads (PS1-PS3), in child processes.
         "gp_parallel_starts.jl",
+        # Test list 20: the choice of the kept M3 and M4 fits, the part-2 design and the Pu
+        # evaluation configs (KC1-KC11), on fabricated fit runs (no fit, no simulation).
+        "gp_kept_fit_choice.jl",
         # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).
         "gp_evaluate.jl",
         "gp_learning_curve.jl",
