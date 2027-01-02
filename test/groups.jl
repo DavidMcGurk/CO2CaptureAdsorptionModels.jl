@@ -114,6 +114,9 @@ const FAST_GROUPS = [
         # Test list 20: the choice of the kept M3 and M4 fits, the part-2 design and the Pu
         # evaluation configs (KC1-KC11), on fabricated fit runs (no fit, no simulation).
         "gp_kept_fit_choice.jl",
+        # Test list 17, amended 2027-01-02: the nested no-correction M4 configs, written from and
+        # checked against fabricated M2 fit runs (NN1-NN8).
+        "gp_nested_nc_configs.jl",
         # Test lists 3 and 4: the evaluation of a fit (GV1-GV9) and the learning curves (LC1-LC11).
         "gp_evaluate.jl",
         "gp_learning_curve.jl",

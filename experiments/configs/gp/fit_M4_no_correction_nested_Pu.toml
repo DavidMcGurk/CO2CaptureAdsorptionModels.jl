@@ -1,10 +1,10 @@
 # M4 fit of output Pu under no correction started from the no-correction M2 fit
 # (docs/plans/pse-gaussian-processes.md, Sec. 11.17, amended 2027-01-02): fit_M4_no_correction_Pu.toml
-# with [fit] start_from naming results/gp_fit_20270101T131553.861Z_4bf9eef, the fit of fit_M2_no_correction_Pu.toml (written
-# by a script that found it by its config). The nested start (rho = 0, beta_2 = 0) begins at
-# that fit's bound, so the fit ends at or above it (NS1, NS2, NS9), which the M4 fit started
-# from the full-state M2 fit did not for Pu. Decision (iv) as amended: the no-correction M4
-# fit kept is the highest bound of the from-scratch, the full-state-start and this fit.
+# with [fit] start_from naming results/gp_fit_20270101T131553.861Z_4bf9eef, the fit of fit_M2_no_correction_Pu.toml,
+# found by its config (written by tools/gp_nested_nc_configs.jl). The nested start (rho = 0,
+# beta_2 = 0) begins at that fit's bound, so the fit ends at or above it (NS1, NS2, NS9).
+# Decision (iv) as amended: the no-correction M4 fit kept is the highest bound of the
+# from-scratch, the full-state-start and this fit.
 #
 seed = 20261223
 
