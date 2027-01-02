@@ -126,24 +126,46 @@ function c2a_members(root::AbstractString, check_id::AbstractString, pair::Named
     for (role, config) in (("override", pair.override), ("departures", pair.departures))
         haskey(pair_labels, role) || throw(ArgumentError("batch $check_id has no member with the pair's $role config $config"))
     end
-    absent = [
-        "$(m["label"]) ($(basename(m["run_directory"])))" for m in batch.members
-            if !isdir(joinpath(root, basename(m["run_directory"])))
-    ]
-    isempty(absent) || throw(ArgumentError("batch $check_id: no run directory under $root for $(join(absent, "; "))"))
-    clean = (label::AbstractString) -> begin
-        run = batch_run(root, batch, label)
-        get(run.provenance, "dirty", nothing) === false ||
-            throw(ArgumentError("run $(run.run_id): dirty = $(repr(get(run.provenance, "dirty", nothing))); the map needs runs from a clean tree"))
-        get(run.provenance, "on_origin_main", nothing) === true || throw(
-            ArgumentError("run $(run.run_id): on_origin_main = $(repr(get(run.provenance, "on_origin_main", nothing))); the map needs runs from a commit on origin/main"),
-        )
-        run
-    end
+    check_run_directories(root, batch)
+    clean = (label::AbstractString) -> clean_run(root, batch, label; product = "the map")
     return (;
         batch, cells = [(; stem, indices, run = clean(label)) for (stem, indices, label) in cells],
         override = clean(pair_labels["override"]), departures = clean(pair_labels["departures"]),
     )
+end
+
+"""
+    check_run_directories(root::AbstractString, batch::NamedTuple) -> Nothing
+
+Refuse, in one `ArgumentError` naming every one of them (label and run ID), the members of
+`batch` (`load_batch`) whose run directory is not under the results root `root`, before
+any provenance is read.
+"""
+function check_run_directories(root::AbstractString, batch::NamedTuple)
+    absent = [
+        "$(m["label"]) ($(basename(m["run_directory"])))" for m in batch.members
+            if !isdir(joinpath(root, basename(m["run_directory"])))
+    ]
+    isempty(absent) || throw(ArgumentError("batch $(batch.id): no run directory under $root for $(join(absent, "; "))"))
+    return nothing
+end
+
+"""
+    clean_run(root::AbstractString, batch::NamedTuple, label::AbstractString; product::AbstractString) -> NamedTuple
+
+The run of the member `label` of `batch` under the results root `root` (`batch_run`),
+refused, naming the run and what needs it, `product` (for example "the map"), unless its
+provenance has `dirty = false` and `on_origin_main = true`: an official report comes from a
+clean commit on origin/main.
+"""
+function clean_run(root::AbstractString, batch::NamedTuple, label::AbstractString; product::AbstractString)
+    run = batch_run(root, batch, label)
+    get(run.provenance, "dirty", nothing) === false ||
+        throw(ArgumentError("run $(run.run_id): dirty = $(repr(get(run.provenance, "dirty", nothing))); $product needs runs from a clean tree"))
+    get(run.provenance, "on_origin_main", nothing) === true || throw(
+        ArgumentError("run $(run.run_id): on_origin_main = $(repr(get(run.provenance, "on_origin_main", nothing))); $product needs runs from a commit on origin/main"),
+    )
+    return run
 end
 
 """
@@ -157,20 +179,21 @@ function text_bool(text::AbstractString, where_::AbstractString)
 end
 
 """
-    read_cell(directory::AbstractString) -> NamedTuple
+    read_cell(directory::AbstractString; targets::Integer = 2) -> NamedTuple
 
 The outputs of one iso-purity cell run (experiments/iso_purity_cell.jl) in `directory`:
-`run_id`; `summaries`, target1.toml and target2.toml as Dicts (each checked to carry its
-`target_index`; a pending second target has status `"pending"`); `evaluations`, the rows
+`run_id`; `summaries`, target1.toml to target<targets>.toml as Dicts (each checked to carry its
+`target_index`; a pending second target has status `"pending"`), by default both targets
+of the 7a cells (the 7b report reads one, `targets = 1`); `evaluations`, the rows
 of evaluations.csv as (evaluation, t_ads (s), P_I (Pa), purity, recovery, converged,
 fallback, m1_ok); and the `[case]`, `[numerics]` and `[cell]` tables of its config.toml. Refuses a
 missing file, an incomplete evaluations.csv, a missing column and an unparsable or
 non-finite (NaN, Inf) value.
 """
-function read_cell(directory::AbstractString)
+function read_cell(directory::AbstractString; targets::Integer = 2)
     run_id = basename(directory)
     summaries = Dict{String, Any}[]
-    for i in 1:2
+    for i in 1:targets
         path = joinpath(directory, "target$i.toml")
         isfile(path) || throw(ArgumentError("run $run_id: no target$i.toml"))
         summary = TOML.parsefile(path)
@@ -568,21 +591,22 @@ function target_choices(grid::NamedTuple, target::Integer, nominal::NamedTuple, 
 end
 
 """
-    re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint}) -> NamedTuple{(:Re_shortfall, :level, :t_ads)}
+    re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint}) -> NamedTuple{(:Re_shortfall, :level, :t_ads, :Re)}
 
 How far the map's Re at a node lies below its best recorded feasible point: among the
 recorded evaluations passing M1 (`m1_ok`) with purity at least `target_purity` (1), on the
 node's P_I `lines` (`node_grid`) whose status for target `target` is not `stopped_M1`, the
 one of highest Re, an exact tie going to the lower P_I, then the lower t_ads. Returns
 `Re_shortfall` (1), its Re minus the map's `point.Re` (`node_choice`), floored at 0, and
-its `level` and `t_ads` (s). Every field is `nothing` at an unreachable node, at a node
+its `level`, `t_ads` (s) and `Re` (1, the best recorded feasible Re itself, the 7b report's
+Re_best). Every field is `nothing` at an unreachable node, at a node
 without a point (`point` `nothing`) and where no evaluation qualifies. Reported, with no
 criterion.
 
 Ref: [mpc-official-runs plan, Sec. 3.7, amendment 2026-12-22]
 """
 function re_shortfall(lines::AbstractVector, target::Integer, target_purity::Real, point::Union{Nothing, MapPoint})
-    empty = (; Re_shortfall = nothing, level = nothing, t_ads = nothing)
+    empty = (; Re_shortfall = nothing, level = nothing, t_ads = nothing, Re = nothing)
     (point === nothing || point.unreachable) && return empty
     feasible = [
         merge(e, (; level = l.level)) for l in lines if get(l.summaries[target], "status", nothing) != "stopped_M1"
@@ -590,7 +614,7 @@ function re_shortfall(lines::AbstractVector, target::Integer, target_purity::Rea
     ]
     isempty(feasible) && return empty
     best = feasible[argmax([(e.recovery, -e.P_I, -e.t_ads) for e in feasible])]
-    return (; Re_shortfall = max(best.recovery - point.Re, zero(best.recovery)), best.level, best.t_ads)
+    return (; Re_shortfall = max(best.recovery - point.Re, zero(best.recovery)), best.level, best.t_ads, Re = best.recovery)
 end
 
 """
