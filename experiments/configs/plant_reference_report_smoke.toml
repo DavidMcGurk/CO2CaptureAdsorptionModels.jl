@@ -1,0 +1,30 @@
+# Smoke config of experiments/plant_reference_report.jl (item 7b's report and item 4's energy
+# range; official-runs tests RF6 (a)). The batch ID names a directory that
+# test/plant_reference_report_helpers.jl fabricates under mktempdir() (3 x 3 nodes x 3 P_I
+# levels of one-target plant cells), and the [inputs] files are the fixture's own, committed
+# to a throwaway repository: a synthetic feed design with one load point, a synthetic January
+# design, a synthetic 7b tool input and a synthetic [pg_bar] snapshot. None of these runs
+# exists in results/. Not a result.
+seed = 1   # recorded only; nothing draws from it
+
+[execution]
+julia_threads = 1
+blas_threads = 1
+
+[inputs]
+# The 7b batch (an experiments/array_check.jl check or an experiments/launch.jl batch).
+check = "plant_reference_report_smoke_check"
+# The nominal decision of the tie rule and the design feed (experiments/common/design_node.jl).
+nominal_point = "tools/mpc_nominal_point.toml"
+# The harness's scaled variables of the tie rule: [controller] t_ads_scale (s), P_I_scale (Pa).
+closed_loop_design = "experiments/configs/closed_loop_smoke.toml"
+# The 7b tool input: [cell] target_purity (1), dt_resolution_design and dt_resolution_other (s).
+reference_design = "tools/plant_reference_design.toml"
+# The tracked snapshot whose [pg_bar] holds the PG E_T bar and its denominator (RD11, ER4).
+snapshot = "tools/plant_reference_inputs.toml"
+# The design whose [feed], [[plants]] and [mismatch] the report reads (RF5 (e)), and the plant.
+feed_design = "tools/mpc_training_design_launch.toml"
+# The January design, whose [[new_plants]] continue the feed design's [[plants]] and whose
+# launch_design must be feed_design (RF5 (e), amended 2027-01-02).
+january_design = "tools/closed_loop_design_january.toml"
+plant = "nominal"

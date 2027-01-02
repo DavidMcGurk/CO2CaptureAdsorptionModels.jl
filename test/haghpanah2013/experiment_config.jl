@@ -364,6 +364,9 @@ end
     # Sec. 3.5, amendment 2026-12-26) by its own settings.
     controller_step_report = Module(gensym(:controller_step_report))
     Base.include(controller_step_report, joinpath(root, "experiments", "controller_step_report.jl"))
+    # Item 7b's report and item 4's energy range (official-runs plan Sec. 6.4; RF5-RF7, ER, EC5)
+    # by its own settings.
+    plant_reference_report = shared_sandbox(joinpath(root, "experiments", "plant_reference_report.jl"))
     # The one-cycle gain comparison (official-runs plan Sec. 3.5, item 5 (E), amendment
     # 2026-12-27) by its own settings.
     onecycle_gains = Module(gensym(:onecycle_gains))
@@ -412,6 +415,7 @@ end
     closed_loop_report_configs = String[]
     pr2_report_configs = String[]
     controller_step_report_configs = String[]
+    plant_reference_report_configs = String[]
     onecycle_configs = String[]
     map_interpolation_report_configs = String[]
     realtime_check_report_configs = String[]
@@ -632,6 +636,11 @@ end
         if startswith(basename(file), "controller_step_report")
             push!(controller_step_report_configs, relpath(file, root))
             @test call_sandbox(controller_step_report, :report_settings, config) isa NamedTuple
+            continue
+        end
+        if startswith(basename(file), "plant_reference_report")
+            push!(plant_reference_report_configs, relpath(file, root))
+            @test call_sandbox(plant_reference_report, :report_settings, config) isa NamedTuple
             continue
         end
         if startswith(basename(file), "input_authority_report")
@@ -951,6 +960,8 @@ end
     @test sort(input_authority_steady_configs) ==
         sort([joinpath(input_authority, "input_authority_steady.toml"), joinpath("experiments", "configs", "input_authority_steady_smoke.toml")])
     @test input_authority_report_configs == joinpath.("experiments", "configs", ["input_authority_report.toml", "input_authority_report_smoke.toml"])
+    # The smoke config only: the kept 7b report config names its batch once the 7b array has run.
+    @test plant_reference_report_configs == [joinpath("experiments", "configs", "plant_reference_report_smoke.toml")]
     @test joinpath(input_authority, "batch.toml") in batch_configs
     # The iso-purity cells: the smoke config, the 7a cells of C2a and item 5 (B)'s.
     @test joinpath("experiments", "configs", "iso_purity_cell_smoke.toml") in iso_purity_configs
