@@ -1,0 +1,14 @@
+seed = 1
+
+[job]
+memory_bytes = 6351224832
+walltime_s = 16262
+
+[[members]]
+config = "experiments/configs/plant_reference/cell_y5_f8_p8.toml"
+replicates = 1
+script = "experiments/iso_purity_cell.jl"
+[[members]]
+config = "experiments/configs/plant_reference/cell_y5_f8_p9.toml"
+replicates = 1
+script = "experiments/iso_purity_cell.jl"
