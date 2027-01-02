@@ -928,7 +928,7 @@ end
         # no-correction fits (Sec. 11.14, NC11), the 3-thread reruns of M4 Pu fits (Sec. 11.18, PS5, PS7)
         # and array_check's retry manifest for member 81 of the kept single decisions, part 1
         # (README "Resubmitting failed members"; 2027-01-01).
-        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_pu_reruns_threads3.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
+        joinpath.("experiments", "configs", "cluster", ["gp_fit_m234_full_state.toml", "gp_fit_m234_no_correction.toml", "gp_fit_m34_full_state.toml", "gp_fit_m34_nested_full_state.toml", "gp_fit_m4_nc_nested.toml", "gp_fit_m4_pu_reruns_threads3.toml", "gp_fit_m4_pu_threads3.toml", "gp_single_decisions_kept_full_state_1_retry1.toml", "mpc_training_launch_sized.toml", "mpc_training_rehearsal_sized.toml", "smoke.toml"]);
         # The single decisions' manifests: part 1 of the kept array under full state knowledge,
         # 100 members (test list 13, K3, amended 2026-12-31), and the pilot's (test list 6, SD1
         # PF17 and SD14; B8 of the PR 2 design).
@@ -1049,7 +1049,7 @@ end
             joinpath("gp", "decisions_report_smoke.toml"), joinpath("gp", "decisions_smoke.toml"), joinpath("gp", "decisions_timing.toml"),
             joinpath("gp", "evaluate_M1_Pu.toml"), joinpath("gp", "evaluate_M1_Re.toml"), joinpath("gp", "evaluate_M1_beta.toml"),
             joinpath("gp", "evaluate_M2_Pu.toml"), joinpath("gp", "evaluate_smoke.toml"), joinpath("gp", "fit_M1_Pu.toml"), joinpath("gp", "fit_M1_Re.toml"), joinpath("gp", "fit_M1_beta.toml"),
-            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M2_no_correction_Pu.toml"), joinpath("gp", "fit_M2_no_correction_Re.toml"), joinpath("gp", "fit_M2_no_correction_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"), joinpath("gp", "fit_M3_from_M1_Pu.toml"), joinpath("gp", "fit_M3_from_M1_Re.toml"), joinpath("gp", "fit_M3_from_M1_beta.toml"), joinpath("gp", "fit_M3_no_correction_Pu.toml"), joinpath("gp", "fit_M3_no_correction_Re.toml"), joinpath("gp", "fit_M3_no_correction_beta.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Pu.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Re.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Pu_threads3.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"), joinpath("gp", "fit_M4_from_M2_Pu.toml"), joinpath("gp", "fit_M4_from_M2_Pu_threads3.toml"), joinpath("gp", "fit_M4_from_M2_Re.toml"), joinpath("gp", "fit_M4_from_M2_beta.toml"), joinpath("gp", "fit_M4_no_correction_Pu.toml"), joinpath("gp", "fit_M4_no_correction_Pu_threads3.toml"), joinpath("gp", "fit_M4_no_correction_Re.toml"), joinpath("gp", "fit_M4_no_correction_beta.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Pu.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Re.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_beta.toml"),
+            joinpath("gp", "fit_M2_Pu.toml"), joinpath("gp", "fit_M2_Re.toml"), joinpath("gp", "fit_M2_beta.toml"), joinpath("gp", "fit_M2_no_correction_Pu.toml"), joinpath("gp", "fit_M2_no_correction_Re.toml"), joinpath("gp", "fit_M2_no_correction_beta.toml"), joinpath("gp", "fit_M3_Pu.toml"), joinpath("gp", "fit_M3_Re.toml"), joinpath("gp", "fit_M3_beta.toml"), joinpath("gp", "fit_M3_from_M1_Pu.toml"), joinpath("gp", "fit_M3_from_M1_Re.toml"), joinpath("gp", "fit_M3_from_M1_beta.toml"), joinpath("gp", "fit_M3_no_correction_Pu.toml"), joinpath("gp", "fit_M3_no_correction_Re.toml"), joinpath("gp", "fit_M3_no_correction_beta.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Pu.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_Re.toml"), joinpath("gp", "fit_M3_no_correction_from_M1_beta.toml"), joinpath("gp", "fit_M4_Pu.toml"), joinpath("gp", "fit_M4_Pu_threads3.toml"), joinpath("gp", "fit_M4_Re.toml"), joinpath("gp", "fit_M4_beta.toml"), joinpath("gp", "fit_M4_from_M2_Pu.toml"), joinpath("gp", "fit_M4_from_M2_Pu_threads3.toml"), joinpath("gp", "fit_M4_from_M2_Re.toml"), joinpath("gp", "fit_M4_from_M2_beta.toml"), joinpath("gp", "fit_M4_no_correction_Pu.toml"), joinpath("gp", "fit_M4_no_correction_Pu_threads3.toml"), joinpath("gp", "fit_M4_no_correction_Re.toml"), joinpath("gp", "fit_M4_no_correction_beta.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Pu.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_Re.toml"), joinpath("gp", "fit_M4_no_correction_from_M2_beta.toml"), joinpath("gp", "fit_M4_no_correction_nested_Pu.toml"),
             joinpath("gp", "fit_smoke.toml"), joinpath("gp", "gate_report_smoke.toml"), joinpath("gp", "learning_M1_Pu.toml"), joinpath("gp", "learning_M1_Re.toml"),
             joinpath("gp", "learning_M1_beta.toml"), joinpath("gp", "learning_check_cold_M1_Pu.toml"),
             joinpath("gp", "learning_check_cold_M1_Re.toml"), joinpath("gp", "learning_check_cold_M1_beta.toml"),
@@ -1293,6 +1293,39 @@ end
     @test all(m -> m["replicates"] == 1, TOML.parsefile(path)["members"])
     # Plan Sec. 11.18: 3 starts at once at about 5 GB each, and the multi-core queue's 48 h limit.
     @test manifest.job == (; memory_bytes = 20 * 2^30, walltime_s = 48 * 3600)
+end
+
+@testset "NS7 (nested no correction): each fit_M4_no_correction_nested_<output>.toml is fit_M4_no_correction_<output>.toml plus start_from naming a no-correction M2 fit run (commit 4bf9eef), not the full-state M2 fit of the heuristic start; the manifest runs exactly them, once each, one Julia and one BLAS thread, 12 GiB and 72 h [PSE GP plan test list 17, NS7; Sec. 11.17 amended 2027-01-02]" begin
+    root = pkgdir(CO2CaptureAdsorptionModels)
+    gp = joinpath(root, "experiments", "configs", "gp")
+    # The no-correction M2 fits (array 845742, commit 4bf9eef) are named by no other committed
+    # file and the fast tier reads no results/, so each source is checked by form.
+    nested = sort(filter(f -> startswith(f, "fit_M4_no_correction_nested_"), readdir(gp)))
+    @test "fit_M4_no_correction_nested_Pu.toml" in nested
+    sources = String[]
+    for f in nested
+        o = replace(f, "fit_M4_no_correction_nested_" => "", ".toml" => "")
+        started = TOML.parsefile(joinpath(gp, f))
+        scratch = TOML.parsefile(joinpath(gp, "fit_M4_no_correction_$(o).toml"))
+        heuristic = TOML.parsefile(joinpath(gp, "fit_M4_no_correction_from_M2_$(o).toml"))
+        @test occursin(r"^results/gp_fit_\d{8}T\d{6}\.\d{3}Z_4bf9eef$", started["fit"]["start_from"])
+        @test started["fit"]["start_from"] != heuristic["fit"]["start_from"]
+        push!(sources, started["fit"]["start_from"])
+        rest = deepcopy(started)
+        delete!(rest["fit"], "start_from")
+        @test rest == scratch
+    end
+    @test allunique(sources)
+    array = Module(gensym(:array_check))
+    Base.include(array, joinpath(root, "experiments", "array_check.jl"))
+    path = joinpath(root, "experiments", "configs", "cluster", "gp_fit_m4_nc_nested.toml")
+    # The array-manifest checks of read_array_manifest, in the isolated git environment, as RR3.
+    manifest = withenv(() -> call_sandbox(array, :read_array_manifest, path, root), TEST_GIT_ENV...)
+    @test sort([normpath(m.config) for m in manifest.members]) == sort([normpath(joinpath(gp, f)) for f in nested])
+    @test all(m -> m.script == normpath(joinpath(root, "experiments", "gp_fit.jl")) && m.replicate == 1, manifest.members)
+    @test all(m -> m.julia_threads == 1 && m.blas_threads == 1, manifest.members)
+    @test all(m -> m["replicates"] == 1, TOML.parsefile(path)["members"])
+    @test manifest.job == (; memory_bytes = 12 * 2^30, walltime_s = 72 * 3600)
 end
 
 @testset "NC11: the no-correction fit array runs exactly the fifteen no-correction configs, each once with one Julia and one BLAS thread, 12 GiB and 72 h per task [PSE GP plan test list 14, NC11]" begin

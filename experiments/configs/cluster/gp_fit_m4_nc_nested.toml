@@ -1,0 +1,15 @@
+# No-correction M4 fits started from the no-correction M2 fits (docs/plans/pse-gaussian-processes.md,
+# Sec. 11.17, amended 2027-01-02): fit_M4_no_correction_nested_Pu.toml, one task; Re and beta
+# follow in their own change once their no-correction M2 fits are back. Their results/ inputs
+# and source fit runs are read from RESULTS_ROOT.
+# [job]: 12 GiB and 72 h, as gp_fit_m234_no_correction.toml.
+seed = 20270102
+
+[job]
+memory_bytes = 12884901888
+walltime_s = 259200
+
+[[members]]
+config = "experiments/configs/gp/fit_M4_no_correction_nested_Pu.toml"
+replicates = 1
+script = "experiments/gp_fit.jl"
